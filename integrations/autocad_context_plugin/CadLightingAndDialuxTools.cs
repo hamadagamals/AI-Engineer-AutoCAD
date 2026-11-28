@@ -2787,6 +2787,24 @@ namespace AIEngineer.AutoCAD
 
             string projName = Path.GetFileNameWithoutExtension(doc.Name ?? "AutoCAD_Lighting");
             string fullStfTarget = Path.GetFullPath(stfPath);
+            bool pathHasNonAscii = false;
+            for (int ci = 0; ci < fullStfTarget.Length; ci++)
+            {
+                if (fullStfTarget[ci] > 126) { pathHasNonAscii = true; break; }
+            }
+            string requestedOriginalPath = fullStfTarget;
+            if (pathHasNonAscii)
+            {
+                // DIALux evo's Dialux.ImportStf.dll rejects ANY path containing Arabic/non-ASCII folder or file names!
+                string safeStem = Regex.Replace(Path.GetFileNameWithoutExtension(fullStfTarget) ?? "dialux_project", @"[^A-Za-z0-9_\-]+", "_").Trim('_');
+                if (string.IsNullOrEmpty(safeStem)) safeStem = "dialux_project_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
+                string rootDir = Path.GetPathRoot(fullStfTarget) ?? "C:\\";
+                bool rootAscii = true;
+                for (int ri = 0; ri < rootDir.Length; ri++) if (rootDir[ri] > 126) { rootAscii = false; break; }
+                string safeDir = rootAscii ? Path.Combine(rootDir, "DIALux_Export") : Path.Combine(Path.GetTempPath(), "DIALux_Export");
+                fullStfTarget = Path.Combine(safeDir, safeStem + ".stf");
+                stfPath = fullStfTarget;
+            }
             string stfDir = Path.GetDirectoryName(fullStfTarget);
             string stfStem = Path.GetFileNameWithoutExtension(fullStfTarget);
             List<string> generatedIesFiles = new List<string>();
