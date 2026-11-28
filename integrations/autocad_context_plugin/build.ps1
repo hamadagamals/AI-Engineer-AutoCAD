@@ -99,7 +99,9 @@ $assembly = Join-Path $resolvedOutput "AIEngineer.AutoCAD.Context.dll"
     (Join-Path $pluginRoot "CadVisualCaptureTools.cs") `
     (Join-Path $pluginRoot "CadTextAndAttributesTools.cs") `
     (Join-Path $pluginRoot "CadGeometryQaAndLayoutTools.cs") `
+    (Join-Path $pluginRoot "CadArchitecturalLayoutTools.cs") `
     (Join-Path $pluginRoot "CadLightingAndDialuxTools.cs") `
+    (Join-Path $pluginRoot "CadMepDistributionTools.cs") `
     (Join-Path $pluginRoot "CadLvCalculationsTools.cs") `
     (Join-Path $pluginRoot "CadDistributionNetworkTools.cs") `
     (Join-Path $pluginRoot "VoiceAssistant.cs") `
@@ -151,7 +153,9 @@ $panelAssembly = Join-Path $resolvedOutput "AIEngineer.AutoCAD.PanelManufacturin
     (Join-Path $pluginRoot "CadVisualCaptureTools.cs") `
     (Join-Path $pluginRoot "CadTextAndAttributesTools.cs") `
     (Join-Path $pluginRoot "CadGeometryQaAndLayoutTools.cs") `
+    (Join-Path $pluginRoot "CadArchitecturalLayoutTools.cs") `
     (Join-Path $pluginRoot "CadLightingAndDialuxTools.cs") `
+    (Join-Path $pluginRoot "CadMepDistributionTools.cs") `
     (Join-Path $pluginRoot "CadLvCalculationsTools.cs") `
     (Join-Path $pluginRoot "CadDistributionNetworkTools.cs") `
     (Join-Path $pluginRoot "VoiceAssistant.cs") `

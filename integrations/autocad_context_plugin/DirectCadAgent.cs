@@ -9,6 +9,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -568,7 +569,7 @@ namespace AIEngineer.AutoCAD
             return SendAsync(uiControl, config, provider, model, userMessage, isArabic, onProgress, false);
         }
 
-        public async Task<DirectAgentReply> SendAsync(
+        public Task<DirectAgentReply> SendAsync(
             Control uiControl,
             DirectAiConfig config,
             string provider,
@@ -577,6 +578,21 @@ namespace AIEngineer.AutoCAD
             bool isArabic,
             Action<string> onProgress,
             bool attachVisualCapture)
+        {
+            return SendAsync(uiControl, config, provider, model, userMessage, isArabic, onProgress, attachVisualCapture, null, null);
+        }
+
+        public async Task<DirectAgentReply> SendAsync(
+            Control uiControl,
+            DirectAiConfig config,
+            string provider,
+            string model,
+            string userMessage,
+            bool isArabic,
+            Action<string> onProgress,
+            bool attachVisualCapture,
+            string attachedSketchBase64,
+            string attachedSketchMime)
         {
             if (config == null) config = DirectAiConfig.Load();
             string apiKey = config.GetApiKey(provider);
@@ -601,11 +617,18 @@ namespace AIEngineer.AutoCAD
 
             List<string> initialSelectedHandles = new List<string>();
             int initialCmdActive = 0;
-            string initialImageB64 = null;
-            string initialImageMime = null;
-            string initialVisualInfo = null;
+            string initialImageB64 = !string.IsNullOrWhiteSpace(attachedSketchBase64) ? attachedSketchBase64.Trim() : null;
+            string initialImageMime = !string.IsNullOrWhiteSpace(attachedSketchMime) ? attachedSketchMime.Trim() : null;
+            string initialVisualInfo = !string.IsNullOrEmpty(initialImageB64) ? "uploaded_sketch" : null;
             string effectiveUserMessage = userMessage;
-            bool shouldPreCapture = attachVisualCapture || UserRequestsVisualInspection(userMessage);
+            if (!string.IsNullOrEmpty(initialImageB64))
+            {
+                effectiveUserMessage = (userMessage ?? "") +
+                    "\n\n[ATTACHED ARCHITECTURAL SKETCH IMAGE ('كروكي'): Read EVERY written dimension, room name, door/entrance symbol, and wall thickness carefully! " +
+                    "FIRST call `design_architectural_floorplan(action: \"validate_only\", ...)` to verify mathematical dimension closure & room connectivity. " +
+                    "If any written dimension on the sketch is ambiguous or missing, ask the engineer before building; once verified, call `design_architectural_floorplan(action: \"build\", ...)` and visually verify with `capture_visual_view`!]";
+            }
+            bool shouldPreCapture = string.IsNullOrEmpty(initialImageB64) && (attachVisualCapture || UserRequestsVisualInspection(userMessage));
 
             MarshalUi(uiControl, delegate
             {
@@ -883,6 +906,10 @@ namespace AIEngineer.AutoCAD
                 return toolName + "(" + res["action"] + ":" + res["items_count"] + ")";
             if (res.ContainsKey("width_px") && toolName == "capture_visual_view")
                 return toolName + "(" + res["width_px"] + "x" + (res.ContainsKey("height_px") ? res["height_px"] : "?") + ",sel:" + (res.ContainsKey("selection_count") ? res["selection_count"] : 0) + ")";
+            if (res.ContainsKey("footprint_area_m2") && res.ContainsKey("doors_count"))
+                return toolName + "(rooms:" + (res.ContainsKey("rooms") ? AsList(res["rooms"]).Count : 0) + ",doors:" + res["doors_count"] + ",area:" + res["footprint_area_m2"] + "m2)";
+            if (res.ContainsKey("switches_placed") && res.ContainsKey("circuits_routed"))
+                return toolName + "(sw:" + res["switches_placed"] + ",sock:" + (res.ContainsKey("sockets_placed") ? res["sockets_placed"] : 0) + ",circ:" + res["circuits_routed"] + ")";
             if (res.ContainsKey("created_count")) return toolName + "(+" + res["created_count"] + ")";
             if (res.ContainsKey("modified_count")) return toolName + "(mod:" + res["modified_count"] + ")";
             if (res.ContainsKey("copied_count")) return toolName + "(copy:" + res["copied_count"] + ")";
@@ -929,6 +956,8 @@ namespace AIEngineer.AutoCAD
                    n == "export_to_excel" ||
                    n == "import_excel_table" ||
                    n == "lighting_design_engine" ||
+                   n == "design_architectural_floorplan" ||
+                   n == "design_electrical_floorplan" ||
                    n == "export_dialux_stf" ||
                    n == "calculate_lv_electrical" ||
                    n == "build_distribution_network_and_sld" ||
@@ -979,6 +1008,33 @@ namespace AIEngineer.AutoCAD
                     return true;
             }
             return false;
+        }
+
+        private static bool HasExecutedSpecificTool(List<string> executedTools, params string[] names)
+        {
+            if (executedTools == null || names == null) return false;
+            for (int i = 0; i < executedTools.Count; i++)
+            {
+                string entry = executedTools[i];
+                if (string.IsNullOrEmpty(entry) || entry.IndexOf("(ERR:", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                int parenIdx = entry.IndexOf('(');
+                string toolName = parenIdx > 0 ? entry.Substring(0, parenIdx) : entry;
+                for (int k = 0; k < names.Length; k++)
+                {
+                    if (string.Equals(toolName, names[k], StringComparison.OrdinalIgnoreCase)) return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool ReplyClaimsLightingExecution(string reply)
+        {
+            if (string.IsNullOrWhiteSpace(reply)) return false;
+            string low = reply.ToLowerInvariant();
+            return low.Contains("downlight") || low.Contains("led_panel") || low.Contains("led_spot") ||
+                   reply.Contains("وحدات الإضاءة") || reply.Contains("وحدات الإنارة") ||
+                   reply.Contains("توزيع الإنارة") || reply.Contains("توزيع الإضاءة") ||
+                   reply.Contains("استبدالها بـ") || reply.Contains("تم توزيع 4");
         }
 
         private static bool HasExecutedUndoTool(List<string> executedTools)
@@ -1203,10 +1259,23 @@ namespace AIEngineer.AutoCAD
         {
             if (string.IsNullOrWhiteSpace(userMsg)) return false;
             if (IsDiagnosticQuestion(userMsg)) return false;
-            string low = userMsg.ToLowerInvariant();
-            string[] arKeys = new string[] { "رجع", "ارجع", "استرجع", "تراجع", "استعد", "اللون السابق", "لونه السابق", "الخطوة السابقة" };
-            foreach (string k in arKeys) { if (userMsg.Contains(k)) return true; }
-            return low.Contains("undo") || low.Contains("revert") || low.Contains("restore previous") || low.Contains("roll back") || low.Contains("rollback");
+            // Match whole-word Arabic/English undo commands only so unrelated words like "مرجع" (reference) or "مراجعة" NEVER trigger undo_last_action!
+            string[] arWordKeys = new string[]
+            {
+                "رجع", "رجّع", "رجعه", "رجعها", "رجعهم", "رجعلي", "ارجع", "إرجع",
+                "استرجع", "استرجاع", "تراجع", "استعد"
+            };
+            for (int i = 0; i < arWordKeys.Length; i++)
+            {
+                if (Regex.IsMatch(userMsg, @"(?<![\p{L}\p{N}_])" + Regex.Escape(arWordKeys[i]) + @"(?![\p{L}\p{N}_])"))
+                    return true;
+            }
+            string[] arPhraseKeys = new string[] { "اللون السابق", "لونه السابق", "الخطوة السابقة", "رجع الخطوة", "الغ التعديل", "ألغ التعديل", "الغي التعديل" };
+            for (int i = 0; i < arPhraseKeys.Length; i++)
+            {
+                if (userMsg.Contains(arPhraseKeys[i])) return true;
+            }
+            return Regex.IsMatch(userMsg, @"(?i)(?<![a-z0-9_])(undo|revert|rollback|roll back|restore previous)(?![a-z0-9_])");
         }
 
         private static bool UserRequestsCadAction(string userMsg)
@@ -1442,8 +1511,10 @@ namespace AIEngineer.AutoCAD
                             bool claimsDone = ReplyClaimsCadExecution(candidateTxt) || hasFakeLog;
                             bool claimsUndone = ReplyClaimsUndoOrRestore(candidateTxt);
                             bool asksClarification = IsClarifyingQuestion(candidateTxt);
-                            bool missingRequestedUndo = UserRequestsUndoOrRestore(userMessage) && claimsUndone && !hasUndone && !ReplyReportsExplicitFailure(candidateTxt);
-                            bool shouldEnforce = (!hasMutated && (claimsDone || hasFakeLog || (UserRequestsCadAction(userMessage) && !asksClarification && !ReplyReportsExplicitFailure(candidateTxt)))) || missingRequestedUndo;
+                            bool missingRequestedUndo = (UserRequestsUndoOrRestore(userMessage) || claimsUndone) && !hasUndone && !ReplyReportsExplicitFailure(candidateTxt);
+                            bool missingLightingTool = claimsDone && ReplyClaimsLightingExecution(candidateTxt) &&
+                                                       !HasExecutedSpecificTool(executedToolsSoFar, "lighting_design_engine", "design_electrical_floorplan");
+                            bool shouldEnforce = (!hasMutated && (claimsDone || hasFakeLog || (UserRequestsCadAction(userMessage) && !asksClarification && !ReplyReportsExplicitFailure(candidateTxt)))) || missingRequestedUndo || missingLightingTool;
 
                             if (shouldEnforce && guardRetries < 2 && iter + 1 < MaxToolIterations)
                             {
@@ -1463,9 +1534,11 @@ namespace AIEngineer.AutoCAD
                                     { "parts", new object[] { new Dictionary<string, object> {
                                         { "text", missingRequestedUndo
                                             ? "[SYSTEM EXECUTION VERIFICATION ERROR]: You claimed you restored/reverted the drawing WITHOUT calling `undo_last_action`! Call `undo_last_action(steps: 1)` NOW to genuinely revert the previous AI change — or if `undo_last_action` reports no snapshots from this session, tell the engineer honestly (do NOT claim the rest of the drawing was restored if `undo_last_action` failed or was skipped!)."
-                                            : "[SYSTEM EXECUTION VERIFICATION ERROR]: You did NOT execute any mutating CAD tool in AutoCAD yet (only read-only inspection or plain text occurred). " +
-                                              "CRITICAL: NEVER write fake bracketed text like '[Executed tools in AutoCAD: ...]' or pretend drawings/tables/callouts/arrows happened! " +
-                                              "Immediately call the actual JSON CAD tool NOW — use `annotate_block_coordinates` for block X/Y coordinates, user-chosen numbering (left_to_right / right_to_left / top_to_bottom / bottom_to_top), arrows, and coordinate tables (`table_only: true` to move the table), or `undo_last_action`, `convert_matching_shapes_to_block`, `create_block`, `modify_entities`, `draw_block_legend`, `delete_entities`, `select_entities`, `copy_entities`, `draw_entities`." }
+                                            : (missingLightingTool
+                                                ? "[SYSTEM EXECUTION VERIFICATION ERROR]: You claimed you placed or replaced lighting fixtures (`Downlight`/`LED_PANEL`/etc.) WITHOUT calling `lighting_design_engine` or `design_electrical_floorplan`! NEVER pretend `drawing_qa_cleanup` placed lighting. Call `lighting_design_engine` NOW with `block_name: 'auto'` (or explicit `LED_DOWNLIGHT_15W`) and `room_name` / `room_names`!"
+                                                : "[SYSTEM EXECUTION VERIFICATION ERROR]: You did NOT execute any mutating CAD tool in AutoCAD yet (only read-only inspection or plain text occurred). " +
+                                                  "CRITICAL: NEVER write fake bracketed text like '[Executed tools in AutoCAD: ...]' or pretend drawings/tables/callouts/arrows happened! " +
+                                                  "Immediately call the actual JSON CAD tool NOW — use `design_architectural_floorplan(auto_layout: true, total_area_m2: ..., bedrooms: ..., bathrooms: ...)` for floorplans, `lighting_design_engine` for lighting, `design_electrical_floorplan` for switches/sockets/wiring, `annotate_block_coordinates`, `undo_last_action`, `convert_matching_shapes_to_block`, `create_block`, `modify_entities`, `draw_block_legend`, `delete_entities`, `select_entities`, `copy_entities`, or `draw_entities`.") }
                                     } } }
                                 });
                                 continue;
@@ -1480,15 +1553,19 @@ namespace AIEngineer.AutoCAD
                                     : "Switched automatically from (" + primaryModel + ") [" + reasonTag + "] to (" + currentModel + ").";
                             }
                             string sanitizedCandidate = StripFakeToolLog(candidateTxt);
-                            if ((!hasMutated && (claimsDone || hasFakeLog)) || missingRequestedUndo)
+                            if ((!hasMutated && (claimsDone || hasFakeLog)) || missingRequestedUndo || missingLightingTool)
                             {
                                 string guardBanner = missingRequestedUndo
                                     ? (isArabic
                                         ? "⚠️ [تحقق النظام]: الموديل لم يستدعِ أداة التراجع الفعلي (`undo_last_action`) لاستعادة حالة المخطط السابقة."
                                         : "⚠️ [System Guard]: Model did not invoke `undo_last_action` to actually revert prior drawing state.")
-                                    : (isArabic
-                                        ? "⚠️ [تحقق النظام]: الموديل لم ينفذ أي أداة رسم أو حذف أو تعديل فعلية داخل أوتوكاد في هذا الطلب (اقتصر على الفحص فقط). يرجى إعادة الصياغة أو التبديل لموديل أعلى مثل `gemini-3.5-flash`."
-                                        : "⚠️ [System Guard]: No mutating CAD tool actually executed in AutoCAD during this turn (read-only only).");
+                                    : (missingLightingTool
+                                        ? (isArabic
+                                            ? "⚠️ [تحقق النظام]: الموديل لم يستدعِ أداة توزيع الإنارة الفعلية (`lighting_design_engine`) في هذا الرد؛ لذا لم يتغير نوع أو توزيع الكشافات فعلياً."
+                                            : "⚠️ [System Guard]: Model did not invoke `lighting_design_engine` during this turn.")
+                                        : (isArabic
+                                            ? "⚠️ [تحقق النظام]: الموديل لم ينفذ أي أداة رسم أو حذف أو تعديل فعلية داخل أوتوكاد في هذا الطلب (اقتصر على الفحص فقط). يرجى إعادة الصياغة أو التبديل لموديل أعلى مثل `gemini-3.5-flash`."
+                                            : "⚠️ [System Guard]: No mutating CAD tool actually executed in AutoCAD during this turn (read-only only)."));
                                 return string.IsNullOrEmpty(sanitizedCandidate) ? guardBanner : (guardBanner + "\n\n" + sanitizedCandidate);
                             }
                             return string.IsNullOrEmpty(sanitizedCandidate) ? "(Gemini completed without text output)" : sanitizedCandidate;
@@ -2368,6 +2445,7 @@ namespace AIEngineer.AutoCAD
                 "- Excel <-> AutoCAD Interop: `export_to_excel` (export AutoCAD tables, coordinate schedules, panel load schedules, BOQ, block legends, or selected tables to `.xlsx`/`.csv`), `import_excel_table` (import `.xlsx`/`.xlsm`/`.csv` spreadsheets into AutoCAD with crisp TrueType Arial Unicode formatting or native AutoCAD Table)\n" +
                 "- MEP Load Schedules & Quantity Takeoff: `extract_load_schedule` (extract electrical circuit/panel load schedules from blocks + neighbor texts `63A`/`100A`/`15KW`/`4x16mm2` + sample connected feeder path lengths -> AutoCAD & Excel), `quantity_takeoff` (linear cable/pipe lengths by layer, closed room/polygon areas with optional centroid labels, block counts, vertical/waste allowances -> BOQ table & Excel)\n" +
                 "- Lighting Design & DIALux Bridge: `lighting_design_engine` (automated room-by-room lighting calculation & symmetric grid placement using Egyptian Code ECP / EN 12464-1 / CIBSE, real .ies/.ldt photometric file parser, point-by-point Avg/Min Lux & Uniformity U0, 3-phase wiring & CAD/Excel/STF output), `export_dialux_stf` (export AutoCAD rooms + luminaire positions in meters to DIALux .stf + optional clean DWG)\n" +
+                "- Parametric Architectural Floorplan & Full MEP Distribution Pipeline: `design_architectural_floorplan` (dimension-closed 20cm double-line walls, cut door openings + swing arcs, corridor/hall BFS connectivity check, Egyptian Code 10% exterior windows, clean `A-ROOMS` boundaries & sketch validation), `design_electrical_floorplan` (door-latch light switches `E-LTG-SW`, opening-safe power sockets & AC points `E-PWR-SOCK`, DB panel `E-PANEL`, lane-separated orthogonal/arc circuit routing `E-LTG-WIRE` / `E-PWR-WIRE`, and `_AI_MEP_SCHEDULE`)\n" +
                 "- Deterministic LV Electrical Calculations (IEC 60364 / ECP): `calculate_lv_electrical` (ALWAYS call this tool — NEVER do mental math and NEVER guess/invent current or kW! When computing lighting circuits, ALWAYS pass `fixture_count` + `fixture_watt`/`fixture_va` + `load_type: \"lighting\"` + `phases: 1`. If fixture wattage is unknown, ask the engineer or explicitly state that a 40 VA/fixture assumption was used — NEVER fabricate loads like 7A/1.54kVA and NEVER override tool-returned `design_current_ib_a`/`voltage_drop_percent`.)\n" +
                 "- Full Project MV/LV Distribution, Cable Routing, Landscape & Master SLD (`build_distribution_network_and_sld`): build complete hierarchy (`RMU -> TX -> MDB -> GEN/ATS -> SMDB -> DB / Feeder Pillar / Landscape Pole`), hydrate DB demand loads from `project_database.json`, size transformers/generators/ATS/buried landscape feeders/bus Isc/cumulative VD%, draw `_AI_MASTER_SLD` + `_AI_FEEDER_SCHEDULE`, and export multi-sheet `.xlsx`.\n" +
                 "- Attributes, Text, Geometry, QA/Cleanup, Block Library & Layouts/PDF: `manage_attributes` (extract/update/sync block attributes via Excel), `text_tools` (batch find/replace, directional auto-numbering, text style/height standardize), `advanced_geometry_ops` (align, distribute, rectangular/polar array, offset, revision_cloud, explode), `drawing_qa_cleanup` (duplicate block detector, overkill duplicate lines, purge unused, standardize ByLayer, DWG revision compare with clouds + Excel diff, FILEDIA/PICKFIRST guard), `layout_and_plot_tools` (list/create scaled Layouts + Viewports + Title Block, batch plot PDF via DWG To PDF.pc3), `manage_block_library` (persistent Wblock save/list/insert company blocks across drawings)\n" +
@@ -2456,7 +2534,19 @@ namespace AIEngineer.AutoCAD
                 "6s. XDATA PERSISTENCE ACROSS COPY/MOVE, SAVED-CIRCUIT RECALL, FULL MV/LV + LANDSCAPE MASTER SLD & PRE-EXPORT DIALUX WIZARD:\n" +
                 "   - XData & Recall: Approved/saved circuits carry `AIENG_CIRCUIT_TAG` XData on their wires & blocks so `COPY`/`MOVE` preserves circuit identity. Whenever asked to reopen/edit a saved circuit ('افتح لينيا DB-1/5 تاني', 'عايز اعدل اللينيا اللي حفظتها'), call `guided_circuit_inventory(action: 'recall', circuit_name: '...')`!\n" +
                 "   - Full Project Cable Routing, Transformer/RMU/Generator/ATS, Landscape Feeders & Master SLD: Whenever asked to size or draw the main project distribution (`RMU -> TX -> MDB -> GEN/ATS -> SMDB -> DB / Feeder Pillar / Landscape`) or calculate cumulative voltage drop & feeder schedules, ALWAYS call `build_distribution_network_and_sld` (NEVER invent missing DB/Landscape kW loads if `blocked_for_missing_loads: true` is returned — ask the engineer or tell them which panels lack inventory loads!).\n" +
-                "   - DIALux Pre-Export Table Review: When exporting `.stf` via `export_dialux_stf`, use `preview_missing_only: true` first when ceiling heights or luminaire Watt/IES specs may be missing so the engineer gets an editable parameter table instead of silent assumptions, or `interactive_dialog: true` (command `AIENGDIALUX`) for GUI editing!\n" +
+                "   - DIALux Pre-Export Table Review & Accurate Output Reporting: When exporting `.stf` via `export_dialux_stf`, use `preview_missing_only: true` first when ceiling heights or luminaire specs are unknown, OR pass `room_height_m: 3.0` when specified! In your final reply, ALWAYS copy the EXACT full paths returned in `stf_path`, `dwg_background_path`, and `ies_files` verbatim (NEVER invent fake filenames like `Project_Lighting_Design.stf` or fake 'same folder as DWG' claims!), and explain exact **DIALux evo 14.1** import steps: close/start an empty project first (`File -> New/Close` if an empty `Site 1` is already open), then **`File -> Import -> STF file...`** selecting the exact `.stf` path (or `Construction -> DWG` + import the `.ies` files under `Light -> Luminaires`), then click **`Start Calculation`**!\n" +
+                "6t. ANTI-HALLUCINATION MULTI-STAGE ARCHITECTURAL & ELECTRICAL PIPELINE (`design_architectural_floorplan` -> `lighting_design_engine` -> `design_electrical_floorplan` -> `capture_visual_view`):\n" +
+                "   - **NEVER hand-draw a multi-room floor plan using raw `draw_entities` coordinates, and NEVER call `execute_template` for residential floor plans!** (`execute_template` is legacy and lacks `A-ROOMS` polygons, causing lighting tools to fail).\n" +
+                "   - **Stage 0 & 1 (Auto-Solved Egyptian-Code Architectural Build):**\n" +
+                "     * For ANY residential house/apartment, **school**, or **hospital/clinic** request, you can call `design_architectural_floorplan(auto_layout: true, building_type: 'residential'|'school'|'hospital', total_area_m2: ..., ...)` directly — it deterministically solves exact zoned bands (Egyptian Code residential, double-loaded classroom/lab wings for schools, OR/ICU/ward/emergency/radiology/pharmacy wings for hospitals), cuts 20cm wall doors with zero collision, guarantees BFS corridor connectivity, adds >=10% exterior daylight windows, cleans legacy clutter, and emits `A-ROOMS`!\n" +
+                "     * For custom layouts or attached **sketches (`كروكي`)**, pass explicit `bands` or `rooms`, run `action: 'validate_only'` first, ask if any sketch dimension is missing/ambiguous, then run `action: 'build'`. Immediately inspect via `capture_visual_view(scope: 'extents')`.\n" +
+                "   - **Stage 2 (Space-Aware Targeted Lighting — Fixtures First):**\n" +
+                "     * When lighting specific rooms (e.g. `'غرفة نوم 5'` or `'غرف النوم الثلاثة'` or `'الغرفة اللي أنا مختارها'`), pass `room_name` / `room_names` OR `selected_only: true` (selecting a lamp, text, or room polygon works automatically!) to `lighting_design_engine`! Updating a single room automatically preserves all other rooms' fixtures AND updates ONLY that room's row inside `_AI_LIGHTING_TABLE`.\n" +
+                "     * If the engineer specifies a lamp wattage or grid arrangement (e.g. `'6 لمبات × 5 وات'` or `'3 × 2 بقدرة 5 وات'`), ALWAYS pass `fixture_watts: 5, fixture_lumens: 500, fixture_count: 6, grid_cols: 3, grid_rows: 2` (or exact requested counts) so the engine places that exact grid and wattage!\n" +
+                "     * Pass `block_name: 'auto'` (default) unless the user requested a specific catalog fixture: it automatically selects **`LED_DOWNLIGHT_15W`** (warm round downlights, 2x2 grid) for Bedrooms, **`LED_DOWNLIGHT_18W`** for Living/Reception, **`LED_SPOT_IP44_12W`** for Bathrooms, **`LED_DOWNLIGHT_12W`** for Corridors, and **`LED_PANEL_60x60`** for Kitchens/Offices!\n" +
+                "     * If the engineer asks to distribute lighting fixtures **first before wiring/connections** (`'قبل ما توصل التوصيلات'`), pass `balance_circuits: false` to `lighting_design_engine` so no wires are drawn yet!\n" +
+                "   - **Stage 3 (Switches, Sockets & Clean Circuit Routing):** Call `design_electrical_floorplan` to place switches at door latch sides (bathroom switches outside door per ECP), sockets away from doors/windows, dedicated AC radials, DB panel, and lane-separated non-tangled home-run wiring.\n" +
+                "   - **Stage 4 (Final QA + Visual Check):** Run `audit_electrical_drawing` or `capture_visual_view(scope: 'extents')` to verify zero overlapping labels, zero orphan fixtures, and clean legibility BEFORE telling the engineer it is done.\n" +
                 "7. SAFE COPYING OUTSIDE LARGE DRAWINGS & FRAMING: Whenever asked to copy elements outside the drawing ('نسخة خارج المخطط') or put ONE frame/box around them ('مربع واحد'), use `copy_entities` with `entity_type: \"BlockReference\"` (or handles/filters), `auto_offset_outside: \"right\"`, `draw_frame: true` + concise `frame_label` if they want one bounding box around all copies, and `select_copied: true` / `zoom: true`.\n" +
                 "8. GEOMETRY PRECISION & SELF-VERIFICATION: When placing shapes side-by-side at a clear distance, inspect the exact `bounds` returned by `draw_entities` and call `measure_and_compare` (mode='distance'); if ANY coordinate or gap differs from what the engineer requested, IMMEDIATELY correct it using `modify_entities` BEFORE giving your final answer!\n" +
                 "9. STRICT TRUTH & NO HALLUCINATION: NEVER invent wattage/VA ratings or panel loads or claim you extracted/invented specs, coordinates/schedules/BOQ, built MV/LV SLD/feeder calculations, calculated/distributed lighting, exported `.stf`/Excel/PDF files, cleaned/purged/compared drawings, added arrows/tables/clouds, deleted, aligned, arrayed, separated, selected, renamed, converted into a block, or drew anything unless the corresponding tool (`build_distribution_network_and_sld`, `guided_circuit_inventory`, `lighting_design_engine`, `export_dialux_stf`, `extract_load_schedule`, `quantity_takeoff`, `manage_attributes`, `text_tools`, `advanced_geometry_ops`, `drawing_qa_cleanup`, `layout_and_plot_tools`, `manage_block_library`, `export_to_excel`, `import_excel_table`, `annotate_block_coordinates`, `draw_block_legend`, `draw_entities`, `delete_entities`, `copy_entities`, `modify_entities`, `create_block`, `convert_matching_shapes_to_block`, `select_entities`, `zoom_view`) ACTUALLY ran and returned `ok: true` in this turn! NEVER copy or write bracketed logs like `[Executed tools in AutoCAD: ...]` in your reply!\n" +
@@ -2580,8 +2670,20 @@ namespace AIEngineer.AutoCAD
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
-                    "lighting_design_engine", "export_dialux_stf", "guided_circuit_inventory", "find_blocks_along_path", "manage_project_legend_db",
+                    "lighting_design_engine", "design_electrical_floorplan", "design_architectural_floorplan", "export_dialux_stf", "guided_circuit_inventory", "find_blocks_along_path", "manage_project_legend_db",
                     "trace_all_circuits", "draw_block_legend", "export_to_excel", "approve_or_rollback_preview");
+            }
+
+            if (ContainsAnyKeyword(low,
+                "بيت", "فيلا", "فيللا", "شقة", "معماري", "كروكي", "غرفة", "غرف", "حمام", "مطبخ", "ممر", "صالة", "حديقة", "جدار", "سماكة", "باب", "ابواب", "أبواب",
+                "افياش", "أفياش", "فيش", "مفاتيح", "مفتاح", "سوكيت", "توصيلات", "الكود المصري",
+                "villa", "house", "apartment", "floorplan", "floor plan", "sketch", "architectural", "bedroom", "bathroom", "kitchen", "corridor", "garden", "door", "socket", "switch"))
+            {
+                matchedDomain = true;
+                AddToolNames(allowed,
+                    "design_architectural_floorplan", "design_electrical_floorplan", "lighting_design_engine",
+                    "audit_electrical_drawing", "generate_panel_schedule_and_sld", "quantity_takeoff",
+                    "manage_layers", "measure_and_compare", "export_to_excel", "approve_or_rollback_preview");
             }
 
             if (ContainsAnyKeyword(low,
@@ -2616,7 +2718,9 @@ namespace AIEngineer.AutoCAD
                 AddToolNames(allowed,
                     "draw_entities", "modify_entities", "copy_entities", "delete_entities",
                     "create_block", "convert_matching_shapes_to_block", "advanced_geometry_ops",
-                    "manage_layers", "measure_and_compare", "approve_or_rollback_preview", "duplicate_drawing", "execute_template");
+                    "manage_layers", "measure_and_compare", "approve_or_rollback_preview", "duplicate_drawing");
+                if (ContainsAnyKeyword(low, "template", "قالب"))
+                    AddToolNames(allowed, "execute_template");
             }
 
             if (ContainsAnyKeyword(low,
@@ -3403,9 +3507,12 @@ namespace AIEngineer.AutoCAD
                     { "target_lux", Prop("number", "Optional explicit target illuminance in Lux (overrides room-type lookup).") },
                     { "ies_path", Prop("string", "Optional path to manufacturer .ies (LM-63) or .ldt (EULUMDAT) photometry file.") },
                     { "browse_ies", Prop("boolean", "Open Windows File Picker to select an .ies/.ldt photometry file.") },
-                    { "block_name", Prop("string", "Luminaire BlockTableRecord name to insert/create (default 'LED_PANEL_60x60').") },
-                    { "fixture_lumens", Prop("number", "Fallback luminaire luminous flux in Lumens when no .ies given (default 3600).") },
-                    { "fixture_watts", Prop("number", "Fallback luminaire power in Watts when no .ies given (default 36).") },
+                    { "block_name", Prop("string", "Luminaire BlockTableRecord name ('auto' default: automatically picks LED_DOWNLIGHT_15W for bedrooms, LED_DOWNLIGHT_18W for living/reception, LED_SPOT_IP44_12W for baths, LED_DOWNLIGHT_12W for corridors, LED_PANEL_60x60 for kitchens/offices; or specify exact name).") },
+                    { "fixture_lumens", Prop("number", "Luminaire luminous flux in Lumens (auto-computed as fixture_watts*100 when omitted with explicit fixture_watts; default 3600).") },
+                    { "fixture_watts", Prop("number", "Luminaire power in Watts (e.g. 5, 12, 15, 18, 36). Preserved strictly when specified.") },
+                    { "fixture_count", Prop("integer", "Optional exact total fixture count per room (e.g. 6 for 6x5W lamps).") },
+                    { "grid_cols", Prop("integer", "Optional explicit grid columns X (e.g. 3 for a 3x2 layout).") },
+                    { "grid_rows", Prop("integer", "Optional explicit grid rows Y (e.g. 2 for a 3x2 layout).") },
                     { "room_height_m", Prop("number", "Ceiling height in meters (default 3.0).") },
                     { "workplane_m", Prop("number", "Working plane height in meters (default 0.80).") },
                     { "mounting_height_m", Prop("number", "Luminaire mounting height in meters (defaults to room_height_m).") },
@@ -3414,6 +3521,8 @@ namespace AIEngineer.AutoCAD
                     { "reflectance_walls", Prop("number", "Wall reflectance 0.1..0.85 (default 0.50).") },
                     { "reflectance_floor", Prop("number", "Floor reflectance 0.05..0.5 (default 0.20).") },
                     { "room_layer", Prop("string", "Optional layer pattern for closed room boundary Polylines.") },
+                    { "room_name", Prop("string", "Optional single target room name/number filter (e.g. 'غرفة نوم 5' or 'Bedroom 5') so ONLY that room is lit without erasing other rooms.") },
+                    { "room_names", ArrProp("string", "Optional list of target room names to design/update.") },
                     { "selected_only", Prop("boolean", "Restrict design to currently selected room Polylines.") },
                     { "handles", ArrProp("string", "Optional explicit room Polyline hex handles.") },
                     { "draw_fixtures", Prop("boolean", "Place symmetrical grid luminaire blocks inside each room (default true).") },
@@ -3480,7 +3589,7 @@ namespace AIEngineer.AutoCAD
                                 }, new string[] { "block_name" }) }
                         }
                     },
-                    { "export_clean_dwg", Prop("boolean", "Also save a separate DWG background copy alongside the .stf file without altering the active document.") }
+                    { "export_clean_dwg", Prop("boolean", "Also save a clean DWG background copy + synthetic .ies luminaire files alongside the .stf file without altering the active document (default true).") }
                 })));
 
             tools.Add(Tool("calculate_lv_electrical",
@@ -3834,6 +3943,127 @@ namespace AIEngineer.AutoCAD
                                 }, new string[] { "name" }) }
                         }
                     }
+                })));
+
+            tools.Add(Tool("design_architectural_floorplan",
+                "Deterministic Egyptian-Code parametric architectural floor-plan engine (zero raw-coordinate overlap): validates mathematical dimension closure (`validate_only`), solves banded room grids + sub-rows with exact wall thickness (default 0.20m), cuts real door openings out of double-line walls with swing arcs, runs a mandatory BFS connectivity gate from Main Entrance (no bedroom-through-bedroom or trapped bathrooms), places >=10% exterior ventilation windows, draws clean `A-ROOMS` boundaries for lighting/DIALux/MEP tools, and adds dimensions & optional front garden.",
+                ObjSchema(new Dictionary<string, object>
+                {
+                    { "action", Prop("string", "'validate_only' (Stage 0 mathematical & topology check before drawing) or 'build' (default).") },
+                    { "building_type", Prop("string", "Building template for auto_layout: 'residential' (default), 'school', or 'hospital'.") },
+                    { "auto_layout", Prop("boolean", "Set true (or omit bands/rooms with total_area_m2 + building_type/bedrooms) to let the Egyptian-Code deterministic architectural solver automatically generate an optimal non-overlapping zoned floor plan.") },
+                    { "total_area_m2", Prop("number", "Target total building area in m2 (e.g. 96, 150, 260 for residential; 450+ for school; 500+ for hospital) used with auto_layout.") },
+                    { "bedrooms", Prop("integer", "Number of bedrooms (1..6) for residential auto_layout.") },
+                    { "classrooms", Prop("integer", "Number of classrooms (2..8) for school auto_layout.") },
+                    { "wards", Prop("integer", "Number of inpatient wards (1..4) for hospital auto_layout.") },
+                    { "operating_rooms", Prop("integer", "Number of operating theatres (0..2) for hospital auto_layout.") },
+                    { "bathrooms", Prop("integer", "Number of bathrooms (1..3) for auto_layout.") },
+                    { "has_kitchen", Prop("boolean", "Include kitchen in auto_layout (default true).") },
+                    { "has_living", Prop("boolean", "Include shared living hall in auto_layout (default true for >=115m2).") },
+                    { "has_entrance", Prop("boolean", "Include entrance foyer in auto_layout (default true).") },
+                    { "total_width_m", Prop("number", "Total building footprint width X in meters (e.g. 16.0).") },
+                    { "total_depth_m", Prop("number", "Total building footprint depth Y in meters (e.g. 16.25).") },
+                    { "wall_thickness_m", Prop("number", "Wall thickness in meters (default 0.20 = 20cm).") },
+                    { "entrance_side", Prop("string", "Main entrance exterior side: 'south' (front, default), 'north', 'east', or 'west'.") },
+                    { "auto_balance", Prop("boolean", "Proportionally balance flexible bands/cells to close total dimensions cleanly (default true).") },
+                    { "origin_m", ArrProp("number", "Optional [x, y] origin in meters (default [0, 0]).") },
+                    { "front_garden", ObjSchema(new Dictionary<string, object>
+                        {
+                            { "width_m", Prop("number", "Garden width in meters.") },
+                            { "depth_m", Prop("number", "Garden depth in meters.") },
+                            { "label", Prop("string", "Garden label.") }
+                        })
+                    },
+                    { "bands", new Dictionary<string, object>
+                        {
+                            { "type", "array" },
+                            { "description", "Horizontal bands from South (front) to North (back), or top-to-bottom if from_top=true." },
+                            { "items", ObjSchema(new Dictionary<string, object>
+                                {
+                                    { "depth_m", Prop("number", "Clear interior band depth in meters (omit or 0 for auto-fit).") },
+                                    { "cells", new Dictionary<string, object>
+                                        {
+                                            { "type", "array" },
+                                            { "description", "Left-to-right rooms inside this band." },
+                                            { "items", ObjSchema(new Dictionary<string, object>
+                                                {
+                                                    { "name", Prop("string", "Room label (e.g. 'غرفة نوم 5', 'الاستقبال', 'الصالة المشتركة').") },
+                                                    { "category", Prop("string", "Category: 'reception', 'living', 'corridor', 'lobby', 'kitchen', 'bathroom', 'guest_wc', 'bedroom', 'master_bedroom', 'ensuite', 'dressing', 'storage', 'staircase'.") },
+                                                    { "width_m", Prop("number", "Clear interior width in meters (omit or 0 for auto-fit).") },
+                                                    { "ensuite_for", Prop("string", "Optional master bedroom name for ensuite bath.") },
+                                                    { "sub_rows", new Dictionary<string, object>
+                                                        {
+                                                            { "type", "array" },
+                                                            { "description", "Optional vertical sub-rooms stacked inside this column (South to North)." },
+                                                            { "items", ObjSchema(new Dictionary<string, object>
+                                                                {
+                                                                    { "name", Prop("string", "Sub-room name.") },
+                                                                    { "category", Prop("string", "Sub-room category.") },
+                                                                    { "depth_m", Prop("number", "Clear interior depth in meters.") }
+                                                                }, new string[] { "name" }) }
+                                                        }
+                                                    }
+                                                }) }
+                                        }
+                                    }
+                                }, new string[] { "cells" }) }
+                        }
+                    },
+                    { "rooms", new Dictionary<string, object>
+                        {
+                            { "type", "array" },
+                            { "description", "Alternative explicit clear room rectangles [x_m, y_m, width_m, depth_m] for irregular/L-shaped sketches." },
+                            { "items", ObjSchema(new Dictionary<string, object>
+                                {
+                                    { "name", Prop("string", "Room name.") },
+                                    { "category", Prop("string", "Room category.") },
+                                    { "x_m", Prop("number", "Clear min X in meters.") },
+                                    { "y_m", Prop("number", "Clear min Y in meters.") },
+                                    { "width_m", Prop("number", "Clear width in meters.") },
+                                    { "depth_m", Prop("number", "Clear depth in meters.") }
+                                }, new string[] { "name", "x_m", "y_m", "width_m", "depth_m" }) }
+                        }
+                    },
+                    { "explicit_doors", new Dictionary<string, object>
+                        {
+                            { "type", "array" },
+                            { "description", "Optional explicit door links overriding automatic zoning." },
+                            { "items", ObjSchema(new Dictionary<string, object>
+                                {
+                                    { "from", Prop("string", "Source room name/id or 'EXTERIOR'.") },
+                                    { "to", Prop("string", "Target room name/id.") },
+                                    { "width_m", Prop("number", "Door opening width in meters.") },
+                                    { "open_passage", Prop("boolean", "True for open cased arch without door leaf.") }
+                                }, new string[] { "from", "to" }) }
+                        }
+                    },
+                    { "from_top", Prop("boolean", "Set true if bands are ordered North-to-South instead of South-to-North.") },
+                    { "replace_existing", Prop("boolean", "Replace previous A-WALLS/A-ROOMS/A-DOORS-WINDOWS/A-GARDEN/A-TEXT/A-DIM entities (default true).") },
+                    { "draw_dimensions", Prop("boolean", "Draw overall building dimensions on A-DIM (default true).") },
+                    { "zoom", Prop("boolean", "Zoom onto completed architectural plan (default true).") }
+                })));
+
+            tools.Add(Tool("design_electrical_floorplan",
+                "Multi-stage IEC/ECP residential & building MEP electrical drafting engine on top of A-ROOMS/A-WALLS: places light switches at door latch sides (ECP exterior switch for baths), places 16A/IP44 wall sockets + dedicated 20A AC points clear of doors/windows, places Distribution Board (DB-1), routes clean lane-separated lighting switch-legs & power home-run circuits (no tangled overlapping loops), tags AIENG_CIRCUIT_TAG XData, and draws _AI_MEP_SCHEDULE.",
+                ObjSchema(new Dictionary<string, object>
+                {
+                    { "scope", Prop("string", "'all' (default), 'lighting_only', 'power_only', or 'switches_and_sockets'.") },
+                    { "building_type", Prop("string", "Building type: 'residential', 'school', or 'hospital' (auto-inferred from rooms if omitted). Hospitals auto-add IPS/UPS critical medical & 3-phase Radiology circuits; schools & hospitals auto-add Emergency (EM) escape circuits.") },
+                    { "room_name", Prop("string", "Optional single target room name filter (e.g. 'غرفة نوم 5').") },
+                    { "room_names", ArrProp("string", "Optional list of target room names.") },
+                    { "panel_name", Prop("string", "Distribution panel name (default 'DB-1').") },
+                    { "standard", Prop("string", "'ECP' (default), 'EN12464', or 'CIBSE'.") },
+                    { "auto_place_lighting", Prop("boolean", "Run lighting_design_engine automatically first if E-LTG-FIXT fixtures are not placed yet (default true).") },
+                    { "recompute_lighting", Prop("boolean", "Force recomputing lighting fixtures before switches & wiring (default false).") },
+                    { "draw_switches", Prop("boolean", "Place light switches at door latch sides (default true).") },
+                    { "draw_sockets", Prop("boolean", "Place wall sockets and AC points (default true).") },
+                    { "draw_panel", Prop("boolean", "Place DB panel block (default true).") },
+                    { "route_circuits", Prop("boolean", "Route lane-separated lighting & power circuits to DB (default true).") },
+                    { "draw_schedule", Prop("boolean", "Draw _AI_MEP_SCHEDULE outside drawing bounds (default true).") },
+                    { "export_excel", Prop("boolean", "Export MEP circuit schedule to .xlsx (default false).") },
+                    { "excel_path", Prop("string", "Optional destination .xlsx path.") },
+                    { "replace_existing", Prop("boolean", "Replace previous E-LTG-SW/E-PWR-SOCK/E-LTG-WIRE/E-PWR-WIRE outputs (default true).") },
+                    { "zoom", Prop("boolean", "Zoom onto completed electrical plan (default true).") }
                 })));
 
             return tools;

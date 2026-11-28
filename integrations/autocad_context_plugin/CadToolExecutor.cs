@@ -376,6 +376,10 @@ namespace AIEngineer.AutoCAD
                         return ManageBlockLibrary(doc, args);
                     case "lighting_design_engine":
                         return LightingDesignEngine(doc, args);
+                    case "design_architectural_floorplan":
+                        return DesignArchitecturalFloorplan(doc, args);
+                    case "design_electrical_floorplan":
+                        return DesignElectricalFloorplan(doc, args);
                     case "export_dialux_stf":
                         return ExportDialuxStf(doc, args);
                     case "calculate_lv_electrical":

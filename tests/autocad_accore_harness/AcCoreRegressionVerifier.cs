@@ -168,7 +168,7 @@ namespace AcCoreRegressionHarness
                     }
                 }
                 ed.WriteMessage("\nAUTOCAD_TOOLS=" + specs.Count + "|SCHEMA_ERRORS=" + (coreSchemaErrors + newToolDescErrors) + "\n");
-                AssertTrue(specs.Count == 42, "Expected 42 tools, got " + specs.Count);
+                AssertTrue(specs.Count == 44, "Expected 44 tools, got " + specs.Count);
                 AssertTrue(coreSchemaErrors == 0 && newToolDescErrors == 0, "Schema errors found");
 
                 MethodInfo selectSpecs = agentType.GetMethod("SelectRelevantToolSpecs", flags);
@@ -198,6 +198,15 @@ namespace AcCoreRegressionHarness
                 AssertTrue(rMfg.Contains("design_panel_manufacturing_layout"), "Panel Mfg router missing tool");
                 AssertTrue(rInv.Contains("guided_circuit_inventory") && rInv.Contains("manage_project_legend_db"), "Guided inventory router missing tools");
                 AssertTrue(rDist.Contains("build_distribution_network_and_sld"), "Distribution network router missing build_distribution_network_and_sld");
+
+                // 1B. Verify UserRequestsUndoOrRestore does NOT falsely match "مرجع" (reference) or "مراجعة"
+                MethodInfo reqUndo = agentType.GetMethod("UserRequestsUndoOrRestore", flags);
+                AssertTrue(reqUndo != null, "UserRequestsUndoOrRestore missing");
+                AssertTrue(!(bool)reqUndo.Invoke(null, new object[] { "\u0639\u0627\u064a\u0632 \u0634\u0642\u0629 \u0645\u0633\u0627\u062d\u062a\u0647\u0627 210 \u0645\u062a\u0631 \u0628\u062f\u0648\u0646 \u0645\u0631\u062c\u0639 \u0647\u0646\u062f\u0633\u064a \u0648\u0627\u0635\u0648\u0644 \u0627\u0644\u0639\u0645\u0644" }), "False undo match on مرجع!");
+                AssertTrue(!(bool)reqUndo.Invoke(null, new object[] { "\u0639\u0645\u0644 \u0645\u0631\u0627\u062c\u0639\u0629 \u0639\u0644\u0649 \u0627\u0644\u0645\u062e\u0637\u0637" }), "False undo match on مراجعة!");
+                AssertTrue((bool)reqUndo.Invoke(null, new object[] { "\u062a\u0631\u0627\u062c\u0639 \u0639\u0646 \u0622\u062e\u0631 \u062e\u0637\u0648\u0629" }), "Undo match failed on تراجع");
+                AssertTrue((bool)reqUndo.Invoke(null, new object[] { "\u0631\u062c\u0639 \u0627\u0644\u062e\u0637\u0648\u0629 \u0627\u0644\u0633\u0627\u0628\u0642\u0629" }), "Undo match failed on رجع");
+                AssertTrue((bool)reqUndo.Invoke(null, new object[] { "undo last action please" }), "Undo match failed on English undo");
 
                 // 2. JIT Method Preparation
                 Type execType = ctxAsm.GetType("AIEngineer.AutoCAD.CadToolExecutor");
@@ -1880,6 +1889,733 @@ namespace AcCoreRegressionHarness
                     "Test 16D exact lock failed (matched=" + GetIntVal(r16dLock, "matched_blocks_count") +
                     ", len=" + GetDblVal(r16dLock, "total_path_length_m") + ")");
                 ed.WriteMessage("\nTEST16D=OK|LOCKED_BLOCKS=2|LEN_M=10\n");
+
+                // TEST17: Anti-Hallucination Architectural Plan (260m2, 5 bedrooms, 2 baths, kitchen, 20cm walls) + Connectivity Gate + Isolated Bedroom 5 Lighting + Full MEP
+                // Clear existing ModelSpace entities on a clean offset or fresh region at origin [500, 500]
+                Dictionary<string, object> badPlanArgs = new Dictionary<string, object>
+                {
+                    { "action", "validate_only" },
+                    { "total_width_m", 10.0 },
+                    { "total_depth_m", 8.0 },
+                    { "wall_thickness_m", 0.20 },
+                    { "bands", new object[]
+                        {
+                            new Dictionary<string, object>
+                            {
+                                { "depth_m", 3.70 },
+                                { "cells", new object[]
+                                    {
+                                        new Dictionary<string, object> { { "name", "الاستقبال" }, { "category", "reception" }, { "width_m", 5.0 } },
+                                        new Dictionary<string, object> { { "name", "غرفة نوم 1" }, { "category", "bedroom" }, { "width_m", 4.4 } }
+                                    }
+                                }
+                            },
+                            new Dictionary<string, object>
+                            {
+                                { "depth_m", 3.70 },
+                                { "cells", new object[]
+                                    {
+                                        new Dictionary<string, object> { { "name", "غرفة نوم 2" }, { "category", "bedroom" }, { "width_m", 5.0 } },
+                                        new Dictionary<string, object> { { "name", "غرفة نوم 3" }, { "category", "bedroom" }, { "width_m", 4.4 } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                Dictionary<string, object> r17Bad = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_architectural_floorplan", badPlanArgs
+                });
+                AssertTrue(!GetBoolVal(r17Bad, "ok") && GetStrVal(r17Bad, "stage") == "connectivity_topology_gate",
+                    "Test 17A expected connectivity gate rejection for trapped bedrooms, got: " + jss.Serialize(r17Bad));
+
+                // Clear drawing briefly before Test 17B so LightingDesignEngine & MEP inspect strictly the 260m2 villa rooms
+                using (Transaction trClr17 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt17 = (BlockTable)trClr17.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms17 = (BlockTableRecord)trClr17.GetObject(bt17[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    foreach (ObjectId oid in ms17)
+                    {
+                        Entity ent = trClr17.GetObject(oid, OpenMode.ForWrite, false, true) as Entity;
+                        if (ent != null && !ent.IsErased) ent.Erase(true);
+                    }
+                    db.Insunits = UnitsValue.Undefined; // verify automatic meter inference too!
+                    trClr17.Commit();
+                }
+
+                Dictionary<string, object> villa260Args = new Dictionary<string, object>
+                {
+                    { "action", "build" },
+                    { "total_width_m", 16.00 },
+                    { "total_depth_m", 16.25 },
+                    { "wall_thickness_m", 0.20 },
+                    { "entrance_side", "south" },
+                    { "zoom", false },
+                    { "front_garden", new Dictionary<string, object> { { "width_m", 16.00 }, { "depth_m", 6.00 }, { "label", "الحديقة الأمامية" } } },
+                    { "bands", new object[]
+                        {
+                            new Dictionary<string, object>
+                            {
+                                { "depth_m", 4.50 },
+                                { "cells", new object[]
+                                    {
+                                        new Dictionary<string, object> { { "name", "الاستقبال والصالون" }, { "category", "reception" }, { "width_m", 9.40 } },
+                                        new Dictionary<string, object>
+                                        {
+                                            { "width_m", 2.00 },
+                                            { "sub_rows", new object[]
+                                                {
+                                                    new Dictionary<string, object> { { "name", "حمام الضيوف (1)" }, { "category", "guest_wc" }, { "depth_m", 2.70 } },
+                                                    new Dictionary<string, object> { { "name", "موزع الضيوف" }, { "category", "lobby" }, { "depth_m", 1.60 } }
+                                                }
+                                            }
+                                        },
+                                        new Dictionary<string, object> { { "name", "المطبخ" }, { "category", "kitchen" }, { "width_m", 3.80 } }
+                                    }
+                                }
+                            },
+                            new Dictionary<string, object>
+                            {
+                                { "depth_m", 4.40 },
+                                { "cells", new object[]
+                                    {
+                                        new Dictionary<string, object> { { "name", "غرفة نوم 5" }, { "category", "bedroom" }, { "width_m", 4.60 } },
+                                        new Dictionary<string, object> { { "name", "الصالة المشتركة" }, { "category", "living" }, { "width_m", 6.20 } },
+                                        new Dictionary<string, object> { { "name", "غرفة نوم 4" }, { "category", "bedroom" }, { "width_m", 4.40 } }
+                                    }
+                                }
+                            },
+                            new Dictionary<string, object>
+                            {
+                                { "depth_m", 1.50 },
+                                { "cells", new object[]
+                                    {
+                                        new Dictionary<string, object> { { "name", "ممر التوزيع الخلفي" }, { "category", "corridor" }, { "width_m", 15.60 } }
+                                    }
+                                }
+                            },
+                            new Dictionary<string, object>
+                            {
+                                { "depth_m", 4.85 },
+                                { "cells", new object[]
+                                    {
+                                        new Dictionary<string, object> { { "name", "غرفة نوم 1 (Master)" }, { "category", "master_bedroom" }, { "width_m", 4.20 } },
+                                        new Dictionary<string, object>
+                                        {
+                                            { "width_m", 2.60 },
+                                            { "sub_rows", new object[]
+                                                {
+                                                    new Dictionary<string, object> { { "name", "الحمام العائلي (2)" }, { "category", "bathroom" }, { "depth_m", 3.00 } },
+                                                    new Dictionary<string, object> { { "name", "دريسنج" }, { "category", "dressing" }, { "ensuite_for", "غرفة نوم 1" }, { "depth_m", 1.65 } }
+                                                }
+                                            }
+                                        },
+                                        new Dictionary<string, object> { { "name", "غرفة نوم 2" }, { "category", "bedroom" }, { "width_m", 4.10 } },
+                                        new Dictionary<string, object> { { "name", "غرفة نوم 3" }, { "category", "bedroom" }, { "width_m", 4.10 } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                Dictionary<string, object> r17Arch = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_architectural_floorplan", villa260Args
+                });
+                ed.WriteMessage("\nTEST17B=" + jss.Serialize(r17Arch) + "\n");
+                AssertTrue(GetBoolVal(r17Arch, "ok") &&
+                           GetBoolVal(r17Arch, "connectivity_verified") &&
+                           Math.Abs(GetDblVal(r17Arch, "footprint_area_m2") - 260.0) < 0.1 &&
+                           GetIntVal(r17Arch, "doors_count") >= 10 &&
+                           GetIntVal(r17Arch, "windows_count") >= 8,
+                    "Test 17B architectural 260m2 build failed: " + jss.Serialize(r17Arch));
+
+                // 17C: Isolated Bedroom 5 lighting ONLY (must process exactly 1 room, not all 11 or garden, and produce realistic Lux!)
+                Dictionary<string, object> r17Ltg5 = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "lighting_design_engine",
+                    new Dictionary<string, object>
+                    {
+                        { "room_name", "غرفة نوم 5" },
+                        { "standard", "ECP" },
+                        { "zoom", false }
+                    }
+                });
+                ed.WriteMessage("\nTEST17C=" + jss.Serialize(r17Ltg5) + "\n");
+                AssertTrue(GetBoolVal(r17Ltg5, "ok") &&
+                           GetIntVal(r17Ltg5, "rooms_processed") == 1 &&
+                           Math.Abs(GetDblVal(r17Ltg5, "units_per_m") - 1.0) < 1e-3,
+                    "Test 17C isolated Bedroom 5 lighting failed: " + jss.Serialize(r17Ltg5));
+                IList r17RoomsList = r17Ltg5["rooms"] as IList;
+                AssertTrue(r17RoomsList != null && r17RoomsList.Count == 1, "Test 17C expected 1 room summary");
+                Dictionary<string, object> r17Rm5 = (Dictionary<string, object>)r17RoomsList[0];
+                double r17AvgLux = GetDblVal(r17Rm5, "avg_lux");
+                AssertTrue(r17AvgLux >= 130.0 && r17AvgLux <= 450.0, "Test 17C unrealistic Avg Lux for Bedroom 5: " + r17AvgLux);
+
+                // 17D: Full MEP distribution (lighting all rooms + switches + sockets + AC + DB-1 + lane-separated routing)
+                Dictionary<string, object> r17Mep = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_electrical_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "scope", "all" },
+                        { "recompute_lighting", true },
+                        { "zoom", false }
+                    }
+                });
+                ed.WriteMessage("\nTEST17D=" + jss.Serialize(r17Mep) + "\n");
+                AssertTrue(GetBoolVal(r17Mep, "ok") &&
+                           GetIntVal(r17Mep, "switches_placed") >= 8 &&
+                           GetIntVal(r17Mep, "sockets_placed") >= 15 &&
+                           GetIntVal(r17Mep, "circuits_routed") >= 3,
+                    "Test 17D MEP distribution failed: " + jss.Serialize(r17Mep));
+
+                // 17E: 96m2 3-Bedroom Apartment (12.00 x 8.00m) - verify ZERO phantom interior walls crossing rooms & all 3 bedrooms connect via Corridor
+                using (Transaction trClr17e = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt17e = (BlockTable)trClr17e.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms17e = (BlockTableRecord)trClr17e.GetObject(bt17e[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    foreach (ObjectId oid in ms17e)
+                    {
+                        Entity ent = trClr17e.GetObject(oid, OpenMode.ForWrite, false, true) as Entity;
+                        if (ent != null && !ent.IsErased) ent.Erase(true);
+                    }
+                    trClr17e.Commit();
+                }
+
+                Dictionary<string, object> apt96Args = new Dictionary<string, object>
+                {
+                    { "action", "build" },
+                    { "total_width_m", 12.00 },
+                    { "total_depth_m", 8.00 },
+                    { "wall_thickness_m", 0.20 },
+                    { "entrance_side", "south" },
+                    { "zoom", false },
+                    { "bands", new object[]
+                        {
+                            new Dictionary<string, object>
+                            {
+                                { "depth_m", 3.30 },
+                                { "cells", new object[]
+                                    {
+                                        new Dictionary<string, object> { { "name", "مدخل الشقة" }, { "category", "lobby" }, { "width_m", 2.00 } },
+                                        new Dictionary<string, object> { { "name", "الاستقبال والصالة" }, { "category", "reception" }, { "width_m", 6.20 } },
+                                        new Dictionary<string, object> { { "name", "المطبخ" }, { "category", "kitchen" }, { "width_m", 3.00 } }
+                                    }
+                                }
+                            },
+                            new Dictionary<string, object>
+                            {
+                                { "depth_m", 1.20 },
+                                { "cells", new object[]
+                                    {
+                                        new Dictionary<string, object> { { "name", "ممر التوزيع" }, { "category", "corridor" }, { "width_m", 11.60 } }
+                                    }
+                                }
+                            },
+                            new Dictionary<string, object>
+                            {
+                                { "depth_m", 2.70 },
+                                { "cells", new object[]
+                                    {
+                                        new Dictionary<string, object> { { "name", "غرفة نوم 1" }, { "category", "bedroom" }, { "width_m", 3.20 } },
+                                        new Dictionary<string, object> { { "name", "الحمام" }, { "category", "bathroom" }, { "width_m", 2.00 } },
+                                        new Dictionary<string, object> { { "name", "غرفة نوم 2" }, { "category", "bedroom" }, { "width_m", 2.90 } },
+                                        new Dictionary<string, object> { { "name", "غرفة نوم 3" }, { "category", "bedroom" }, { "width_m", 2.70 } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                Dictionary<string, object> r17eApt = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_architectural_floorplan", apt96Args
+                });
+                AssertTrue(GetBoolVal(r17eApt, "ok") &&
+                           GetBoolVal(r17eApt, "connectivity_verified") &&
+                           Math.Abs(GetDblVal(r17eApt, "footprint_area_m2") - 96.0) < 0.1,
+                    "Test 17E 96m2 apartment failed: " + jss.Serialize(r17eApt));
+
+                // Verify ZERO A-WALLS line passes through the interior of Reception [2.40..8.60, 0.20..3.50] or Corridor [0.20..11.80, 3.70..4.90]
+                int phantomWallsInReceptionOrCorridor = 0;
+                using (Transaction trChkWall = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable btW = (BlockTable)trChkWall.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord msW = (BlockTableRecord)trChkWall.GetObject(btW[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in msW)
+                    {
+                        Line ln = trChkWall.GetObject(oid, OpenMode.ForRead) as Line;
+                        if (ln == null || ln.IsErased || !string.Equals(ln.Layer, "A-WALLS", StringComparison.OrdinalIgnoreCase)) continue;
+                        double mx = (ln.StartPoint.X + ln.EndPoint.X) * 0.5;
+                        double my = (ln.StartPoint.Y + ln.EndPoint.Y) * 0.5;
+                        bool inRec = mx > 2.45 && mx < 8.55 && my > 0.25 && my < 3.45;
+                        bool inCorr = mx > 0.25 && mx < 11.75 && my > 3.75 && my < 4.85;
+                        if (inRec || inCorr) phantomWallsInReceptionOrCorridor++;
+                    }
+                    trChkWall.Commit();
+                }
+                AssertTrue(phantomWallsInReceptionOrCorridor == 0,
+                    "Test 17E found phantom walls inside Reception or Corridor: " + phantomWallsInReceptionOrCorridor);
+                ed.WriteMessage("\nTEST17E=OK|AREA=96|PHANTOM_WALLS=0\n");
+
+                // 17F: One-call Auto-Layout 150m2 House (3 Bedrooms, 2 Baths, Kitchen, Living, Reception, Entrance) + Space-Aware LED_DOWNLIGHT_15W on All 3 Bedrooms
+                using (Transaction trClr17f = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt17f = (BlockTable)trClr17f.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms17f = (BlockTableRecord)trClr17f.GetObject(bt17f[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    foreach (ObjectId oid in ms17f)
+                    {
+                        Entity ent = trClr17f.GetObject(oid, OpenMode.ForWrite, false, true) as Entity;
+                        if (ent != null && !ent.IsErased) ent.Erase(true);
+                    }
+                    trClr17f.Commit();
+                }
+
+                Dictionary<string, object> r17fArch = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_architectural_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "auto_layout", true },
+                        { "total_area_m2", 150.0 },
+                        { "bedrooms", 3 },
+                        { "bathrooms", 2 },
+                        { "has_kitchen", true },
+                        { "has_living", true },
+                        { "has_entrance", true },
+                        { "wall_thickness_m", 0.20 },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17fArch, "ok") &&
+                           GetBoolVal(r17fArch, "connectivity_verified") &&
+                           Math.Abs(GetDblVal(r17fArch, "footprint_area_m2") - 150.0) < 1.5,
+                    "Test 17F auto_layout 150m2 failed: " + jss.Serialize(r17fArch));
+
+                Dictionary<string, object> r17fLtg = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "lighting_design_engine",
+                    new Dictionary<string, object>
+                    {
+                        { "room_name", "غرف النوم" },
+                        { "standard", "ECP" },
+                        { "balance_circuits", false },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17fLtg, "ok") &&
+                           GetIntVal(r17fLtg, "rooms_processed") == 3 &&
+                           GetIntVal(r17fLtg, "total_fixtures") == 12,
+                    "Test 17F 3-bedroom downlight distribution failed: " + jss.Serialize(r17fLtg));
+                IList r17fRooms = r17fLtg["rooms"] as IList;
+                AssertTrue(r17fRooms != null && r17fRooms.Count == 3, "Test 17F expected 3 bedroom summaries");
+                foreach (object rObj in r17fRooms)
+                {
+                    Dictionary<string, object> rd = (Dictionary<string, object>)rObj;
+                    AssertTrue(GetStrVal(rd, "luminaire") == "LED_DOWNLIGHT_15W" &&
+                               GetIntVal(rd, "fixtures_count") == 4 &&
+                               GetDblVal(rd, "avg_lux") >= 135.0 && GetDblVal(rd, "avg_lux") <= 450.0,
+                        "Test 17F invalid bedroom luminaire/lux: " + jss.Serialize(rd));
+                }
+                ed.WriteMessage("\nTEST17F=OK|AUTO_150M2|BEDROOMS=3|FIXTURES=12|LED_DOWNLIGHT_15W\n");
+
+                // 17G: 120m2 House -> Entrance=200 lux + Select Lamp inside Bedroom 3 -> 6 x 5W (3x2 grid) + Full Lighting Table Preserved
+                using (Transaction trClr17g = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt17g = (BlockTable)trClr17g.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms17g = (BlockTableRecord)trClr17g.GetObject(bt17g[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    foreach (ObjectId oid in ms17g)
+                    {
+                        Entity ent = trClr17g.GetObject(oid, OpenMode.ForWrite, false, true) as Entity;
+                        if (ent != null && !ent.IsErased) ent.Erase(true);
+                    }
+                    trClr17g.Commit();
+                }
+
+                Dictionary<string, object> r17gArch = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_architectural_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "auto_layout", true },
+                        { "total_area_m2", 120.0 },
+                        { "bedrooms", 3 },
+                        { "bathrooms", 1 },
+                        { "has_kitchen", true },
+                        { "has_living", true },
+                        { "has_entrance", true },
+                        { "wall_thickness_m", 0.20 },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17gArch, "ok") &&
+                           GetBoolVal(r17gArch, "connectivity_verified") &&
+                           Math.Abs(GetDblVal(r17gArch, "footprint_area_m2") - 120.0) < 1.5,
+                    "Test 17G auto_layout 120m2 failed: " + jss.Serialize(r17gArch));
+
+                Dictionary<string, object> r17gLtg1 = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "lighting_design_engine",
+                    new Dictionary<string, object>
+                    {
+                        { "standard", "ECP" },
+                        { "balance_circuits", false },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17gLtg1, "ok") && GetIntVal(r17gLtg1, "rooms_processed") >= 8,
+                    "Test 17G initial 120m2 lighting failed: " + jss.Serialize(r17gLtg1));
+                IList r17gAllRooms = r17gLtg1["rooms"] as IList;
+                bool foundEntrance17g = false;
+                foreach (object rObj in r17gAllRooms)
+                {
+                    Dictionary<string, object> rd = (Dictionary<string, object>)rObj;
+                    if (GetStrVal(rd, "room_name").IndexOf("\u0645\u062f\u062e\u0644", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        foundEntrance17g = true;
+                        AssertTrue(Math.Abs(GetDblVal(rd, "target_lux") - 200.0) < 1.0 &&
+                                   GetStrVal(rd, "luminaire") == "LED_DOWNLIGHT_18W",
+                            "Test 17G Entrance should use 200 lux downlight, got: " + jss.Serialize(rd));
+                    }
+                }
+                AssertTrue(foundEntrance17g, "Test 17G did not find Entrance room in lighting summary");
+
+                // Find a lamp BlockReference inside Bedroom 3 ("غرفة نوم 3") and select ONLY that lamp
+                ObjectId bed3LampId = ObjectId.Null;
+                using (Transaction trPick17g = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable btPick = (BlockTable)trPick17g.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord msPick = (BlockTableRecord)trPick17g.GetObject(btPick[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    Point3d? bed3LblPt = null;
+                    List<BlockReference> eLightRefs = new List<BlockReference>();
+                    foreach (ObjectId oid in msPick)
+                    {
+                        Entity ent = trPick17g.GetObject(oid, OpenMode.ForRead) as Entity;
+                        if (ent == null || ent.IsErased) continue;
+                        MText mt = ent as MText;
+                        string mtStr = mt != null ? (mt.Text ?? mt.Contents ?? "") : "";
+                        if (mt != null && mtStr.IndexOf("\u063a\u0631\u0641\u0629 \u0646\u0648\u0645 3", StringComparison.OrdinalIgnoreCase) >= 0)
+                            bed3LblPt = mt.Location;
+                        DBText dt = ent as DBText;
+                        if (dt != null && (dt.TextString ?? "").IndexOf("\u063a\u0631\u0641\u0629 \u0646\u0648\u0645 3", StringComparison.OrdinalIgnoreCase) >= 0)
+                            bed3LblPt = dt.Position;
+                        BlockReference br = ent as BlockReference;
+                        if (br != null && string.Equals(br.Layer, "E-LTG-FIXT", StringComparison.OrdinalIgnoreCase))
+                            eLightRefs.Add(br);
+                    }
+                    AssertTrue(bed3LblPt.HasValue && eLightRefs.Count > 0, "Test 17G could not locate Bedroom 3 label (" + bed3LblPt.HasValue + ") or E-LTG-FIXT fixtures (" + eLightRefs.Count + ")");
+                    double bestD2 = double.MaxValue;
+                    foreach (BlockReference br in eLightRefs)
+                    {
+                        double dx = br.Position.X - bed3LblPt.Value.X;
+                        double dy = br.Position.Y - bed3LblPt.Value.Y;
+                        double d2 = dx * dx + dy * dy;
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2;
+                            bed3LampId = br.ObjectId;
+                        }
+                    }
+                    trPick17g.Commit();
+                }
+                AssertTrue(!bed3LampId.IsNull, "Test 17G failed to pick Bedroom 3 lamp");
+                ed.SetImpliedSelection(new ObjectId[] { bed3LampId });
+
+                Dictionary<string, object> r17gEdit = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "lighting_design_engine",
+                    new Dictionary<string, object>
+                    {
+                        { "selected_only", true },
+                        { "fixture_watts", 5.0 },
+                        { "fixture_count", 6 },
+                        { "grid_cols", 3 },
+                        { "grid_rows", 2 },
+                        { "standard", "ECP" },
+                        { "balance_circuits", false },
+                        { "zoom", false }
+                    }
+                });
+                ed.SetImpliedSelection(new ObjectId[0]);
+
+                AssertTrue(GetBoolVal(r17gEdit, "ok") &&
+                           GetIntVal(r17gEdit, "rooms_processed") == 1 &&
+                           GetIntVal(r17gEdit, "total_fixtures") == 6 &&
+                           Math.Abs(GetDblVal(r17gEdit, "watts_per_fixture") - 5.0) < 0.05 &&
+                           GetStrVal(r17gEdit, "luminaire") == "LED_DOWNLIGHT_5W",
+                    "Test 17G selected lamp 6x5W (3x2) update failed: " + jss.Serialize(r17gEdit));
+                IList r17gEditRooms = r17gEdit["rooms"] as IList;
+                AssertTrue(r17gEditRooms != null && r17gEditRooms.Count == 1, "Test 17G expected 1 updated room");
+                Dictionary<string, object> r17gBed3 = (Dictionary<string, object>)r17gEditRooms[0];
+                AssertTrue(GetStrVal(r17gBed3, "room_name").IndexOf("\u063a\u0631\u0641\u0629 \u0646\u0648\u0645 3", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                           GetIntVal(r17gBed3, "fixtures_count") == 6 &&
+                           GetDblVal(r17gBed3, "avg_lux") >= 120.0,
+                    "Test 17G Bedroom 3 summary invalid: " + jss.Serialize(r17gBed3));
+
+                // Verify _AI_LIGHTING_TABLE still preserves ALL rooms instead of wiping to 1 row
+                bool hasRecInTable = false, hasEntInTable = false, hasBed1InTable = false, hasBed3InTable = false;
+                using (Transaction trTbl17g = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable btTbl = (BlockTable)trTbl17g.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord msTbl = (BlockTableRecord)trTbl17g.GetObject(btTbl[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in msTbl)
+                    {
+                        Entity ent = trTbl17g.GetObject(oid, OpenMode.ForRead) as Entity;
+                        if (ent == null || ent.IsErased || !string.Equals(ent.Layer, "_AI_LIGHTING_TABLE", StringComparison.OrdinalIgnoreCase)) continue;
+                        string txt = ent is DBText ? ((DBText)ent).TextString : (ent is MText ? ((MText)ent).Contents : null);
+                        if (string.IsNullOrEmpty(txt)) continue;
+                        if (txt.IndexOf("\u0627\u0644\u0627\u0633\u062a\u0642\u0628\u0627\u0644", StringComparison.OrdinalIgnoreCase) >= 0) hasRecInTable = true;
+                        if (txt.IndexOf("\u0645\u062f\u062e\u0644", StringComparison.OrdinalIgnoreCase) >= 0) hasEntInTable = true;
+                        if (txt.IndexOf("\u063a\u0631\u0641\u0629 \u0646\u0648\u0645 1", StringComparison.OrdinalIgnoreCase) >= 0) hasBed1InTable = true;
+                        if (txt.IndexOf("\u063a\u0631\u0641\u0629 \u0646\u0648\u0645 3", StringComparison.OrdinalIgnoreCase) >= 0) hasBed3InTable = true;
+                    }
+                    trTbl17g.Commit();
+                }
+                AssertTrue(hasRecInTable && hasEntInTable && hasBed1InTable && hasBed3InTable,
+                    "Test 17G _AI_LIGHTING_TABLE lost existing rooms after subset edit! rec=" + hasRecInTable + ", ent=" + hasEntInTable + ", bed1=" + hasBed1InTable + ", bed3=" + hasBed3InTable);
+                ed.WriteMessage("\nTEST17G=OK|AREA=120|ENTRANCE_LUX=200|SEL_LAMP_GRID=3x2x5W|TABLE_ROWS_PRESERVED\n");
+
+                // 17H: School Template (480m2, 4 Classrooms + Lab + Library + Admin + Restrooms) -> Arch + Lighting (300/500 Lux) + Emergency MEP
+                using (Transaction trClr17h = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt17h = (BlockTable)trClr17h.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms17h = (BlockTableRecord)trClr17h.GetObject(bt17h[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    foreach (ObjectId oid in ms17h)
+                    {
+                        Entity ent = trClr17h.GetObject(oid, OpenMode.ForWrite, false, true) as Entity;
+                        if (ent != null && !ent.IsErased) ent.Erase(true);
+                    }
+                    trClr17h.Commit();
+                }
+
+                Dictionary<string, object> r17hArch = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_architectural_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "auto_layout", true },
+                        { "building_type", "school" },
+                        { "total_area_m2", 480.0 },
+                        { "classrooms", 4 },
+                        { "wall_thickness_m", 0.20 },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17hArch, "ok") &&
+                           GetStrVal(r17hArch, "building_type") == "school" &&
+                           GetBoolVal(r17hArch, "connectivity_verified") &&
+                           Math.Abs(GetDblVal(r17hArch, "footprint_area_m2") - 480.0) < 3.0,
+                    "Test 17H school architectural layout failed: " + jss.Serialize(r17hArch));
+
+                Dictionary<string, object> r17hLtg = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "lighting_design_engine",
+                    new Dictionary<string, object>
+                    {
+                        { "standard", "ECP" },
+                        { "balance_circuits", false },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17hLtg, "ok") && GetIntVal(r17hLtg, "rooms_processed") >= 10,
+                    "Test 17H school lighting failed: " + jss.Serialize(r17hLtg));
+                bool foundClassroom17h = false, foundLibrary17h = false, foundLab17h = false;
+                foreach (object rObj in (IList)r17hLtg["rooms"])
+                {
+                    Dictionary<string, object> rd = (Dictionary<string, object>)rObj;
+                    string rn = GetStrVal(rd, "room_name");
+                    if (rn.IndexOf("\u0641\u0635\u0644", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        foundClassroom17h = true;
+                        AssertTrue(Math.Abs(GetDblVal(rd, "target_lux") - 300.0) < 1.0, "Classroom should be 300 Lux: " + jss.Serialize(rd));
+                    }
+                    else if (rn.IndexOf("\u0645\u0643\u062a\u0628\u0629", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        foundLibrary17h = true;
+                        AssertTrue(Math.Abs(GetDblVal(rd, "target_lux") - 500.0) < 1.0, "Library should be 500 Lux: " + jss.Serialize(rd));
+                    }
+                    else if (rn.IndexOf("\u0645\u0639\u0645\u0644", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        foundLab17h = true;
+                        AssertTrue(Math.Abs(GetDblVal(rd, "target_lux") - 500.0) < 1.0, "Science Lab should be 500 Lux: " + jss.Serialize(rd));
+                    }
+                }
+                AssertTrue(foundClassroom17h && foundLibrary17h && foundLab17h, "Test 17H missing school spaces in lighting summary");
+
+                Dictionary<string, object> r17hMep = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_electrical_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "scope", "all" },
+                        { "panel_name", "DB-SCH" },
+                        { "standard", "ECP" },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17hMep, "ok") &&
+                           GetStrVal(r17hMep, "building_type") == "school" &&
+                           GetIntVal(r17hMep, "emergency_circuits") >= 1 &&
+                           GetIntVal(r17hMep, "sockets_placed") >= 25,
+                    "Test 17H school MEP failed: " + jss.Serialize(r17hMep));
+                ed.WriteMessage("\nTEST17H=OK|SCHOOL_480M2|CLS_300LUX|LAB_500LUX|EM=" + GetIntVal(r17hMep, "emergency_circuits") + "\n");
+
+                // 17I: Hospital Template (600m2: OR + ICU + Wards + Radiology + Pharmacy + Emergency + Nurse Station) -> Arch + Medical Lighting + IPS/3PH/EM MEP
+                using (Transaction trClr17i = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt17i = (BlockTable)trClr17i.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms17i = (BlockTableRecord)trClr17i.GetObject(bt17i[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    foreach (ObjectId oid in ms17i)
+                    {
+                        Entity ent = trClr17i.GetObject(oid, OpenMode.ForWrite, false, true) as Entity;
+                        if (ent != null && !ent.IsErased) ent.Erase(true);
+                    }
+                    trClr17i.Commit();
+                }
+
+                Dictionary<string, object> r17iArch = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_architectural_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "auto_layout", true },
+                        { "building_type", "hospital" },
+                        { "total_area_m2", 600.0 },
+                        { "wards", 2 },
+                        { "operating_rooms", 1 },
+                        { "wall_thickness_m", 0.20 },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17iArch, "ok") &&
+                           GetStrVal(r17iArch, "building_type") == "hospital" &&
+                           GetBoolVal(r17iArch, "connectivity_verified") &&
+                           Math.Abs(GetDblVal(r17iArch, "footprint_area_m2") - 600.0) < 3.5,
+                    "Test 17I hospital architectural layout failed: " + jss.Serialize(r17iArch));
+
+                Dictionary<string, object> r17iLtg = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "lighting_design_engine",
+                    new Dictionary<string, object>
+                    {
+                        { "standard", "ECP" },
+                        { "balance_circuits", false },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17iLtg, "ok") && GetIntVal(r17iLtg, "rooms_processed") >= 10,
+                    "Test 17I hospital lighting failed: " + jss.Serialize(r17iLtg));
+                bool foundOr17i = false, foundIcu17i = false, foundWard17i = false, foundXray17i = false;
+                foreach (object rObj in (IList)r17iLtg["rooms"])
+                {
+                    Dictionary<string, object> rd = (Dictionary<string, object>)rObj;
+                    string rn = GetStrVal(rd, "room_name");
+                    if (rn.IndexOf("\u0639\u0645\u0644\u064a\u0627\u062a", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        foundOr17i = true;
+                        AssertTrue(Math.Abs(GetDblVal(rd, "target_lux") - 1000.0) < 1.0 &&
+                                   GetStrVal(rd, "luminaire") == "LED_PANEL_CLEANROOM_60x60",
+                            "OR should be 1000 Lux cleanroom panel: " + jss.Serialize(rd));
+                    }
+                    else if (rn.IndexOf("ICU", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        foundIcu17i = true;
+                        AssertTrue(Math.Abs(GetDblVal(rd, "target_lux") - 500.0) < 1.0, "ICU should be 500 Lux: " + jss.Serialize(rd));
+                    }
+                    else if (rn.IndexOf("\u0639\u0646\u0628\u0631", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        foundWard17i = true;
+                        AssertTrue(Math.Abs(GetDblVal(rd, "target_lux") - 150.0) < 1.0, "Patient Ward should be 150 Lux: " + jss.Serialize(rd));
+                    }
+                    else if (rn.IndexOf("\u0623\u0634\u0639\u0629", StringComparison.OrdinalIgnoreCase) >= 0 || rn.IndexOf("\u0627\u0634\u0639\u0629", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        foundXray17i = true;
+                        AssertTrue(Math.Abs(GetDblVal(rd, "target_lux") - 200.0) < 1.0, "Radiology should be 200 Lux: " + jss.Serialize(rd));
+                    }
+                }
+                AssertTrue(foundOr17i && foundIcu17i && foundWard17i && foundXray17i, "Test 17I missing hospital spaces in lighting summary");
+
+                Dictionary<string, object> r17iMep = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_electrical_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "scope", "all" },
+                        { "panel_name", "DB-HOSP" },
+                        { "standard", "ECP" },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17iMep, "ok") &&
+                           GetStrVal(r17iMep, "building_type") == "hospital" &&
+                           GetIntVal(r17iMep, "critical_ips_circuits") >= 3 &&
+                           GetIntVal(r17iMep, "emergency_circuits") >= 1,
+                    "Test 17I hospital MEP failed: " + jss.Serialize(r17iMep));
+                ed.WriteMessage("\nTEST17I=OK|HOSP_600M2|OR_1000LUX|IPS_CIRC=" + GetIntVal(r17iMep, "critical_ips_circuits") + "|EM=" + GetIntVal(r17iMep, "emergency_circuits") + "\n");
+
+                // 17J: DIALux Export Fidelity on 15W/12W/18W Luminaires + Synthetic IES + Clean DWG + UTF-8 BOM STF
+                using (Transaction trClr17j = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt17j = (BlockTable)trClr17j.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms17j = (BlockTableRecord)trClr17j.GetObject(bt17j[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    foreach (ObjectId oid in ms17j)
+                    {
+                        Entity ent = trClr17j.GetObject(oid, OpenMode.ForWrite, false, true) as Entity;
+                        if (ent != null && !ent.IsErased) ent.Erase(true);
+                    }
+                    trClr17j.Commit();
+                }
+
+                Dictionary<string, object> r17jArch = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_architectural_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "auto_layout", true },
+                        { "total_area_m2", 120.0 },
+                        { "bedrooms", 3 },
+                        { "bathrooms", 1 },
+                        { "has_kitchen", true },
+                        { "has_living", true },
+                        { "has_entrance", true },
+                        { "wall_thickness_m", 0.20 },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17jArch, "ok"), "Test 17J arch layout failed");
+
+                Dictionary<string, object> r17jLtg = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "lighting_design_engine",
+                    new Dictionary<string, object>
+                    {
+                        { "standard", "ECP" },
+                        { "balance_circuits", false },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17jLtg, "ok"), "Test 17J lighting failed");
+
+                string stf17j = Path.Combine(Path.GetTempPath(), "ai_eng_test17j_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".stf");
+                Dictionary<string, object> r17jStf = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "export_dialux_stf",
+                    new Dictionary<string, object>
+                    {
+                        { "file_path", stf17j },
+                        { "room_height_m", 3.0 },
+                        { "save_to_project_db", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17jStf, "ok") && File.Exists(stf17j), "Test 17J DIALux STF export failed: " + jss.Serialize(r17jStf));
+                byte[] bomBytes = File.ReadAllBytes(stf17j);
+                AssertTrue(bomBytes.Length > 3 && bomBytes[0] == 0xEF && bomBytes[1] == 0xBB && bomBytes[2] == 0xBF,
+                    "Test 17J STF file must include UTF-8 BOM for Arabic compatibility");
+                string stf17jText = File.ReadAllText(stf17j, System.Text.Encoding.UTF8);
+                AssertTrue(stf17jText.IndexOf("LED_DOWNLIGHT_15W", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                           stf17jText.IndexOf("Load=15", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                           stf17jText.IndexOf("Flux=1500", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                           stf17jText.IndexOf("Load=12", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                           stf17jText.IndexOf("Flux=1100", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                           stf17jText.IndexOf("Photometry=", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                           stf17jText.IndexOf("Height=3.000", StringComparison.OrdinalIgnoreCase) >= 0,
+                    "Test 17J STF missing true 15W/12W specs or synthetic IES link");
+                string dwg17j = GetStrVal(r17jStf, "dwg_background_path");
+                AssertTrue(!string.IsNullOrEmpty(dwg17j) && File.Exists(dwg17j), "Test 17J expected clean DWG background export");
+                IList ies17jList = r17jStf.ContainsKey("ies_files") ? r17jStf["ies_files"] as IList : null;
+                AssertTrue(ies17jList != null && ies17jList.Count >= 3, "Test 17J expected synthetic IES files");
+                foreach (object ipObj in ies17jList)
+                {
+                    string ip = Convert.ToString(ipObj);
+                    AssertTrue(File.Exists(ip), "Missing generated IES file: " + ip);
+                    try { File.Delete(ip); } catch { }
+                }
+                try { if (File.Exists(stf17j)) File.Delete(stf17j); } catch { }
+                try { if (File.Exists(dwg17j)) File.Delete(dwg17j); } catch { }
+                ed.WriteMessage("\nTEST17J=OK|TRUE_15W_12W_FLUX|UTF8_BOM|SYNTHETIC_IES|CLEAN_DWG\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

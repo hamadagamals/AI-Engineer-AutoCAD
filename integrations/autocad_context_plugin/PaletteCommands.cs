@@ -683,6 +683,10 @@ namespace AIEngineer.AutoCAD
         private readonly CheckBox _voiceAutoSend = new CheckBox();
         private readonly CheckBox _voiceSpeakReply = new CheckBox();
         private readonly CheckBox _attachVisualSelection = new CheckBox();
+        private readonly Button _attachSketchBtn = new Button();
+        private string _attachedSketchBase64 = null;
+        private string _attachedSketchMime = null;
+        private string _attachedSketchName = null;
         private readonly Button _cancel = new Button();
         private readonly Button _commitDrawing = new Button();
         private readonly Button _rollbackDrawing = new Button();
@@ -957,6 +961,10 @@ namespace AIEngineer.AutoCAD
             _attachVisualSelection.AutoSize = true;
             _attachVisualSelection.Margin = new Padding(4, 5, 4, 2);
             _attachVisualSelection.Checked = false;
+            _attachSketchBtn.AutoSize = true;
+            _attachSketchBtn.FlatStyle = FlatStyle.Flat;
+            _attachSketchBtn.Margin = new Padding(4, 2, 4, 2);
+            _attachSketchBtn.Click += delegate { ToggleOrPickSketchImage(); };
             _voiceTimer.Interval = 300;
             _voiceTimer.Tick += async delegate
             {
@@ -983,6 +991,7 @@ namespace AIEngineer.AutoCAD
             actionButtons.Controls.Add(_send);
             actionButtons.Controls.Add(_voiceMic);
             actionButtons.Controls.Add(_attachVisualSelection);
+            actionButtons.Controls.Add(_attachSketchBtn);
             actionButtons.Controls.Add(_commitDrawing);
             actionButtons.Controls.Add(_rollbackDrawing);
             actionButtons.Controls.Add(_cancel);
@@ -1365,6 +1374,8 @@ namespace AIEngineer.AutoCAD
             PopulateCommandPresets();
             _presetRow.Visible = IsDirectMode;
             _attachVisualSelection.Visible = IsDirectMode;
+            _attachSketchBtn.Visible = IsDirectMode;
+            UpdateAttachSketchButtonText();
             _start.Visible = !IsDirectMode;
             _includeDrawingContext.Visible = !IsDirectMode;
             _headerTitle.Text = "⚡ AI-Engineer Pro";
@@ -2132,8 +2143,24 @@ namespace AIEngineer.AutoCAD
                     }
                 }
 
+                string pendingSketchB64 = _attachedSketchBase64;
+                string pendingSketchMime = _attachedSketchMime;
+                string pendingSketchName = _attachedSketchName;
+                if (!string.IsNullOrEmpty(pendingSketchB64))
+                {
+                    _transcript.AppendText(
+                        (IsArabic ? "📎 [كروكي مرفق]: " : "📎 [Attached Sketch]: ") +
+                        (pendingSketchName ?? "sketch") + Environment.NewLine);
+                }
+
                 DirectAgentReply reply = await _directSession.SendAsync(
-                    this, _directConfig, provider, model, content.Trim(), IsArabic, SetStatus, _attachVisualSelection.Checked);
+                    this, _directConfig, provider, model, content.Trim(), IsArabic, SetStatus,
+                    _attachVisualSelection.Checked, pendingSketchB64, pendingSketchMime);
+
+                _attachedSketchBase64 = null;
+                _attachedSketchMime = null;
+                _attachedSketchName = null;
+                UpdateAttachSketchButtonText();
 
                 if (!string.IsNullOrEmpty(reply.FallbackNotice))
                 {
@@ -2403,6 +2430,59 @@ namespace AIEngineer.AutoCAD
             UpdateActionState();
         }
 
+        private void UpdateAttachSketchButtonText()
+        {
+            if (!string.IsNullOrEmpty(_attachedSketchBase64))
+            {
+                string nm = _attachedSketchName ?? "sketch";
+                if (nm.Length > 18) nm = nm.Substring(0, 15) + "...";
+                _attachSketchBtn.Text = IsArabic ? ("📎 " + nm + " (إلغاء)") : ("📎 " + nm + " (Clear)");
+                _attachSketchBtn.BackColor = Color.FromArgb(30, 64, 175);
+                _attachSketchBtn.ForeColor = Color.White;
+            }
+            else
+            {
+                _attachSketchBtn.Text = IsArabic ? "📎 إرفاق كروكي" : "📎 Attach Sketch";
+                _attachSketchBtn.BackColor = Color.FromArgb(38, 46, 61);
+                _attachSketchBtn.ForeColor = Color.FromArgb(226, 232, 240);
+            }
+        }
+
+        private void ToggleOrPickSketchImage()
+        {
+            if (!string.IsNullOrEmpty(_attachedSketchBase64))
+            {
+                _attachedSketchBase64 = null;
+                _attachedSketchMime = null;
+                _attachedSketchName = null;
+                UpdateAttachSketchButtonText();
+                SetStatus(IsArabic ? "تم إلغاء إرفاق صورة الكروكي." : "Sketch image cleared.");
+                return;
+            }
+            using (System.Windows.Forms.OpenFileDialog dlg = new System.Windows.Forms.OpenFileDialog())
+            {
+                dlg.Title = IsArabic ? "اختر صورة الكروكي المعماري (PNG/JPG)" : "Select Architectural Sketch Image (PNG/JPG)";
+                dlg.Filter = "Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
+                if (dlg.ShowDialog() != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.FileName)) return;
+                FileInfo fi = new FileInfo(dlg.FileName);
+                if (!fi.Exists || fi.Length <= 0 || fi.Length > 8 * 1024 * 1024)
+                {
+                    SetStatus(IsArabic ? "حجم صورة الكروكي يجب أن يكون أقل من 8 ميجابايت." : "Sketch image must be under 8 MB.");
+                    return;
+                }
+                string ext = fi.Extension.Trim().ToLowerInvariant();
+                string mime = (ext == ".jpg" || ext == ".jpeg") ? "image/jpeg"
+                    : (ext == ".webp" ? "image/webp" : (ext == ".bmp" ? "image/bmp" : "image/png"));
+                _attachedSketchBase64 = Convert.ToBase64String(File.ReadAllBytes(fi.FullName));
+                _attachedSketchMime = mime;
+                _attachedSketchName = fi.Name;
+                UpdateAttachSketchButtonText();
+                SetStatus(IsArabic
+                    ? "تم إرفاق الكروكي (" + fi.Name + "). اكتب طلبك واضغط اسأل AI."
+                    : "Attached sketch (" + fi.Name + "). Type your prompt and click Ask AI.");
+            }
+        }
+
         private void UpdateActionState()
         {
             bool active = !String.IsNullOrEmpty(_sessionId) && !String.IsNullOrEmpty(_ownerKey);
@@ -2411,6 +2491,7 @@ namespace AIEngineer.AutoCAD
             _voiceAutoSend.Enabled = !voiceBlocked;
             _voiceSpeakReply.Enabled = true;
             _attachVisualSelection.Enabled = !voiceBlocked;
+            _attachSketchBtn.Enabled = !voiceBlocked;
 
             bool hasReview = false;
             try

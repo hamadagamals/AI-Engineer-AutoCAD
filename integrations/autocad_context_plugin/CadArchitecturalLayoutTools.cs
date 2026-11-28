@@ -1,0 +1,2005 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
+
+namespace AIEngineer.AutoCAD
+{
+    internal static partial class CadToolExecutor
+    {
+        internal sealed class ArchRoomSpec
+        {
+            public string Id = "";
+            public string Name = "";
+            public string Category = "room"; // reception, living, corridor, kitchen, bathroom, guest_wc, lobby, bedroom, master_bedroom, ensuite, dressing, storage, staircase
+            public string EnsuiteFor = "";
+            public double X0; // interior clear min X (meters)
+            public double Y0; // interior clear min Y (meters)
+            public double X1; // interior clear max X (meters)
+            public double Y1; // interior clear max Y (meters)
+            public double WidthM { get { return Math.Max(0.0, X1 - X0); } }
+            public double DepthM { get { return Math.Max(0.0, Y1 - Y0); } }
+            public double AreaM2 { get { return WidthM * DepthM; } }
+            public double Cx { get { return (X0 + X1) * 0.5; } }
+            public double Cy { get { return (Y0 + Y1) * 0.5; } }
+            public string Handle = "";
+            public bool HasExteriorWindow;
+            public double WindowAreaM2;
+            public List<string> ConnectedTo = new List<string>();
+        }
+
+        internal sealed class ArchDoorOpening
+        {
+            public string RoomA = ""; // source room id or "EXTERIOR"
+            public string RoomB = ""; // target room id
+            public bool IsHorizontalWall; // true => wall runs along X (fixed Y center), false => wall runs along Y (fixed X center)
+            public double WallCenterCoord; // Y if horizontal, X if vertical
+            public double StartCoord;      // X0 if horizontal, Y0 if vertical
+            public double EndCoord;        // X1 if horizontal, Y1 if vertical
+            public double WidthM { get { return Math.Abs(EndCoord - StartCoord); } }
+            public bool IsOpenPassage;     // wide arch/cased passage without swing leaf
+            public bool SwingIntoB = true; // door swings into RoomB
+            public Point2d HingeM;
+            public Point2d LatchM;
+            public Point2d SwitchSuggestM;
+            public string WallSideInB = ""; // "S","N","W","E"
+        }
+
+        internal sealed class ArchWindowOpening
+        {
+            public string RoomId = "";
+            public bool IsHorizontalWall;
+            public double WallCenterCoord;
+            public double StartCoord;
+            public double EndCoord;
+            public double HeightM = 1.20;
+            public double WidthM { get { return Math.Abs(EndCoord - StartCoord); } }
+        }
+
+        internal sealed class ArchWallSegment
+        {
+            public bool IsHorizontal;
+            public double CenterCoord;
+            public double StartCoord;
+            public double EndCoord;
+            public double ThicknessM;
+            public bool IsExterior;
+            public string RoomNeg = ""; // room on -Y (if horiz) or -X (if vert)
+            public string RoomPos = ""; // room on +Y (if horiz) or +X (if vert)
+        }
+
+        internal sealed class ArchPlanState
+        {
+            public double OriginXm;
+            public double OriginYm;
+            public double TotalWidthM;
+            public double TotalDepthM;
+            public double WallThicknessM;
+            public double UnitsPerM;
+            public string BuildingType = "residential";
+            public string EntranceSide = "south";
+            public List<ArchRoomSpec> Rooms = new List<ArchRoomSpec>();
+            public List<ArchDoorOpening> Doors = new List<ArchDoorOpening>();
+            public List<ArchWindowOpening> Windows = new List<ArchWindowOpening>();
+        }
+
+        private static readonly Dictionary<IntPtr, ArchPlanState> s_archPlanByDb = new Dictionary<IntPtr, ArchPlanState>();
+
+        private static string NormalizeBuildingType(string rawType, Dictionary<string, object> args)
+        {
+            string bt = (rawType ?? "").Trim().ToLowerInvariant();
+            if (bt.Contains("hospital") || bt.Contains("medical") || bt.Contains("clinic") || bt.Contains("health") ||
+                bt.Contains("مستشفى") || bt.Contains("طبي") || bt.Contains("عيادة"))
+                return "hospital";
+            if (bt.Contains("school") || bt.Contains("educat") || bt.Contains("acad") ||
+                bt.Contains("مدرسة") || bt.Contains("مدارس") || bt.Contains("تعليم"))
+                return "school";
+            if (args != null)
+            {
+                if (GetNullableInt(args, "operating_rooms").HasValue || GetNullableInt(args, "wards").HasValue ||
+                    GetNullableInt(args, "patient_wards").HasValue || GetNullableInt(args, "clinics").HasValue ||
+                    GetBool(args, "has_icu", false) || GetBool(args, "has_radiology", false))
+                    return "hospital";
+                if (GetNullableInt(args, "classrooms").HasValue || GetBool(args, "has_library", false))
+                    return "school";
+            }
+            return "residential";
+        }
+
+        private static string NormalizeArchCategory(string rawCat, string rawName)
+        {
+            string c = (rawCat ?? "").Trim().ToLowerInvariant();
+            string n = NormalizeRoomMatchText(rawName ?? "");
+            if (c == "corridor" || c == "hallway" || c == "passage" || n.Contains("ممر") || n.Contains("طرقه") || n.Contains("طرق") || n.Contains("corridor"))
+                return "corridor";
+            if (c == "guest_wc" || c == "wc" || ((n.Contains("حمام") || n.Contains("wc") || n.Contains("دورات")) && (n.Contains("ضيوف") || n.Contains("guest"))))
+                return "guest_wc";
+            if (c == "ensuite" || c == "master_bath")
+                return "ensuite";
+            if (c == "bathroom" || c == "bath" || n.Contains("حمام") || n.Contains("bath") || n.Contains("تواليت") || n.Contains("دورات مياه"))
+                return "bathroom";
+            if (c == "lobby" || c == "foyer" || n.Contains("موزع") || n.Contains("مدخل") || n.Contains("lobby") || n.Contains("foyer"))
+                return "lobby";
+            // Hospital / Healthcare categories
+            if (c == "operating_room" || c == "surgery" || n.Contains("عمليات") || n.Contains("جراح") || n.Contains("operating") || n.Contains("surgery"))
+                return "operating_room";
+            if (c == "icu" || c == "recovery" || n.Contains("عنايه") || n.Contains("افاقه") || n.Contains("انعاش") || n.Contains("icu") || n.Contains("intensive"))
+                return "icu";
+            if (c == "emergency" || n.Contains("طوارئ") || n.Contains("اسعاف") || n.Contains("emergency"))
+                return "emergency";
+            if (c == "radiology" || n.Contains("اشعه") || n.Contains("رنين") || n.Contains("radiology") || n.Contains("xray") || n.Contains("x-ray"))
+                return "radiology";
+            if (c == "pharmacy" || n.Contains("صيدليه") || n.Contains("تعقيم") || n.Contains("pharmacy") || n.Contains("steril"))
+                return "pharmacy";
+            if (c == "nurse_station" || n.Contains("تمريض") || n.Contains("ممرض") || n.Contains("nurse"))
+                return "nurse_station";
+            if (c == "patient_ward" || c == "ward" || n.Contains("عنبر") || n.Contains("مرضى") || n.Contains("تنويم") || n.Contains("ward") || n.Contains("patient"))
+                return "patient_ward";
+            if (c == "clinic" || n.Contains("عياده") || n.Contains("كشف") || n.Contains("clinic") || n.Contains("exam"))
+                return "clinic";
+            // School / Educational categories
+            if (c == "computer_lab" || c == "science_lab" || c == "lab" || n.Contains("معمل") || n.Contains("مختبر") || n.Contains("حاسب") || n.Contains("كمبيوتر") || n.Contains("lab"))
+                return c == "computer_lab" ? "computer_lab" : "science_lab";
+            if (c == "library" || n.Contains("مكتبه") || n.Contains("قراءه") || n.Contains("library"))
+                return "library";
+            if (c == "teachers_room" || n.Contains("مدرسين") || n.Contains("معلمين") || n.Contains("teacher") || n.Contains("staff"))
+                return "teachers_room";
+            if (c == "admin_office" || c == "office" || n.Contains("اداره") || n.Contains("شئون") || n.Contains("مدير") || n.Contains("admin") || n.Contains("office"))
+                return "admin_office";
+            if (c == "auditorium" || c == "gym" || n.Contains("مسرح") || n.Contains("انشطه") || n.Contains("رياضيه") || n.Contains("auditorium") || n.Contains("gym"))
+                return "auditorium";
+            if (c == "canteen" || n.Contains("كانتين") || n.Contains("كافتيريا") || n.Contains("canteen") || n.Contains("cafeteria"))
+                return "canteen";
+            if (c == "classroom" || n.Contains("فصل") || n.Contains("محاضرات") || n.Contains("classroom") || n.Contains("lecture"))
+                return "classroom";
+            // Residential categories
+            if (c == "master" || c == "master_bedroom" || n.Contains("ماستر") || n.Contains("رئيسيه") || n.Contains("master"))
+                return "master_bedroom";
+            if (c == "bedroom" || c == "bed" || n.Contains("نوم") || n.Contains("bed"))
+                return "bedroom";
+            if (c == "kitchen" || n.Contains("مطبخ") || n.Contains("kitchen"))
+                return "kitchen";
+            if (c == "living" || c == "family_living" || c == "hall" || n.Contains("معيشه") || n.Contains("صاله") || n.Contains("living"))
+                return "living";
+            if (c == "reception" || c == "salon" || c == "dining" || n.Contains("استقبال") || n.Contains("صالون") || n.Contains("سفره") || n.Contains("ريسيبشن") || n.Contains("reception"))
+                return "reception";
+            if (c == "dressing" || n.Contains("ملابس") || n.Contains("دريسنج") || n.Contains("dressing"))
+                return "dressing";
+            if (c == "storage" || n.Contains("مخزن") || n.Contains("storage"))
+                return "storage";
+            if (c == "staircase" || n.Contains("سلم") || n.Contains("درج") || n.Contains("stair"))
+                return "staircase";
+            return string.IsNullOrEmpty(c) ? "room" : c;
+        }
+
+        private static bool IsPrivateTerminalCategory(string cat)
+        {
+            return cat == "bedroom" || cat == "master_bedroom" || cat == "bathroom" ||
+                   cat == "guest_wc" || cat == "ensuite" || cat == "dressing" || cat == "storage" ||
+                   cat == "classroom" || cat == "science_lab" || cat == "computer_lab" || cat == "library" ||
+                   cat == "teachers_room" || cat == "admin_office" || cat == "auditorium" || cat == "canteen" ||
+                   cat == "operating_room" || cat == "icu" || cat == "patient_ward" || cat == "clinic" ||
+                   cat == "radiology" || cat == "pharmacy" || cat == "emergency" || cat == "nurse_station";
+        }
+
+        private static bool IsCirculationCategory(string cat)
+        {
+            return cat == "corridor" || cat == "lobby" || cat == "living" || cat == "reception";
+        }
+
+        private static double DefaultDoorWidthForCategory(string cat)
+        {
+            if (cat == "operating_room" || cat == "icu" || cat == "patient_ward" || cat == "emergency" ||
+                cat == "radiology" || cat == "corridor" || cat == "living" || cat == "reception" || cat == "auditorium")
+                return 1.40;
+            if (cat == "classroom" || cat == "science_lab" || cat == "computer_lab" || cat == "library" || cat == "canteen")
+                return 1.10;
+            if (cat == "clinic" || cat == "pharmacy" || cat == "nurse_station" || cat == "teachers_room" || cat == "admin_office")
+                return 1.00;
+            if (cat == "bathroom" || cat == "guest_wc" || cat == "ensuite" || cat == "dressing" || cat == "storage")
+                return 0.80;
+            return 0.90;
+        }
+
+        private static Dictionary<string, object> DesignArchitecturalFloorplan(Document doc, Dictionary<string, object> args)
+        {
+            Database db = doc.Database;
+            string action = (GetStr(args, "action") ?? "build").Trim().ToLowerInvariant();
+            double tWall = Math.Max(0.10, Math.Min(0.45, GetDouble(args, "wall_thickness_m", 0.20)));
+            double[] originArr = GetDoubleArray(args, "origin_m");
+            double originX = (originArr != null && originArr.Length >= 2) ? originArr[0] : 0.0;
+            double originY = (originArr != null && originArr.Length >= 2) ? originArr[1] : 0.0;
+            string entranceSide = (GetStr(args, "entrance_side") ?? "south").Trim().ToLowerInvariant();
+            if (entranceSide != "south" && entranceSide != "north" && entranceSide != "east" && entranceSide != "west")
+                entranceSide = "south";
+
+            double? reqTotalW = GetNullableDouble(args, "total_width_m");
+            double? reqTotalD = GetNullableDouble(args, "total_depth_m");
+            bool autoBalance = GetBool(args, "auto_balance", true);
+            bool replaceExisting = GetBool(args, "replace_existing", true);
+            bool drawDims = GetBool(args, "draw_dimensions", true);
+            bool zoom = GetBool(args, "zoom", true);
+
+            List<object> bandsRaw = AsList(GetObj(args, "bands"));
+            List<object> explicitRoomsRaw = AsList(GetObj(args, "rooms"));
+            string buildingType = NormalizeBuildingType(GetStr(args, "building_type") ?? GetStr(args, "type"), args);
+            bool autoLayout = GetBool(args, "auto_layout", false);
+            double? reqTotalAreaM2 = GetNullableDouble(args, "total_area_m2") ?? GetNullableDouble(args, "area_m2");
+            int? reqBedrooms = GetNullableInt(args, "bedrooms") ?? GetNullableInt(args, "bedrooms_count");
+            if (autoLayout || (bandsRaw.Count == 0 && explicitRoomsRaw.Count == 0 &&
+                (reqTotalAreaM2.HasValue || reqBedrooms.HasValue || buildingType != "residential")))
+            {
+                double defaultArea = buildingType == "hospital" ? 500.0 : (buildingType == "school" ? 450.0 : 150.0);
+                double autoArea = reqTotalAreaM2.HasValue && reqTotalAreaM2.Value > 20.0 ? reqTotalAreaM2.Value
+                    : (reqTotalW.HasValue && reqTotalD.HasValue ? reqTotalW.Value * reqTotalD.Value : defaultArea);
+                double solvedW, solvedD;
+                bandsRaw = BuildOptimalBuildingBands(
+                    buildingType, autoArea, reqTotalW, reqTotalD, tWall, args,
+                    out solvedW, out solvedD);
+                reqTotalW = solvedW;
+                reqTotalD = solvedD;
+                explicitRoomsRaw.Clear();
+            }
+            if (bandsRaw.Count == 0 && explicitRoomsRaw.Count == 0)
+            {
+                return Err("يجب تمرير `total_area_m2` + `building_type`/`bedrooms` (التوليد الذكي) أو مصفوفة `bands` أو `rooms` لبناء المخطط المعماري.");
+            }
+
+            List<string> closureErrors = new List<string>();
+            List<string> codeWarnings = new List<string>();
+            List<ArchRoomSpec> solvedRooms = new List<ArchRoomSpec>();
+            double totalW = 0.0;
+            double totalD = 0.0;
+
+            if (bandsRaw.Count > 0)
+            {
+                bool fromTop = GetBool(args, "from_top", false);
+                if (fromTop) bandsRaw.Reverse();
+
+                int bandCount = bandsRaw.Count;
+                double[] bandDepths = new double[bandCount];
+                double knownDepthSum = 0.0;
+                int flexDepthCount = 0;
+                List<List<Dictionary<string, object>>> bandCells = new List<List<Dictionary<string, object>>>();
+
+                for (int b = 0; b < bandCount; b++)
+                {
+                    Dictionary<string, object> bDict = AsDict(bandsRaw[b]);
+                    if (bDict == null)
+                    {
+                        closureErrors.Add("Band #" + (b + 1) + " is not a valid object.");
+                        continue;
+                    }
+                    double dVal = GetDouble(bDict, "depth_m", 0.0);
+                    bandDepths[b] = dVal;
+                    if (dVal > 0.05) knownDepthSum += dVal;
+                    else flexDepthCount++;
+
+                    List<object> rawCells = AsList(GetObj(bDict, "cells"));
+                    List<Dictionary<string, object>> cellList = new List<Dictionary<string, object>>();
+                    for (int c = 0; c < rawCells.Count; c++)
+                    {
+                        Dictionary<string, object> cd = AsDict(rawCells[c]);
+                        if (cd != null) cellList.Add(cd);
+                    }
+                    if (cellList.Count == 0) closureErrors.Add("Band #" + (b + 1) + " has no cells.");
+                    bandCells.Add(cellList);
+                }
+
+                if (closureErrors.Count > 0)
+                    return Err(string.Join(" | ", closureErrors.ToArray()));
+
+                double wallDepthSum = (bandCount + 1) * tWall;
+                if (reqTotalD.HasValue && reqTotalD.Value > wallDepthSum + 0.5)
+                {
+                    totalD = reqTotalD.Value;
+                    double targetClearD = totalD - wallDepthSum;
+                    if (flexDepthCount > 0)
+                    {
+                        double remD = targetClearD - knownDepthSum;
+                        if (remD <= 0.4 * flexDepthCount)
+                        {
+                            closureErrors.Add("مجموع أعماق الصفوف المعطاة (" + knownDepthSum.ToString("0.00", CultureInfo.InvariantCulture) + " م) + الجدران يتجاوز العمق الكلي (" + totalD.ToString("0.00", CultureInfo.InvariantCulture) + " م).");
+                        }
+                        else
+                        {
+                            double eachFlex = remD / flexDepthCount;
+                            for (int b = 0; b < bandCount; b++)
+                                if (bandDepths[b] <= 0.05) bandDepths[b] = Math.Round(eachFlex, 3);
+                        }
+                    }
+                    else if (Math.Abs(knownDepthSum - targetClearD) > 0.03)
+                    {
+                        if (autoBalance)
+                        {
+                            double ratio = targetClearD / Math.Max(0.1, knownDepthSum);
+                            for (int b = 0; b < bandCount; b++) bandDepths[b] = Math.Round(bandDepths[b] * ratio, 3);
+                            codeWarnings.Add("تم ضبط أعماق الصفوف بنسبة متناسقة لتحقيق العمق الكلي الدقيق " + totalD.ToString("0.00", CultureInfo.InvariantCulture) + " م مع جدران " + (tWall * 100).ToString("0", CultureInfo.InvariantCulture) + " سم.");
+                        }
+                        else
+                        {
+                            closureErrors.Add("فرق إغلاق العمق (Y): صافي الصفوف + الجدران = " + (knownDepthSum + wallDepthSum).ToString("0.00", CultureInfo.InvariantCulture) + " م، بينما المطلوب " + totalD.ToString("0.00", CultureInfo.InvariantCulture) + " م.");
+                        }
+                    }
+                }
+                else
+                {
+                    for (int b = 0; b < bandCount; b++)
+                        if (bandDepths[b] <= 0.05) bandDepths[b] = 3.60;
+                    knownDepthSum = 0;
+                    for (int b = 0; b < bandCount; b++) knownDepthSum += bandDepths[b];
+                    totalD = knownDepthSum + wallDepthSum;
+                }
+
+                // Determine total width from explicit total_width_m or max band width
+                double maxBandW = 0.0;
+                for (int b = 0; b < bandCount; b++)
+                {
+                    List<Dictionary<string, object>> cells = bandCells[b];
+                    double sumW = (cells.Count + 1) * tWall;
+                    for (int c = 0; c < cells.Count; c++) sumW += Math.Max(0.0, GetDouble(cells[c], "width_m", 0.0));
+                    if (sumW > maxBandW) maxBandW = sumW;
+                }
+                totalW = (reqTotalW.HasValue && reqTotalW.Value > 2.0) ? reqTotalW.Value : maxBandW;
+
+                // Solve each band's cell X/Y rectangles accurately
+                double curY = originY + tWall;
+                int roomSeq = 1;
+                for (int b = 0; b < bandCount; b++)
+                {
+                    double bd = bandDepths[b];
+                    List<Dictionary<string, object>> cells = bandCells[b];
+                    double wallsW = (cells.Count + 1) * tWall;
+                    double targetClearW = totalW - wallsW;
+                    double knownW = 0.0;
+                    int flexWCount = 0;
+                    double[] cellWidths = new double[cells.Count];
+
+                    for (int c = 0; c < cells.Count; c++)
+                    {
+                        double cw = GetDouble(cells[c], "width_m", 0.0);
+                        cellWidths[c] = cw;
+                        if (cw > 0.05) knownW += cw;
+                        else flexWCount++;
+                    }
+
+                    if (targetClearW <= 0.5)
+                    {
+                        closureErrors.Add("العرض الكلي " + totalW.ToString("0.00", CultureInfo.InvariantCulture) + " م لا يكفي لعدد الغرف + الجدران في الصف #" + (b + 1));
+                        continue;
+                    }
+
+                    if (flexWCount > 0)
+                    {
+                        double remW = targetClearW - knownW;
+                        if (remW <= 0.4 * flexWCount)
+                        {
+                            closureErrors.Add("مجموع عروض الغرف في الصف #" + (b + 1) + " يتجاوز العرض الكلي.");
+                        }
+                        else
+                        {
+                            double eachW = remW / flexWCount;
+                            for (int c = 0; c < cells.Count; c++)
+                                if (cellWidths[c] <= 0.05) cellWidths[c] = Math.Round(eachW, 3);
+                        }
+                    }
+                    else if (Math.Abs(knownW - targetClearW) > 0.03)
+                    {
+                        if (autoBalance)
+                        {
+                            double ratio = targetClearW / Math.Max(0.1, knownW);
+                            for (int c = 0; c < cells.Count; c++) cellWidths[c] = Math.Round(cellWidths[c] * ratio, 3);
+                            codeWarnings.Add("تم موازنة عرض الصف #" + (b + 1) + " ليغلق تماماً عند " + totalW.ToString("0.00", CultureInfo.InvariantCulture) + " م.");
+                        }
+                        else
+                        {
+                            closureErrors.Add("فرق إغلاق العرض في الصف #" + (b + 1) + ": المجموع بالجدران = " + (knownW + wallsW).ToString("0.00", CultureInfo.InvariantCulture) + " م مقابل المطلوب " + totalW.ToString("0.00", CultureInfo.InvariantCulture) + " م.");
+                        }
+                    }
+
+                    // Snap rounding drift onto widest cell in band so X1 of last cell == originX + totalW - tWall
+                    double checkClearW = 0.0;
+                    int widestIdx = 0;
+                    for (int c = 0; c < cells.Count; c++)
+                    {
+                        checkClearW += cellWidths[c];
+                        if (cellWidths[c] > cellWidths[widestIdx]) widestIdx = c;
+                    }
+                    cellWidths[widestIdx] += (targetClearW - checkClearW);
+
+                    double curX = originX + tWall;
+                    for (int c = 0; c < cells.Count; c++)
+                    {
+                        Dictionary<string, object> cd = cells[c];
+                        double cw = cellWidths[c];
+                        List<object> subRows = AsList(GetObj(cd, "sub_rows"));
+                        if (subRows.Count > 0)
+                        {
+                            double subWallSum = (subRows.Count - 1) * tWall;
+                            double subClearTarget = bd - subWallSum;
+                            double knownSubD = 0.0;
+                            int flexSub = 0;
+                            double[] subDs = new double[subRows.Count];
+                            for (int sr = 0; sr < subRows.Count; sr++)
+                            {
+                                Dictionary<string, object> srd = AsDict(subRows[sr]);
+                                double sd = srd != null ? GetDouble(srd, "depth_m", 0.0) : 0.0;
+                                subDs[sr] = sd;
+                                if (sd > 0.05) knownSubD += sd;
+                                else flexSub++;
+                            }
+                            if (subClearTarget <= 0.5)
+                            {
+                                closureErrors.Add("عمق الصف #" + (b + 1) + " غير كافٍ لتقسيمه رأسياً.");
+                            }
+                            else
+                            {
+                                if (flexSub > 0)
+                                {
+                                    double remSub = subClearTarget - knownSubD;
+                                    for (int sr = 0; sr < subRows.Count; sr++)
+                                        if (subDs[sr] <= 0.05) subDs[sr] = remSub / flexSub;
+                                }
+                                else if (Math.Abs(knownSubD - subClearTarget) > 0.02)
+                                {
+                                    double ratio = subClearTarget / Math.Max(0.1, knownSubD);
+                                    for (int sr = 0; sr < subRows.Count; sr++) subDs[sr] *= ratio;
+                                }
+
+                                double subY = curY;
+                                for (int sr = 0; sr < subRows.Count; sr++)
+                                {
+                                    Dictionary<string, object> srd = AsDict(subRows[sr]);
+                                    if (srd == null) continue;
+                                    string rName = GetStr(srd, "name") ?? ("Room " + roomSeq);
+                                    string rCat = NormalizeArchCategory(GetStr(srd, "category"), rName);
+                                    ArchRoomSpec rm = new ArchRoomSpec
+                                    {
+                                        Id = "R" + (roomSeq++),
+                                        Name = rName,
+                                        Category = rCat,
+                                        EnsuiteFor = GetStr(srd, "ensuite_for") ?? "",
+                                        X0 = curX,
+                                        Y0 = subY,
+                                        X1 = curX + cw,
+                                        Y1 = subY + subDs[sr]
+                                    };
+                                    solvedRooms.Add(rm);
+                                    subY += subDs[sr] + tWall;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            string rName = GetStr(cd, "name") ?? ("Room " + roomSeq);
+                            string rCat = NormalizeArchCategory(GetStr(cd, "category"), rName);
+                            ArchRoomSpec rm = new ArchRoomSpec
+                            {
+                                Id = "R" + (roomSeq++),
+                                Name = rName,
+                                Category = rCat,
+                                EnsuiteFor = GetStr(cd, "ensuite_for") ?? "",
+                                X0 = curX,
+                                Y0 = curY,
+                                X1 = curX + cw,
+                                Y1 = curY + bd
+                            };
+                            solvedRooms.Add(rm);
+                        }
+                        curX += cw + tWall;
+                    }
+                    curY += bd + tWall;
+                }
+            }
+            else
+            {
+                // Explicit rooms mode (e.g. L-shaped or custom sketch coordinates in meters)
+                double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+                for (int i = 0; i < explicitRoomsRaw.Count; i++)
+                {
+                    Dictionary<string, object> rd = AsDict(explicitRoomsRaw[i]);
+                    if (rd == null) continue;
+                    double rx = originX + GetDouble(rd, "x_m", 0.0);
+                    double ry = originY + GetDouble(rd, "y_m", 0.0);
+                    double rw = GetDouble(rd, "width_m", 0.0);
+                    double rdp = GetDouble(rd, "depth_m", 0.0);
+                    if (rw <= 0.3 || rdp <= 0.3)
+                    {
+                        closureErrors.Add("الغرفة #" + (i + 1) + " لها أبعاد غير صالحة (" + rw + "x" + rdp + ").");
+                        continue;
+                    }
+                    string rName = GetStr(rd, "name") ?? ("Room " + (i + 1));
+                    string rCat = NormalizeArchCategory(GetStr(rd, "category"), rName);
+                    ArchRoomSpec rm = new ArchRoomSpec
+                    {
+                        Id = "R" + (i + 1),
+                        Name = rName,
+                        Category = rCat,
+                        EnsuiteFor = GetStr(rd, "ensuite_for") ?? "",
+                        X0 = rx,
+                        Y0 = ry,
+                        X1 = rx + rw,
+                        Y1 = ry + rdp
+                    };
+                    solvedRooms.Add(rm);
+                    if (rm.X0 < minX) minX = rm.X0;
+                    if (rm.Y0 < minY) minY = rm.Y0;
+                    if (rm.X1 > maxX) maxX = rm.X1;
+                    if (rm.Y1 > maxY) maxY = rm.Y1;
+                }
+                if (solvedRooms.Count > 0)
+                {
+                    totalW = (maxX - minX) + 2.0 * tWall;
+                    totalD = (maxY - minY) + 2.0 * tWall;
+                    originX = minX - tWall;
+                    originY = minY - tWall;
+                }
+
+                // Check room overlap in explicit mode
+                for (int i = 0; i < solvedRooms.Count; i++)
+                {
+                    for (int j = i + 1; j < solvedRooms.Count; j++)
+                    {
+                        double ox = Math.Min(solvedRooms[i].X1, solvedRooms[j].X1) - Math.Max(solvedRooms[i].X0, solvedRooms[j].X0);
+                        double oy = Math.Min(solvedRooms[i].Y1, solvedRooms[j].Y1) - Math.Max(solvedRooms[i].Y0, solvedRooms[j].Y0);
+                        if (ox > 0.01 && oy > 0.01)
+                            closureErrors.Add("تداخل هندسي بين '" + solvedRooms[i].Name + "' و '" + solvedRooms[j].Name + "'.");
+                    }
+                }
+            }
+
+            if (closureErrors.Count > 0)
+            {
+                return new Dictionary<string, object>
+                {
+                    { "ok", false },
+                    { "stage", "dimension_closure_gate" },
+                    { "error", "فشل التحقق الرياضي للمقاسات: " + string.Join(" | ", closureErrors.ToArray()) },
+                    { "closure_errors", closureErrors }
+                };
+            }
+
+            // Egyptian Code minimum dimension checks
+            for (int i = 0; i < solvedRooms.Count; i++)
+            {
+                ArchRoomSpec rm = solvedRooms[i];
+                double minDim = Math.Min(rm.WidthM, rm.DepthM);
+                if ((rm.Category == "bedroom" || rm.Category == "master_bedroom" || rm.Category == "living" || rm.Category == "reception") &&
+                    (minDim < 2.50 - 0.02 || rm.AreaM2 < 7.5 - 0.05))
+                {
+                    codeWarnings.Add("تحذير الكود المصري: '" + rm.Name + "' (" + rm.WidthM.ToString("0.00", CultureInfo.InvariantCulture) + "x" + rm.DepthM.ToString("0.00", CultureInfo.InvariantCulture) + " م) أقل من الحد الأدنى الموصى به لغرف المعيشة/النوم (عرض >= 2.50 م، مساحة >= 7.5 م²).");
+                }
+                else if (rm.Category == "corridor" && minDim < 1.10 - 0.02)
+                {
+                    codeWarnings.Add("تحذير الكود المصري: الممر '" + rm.Name + "' عرضه " + minDim.ToString("0.00", CultureInfo.InvariantCulture) + " م (يفضل >= 1.20 م).");
+                }
+            }
+
+            // Build deterministic wall segments + doors + windows + run BFS Connectivity Gate
+            List<ArchWallSegment> wallSegments;
+            List<ArchDoorOpening> doors;
+            List<ArchWindowOpening> windows;
+            List<string> connectivityErrors;
+            SolveArchWallsDoorsWindowsAndConnectivity(
+                solvedRooms, originX, originY, totalW, totalD, tWall, entranceSide,
+                AsList(GetObj(args, "explicit_doors")),
+                out wallSegments, out doors, out windows, out connectivityErrors, codeWarnings);
+
+            if (connectivityErrors.Count > 0)
+            {
+                return new Dictionary<string, object>
+                {
+                    { "ok", false },
+                    { "stage", "connectivity_topology_gate" },
+                    { "error", "فشل التحقق المعماري من المداخل والخصوصية: " + string.Join(" | ", connectivityErrors.ToArray()) },
+                    { "connectivity_errors", connectivityErrors },
+                    { "warnings", codeWarnings }
+                };
+            }
+
+            List<Dictionary<string, object>> roomPayload = new List<Dictionary<string, object>>();
+            for (int i = 0; i < solvedRooms.Count; i++)
+            {
+                ArchRoomSpec rm = solvedRooms[i];
+                roomPayload.Add(new Dictionary<string, object>
+                {
+                    { "id", rm.Id },
+                    { "name", rm.Name },
+                    { "category", rm.Category },
+                    { "net_width_m", Math.Round(rm.WidthM, 2) },
+                    { "net_depth_m", Math.Round(rm.DepthM, 2) },
+                    { "area_m2", Math.Round(rm.AreaM2, 2) },
+                    { "has_exterior_window", rm.HasExteriorWindow },
+                    { "window_area_m2", Math.Round(rm.WindowAreaM2, 2) },
+                    { "connected_to", rm.ConnectedTo }
+                });
+            }
+
+            if (action == "validate_only")
+            {
+                return Ok(new Dictionary<string, object>
+                {
+                    { "validated", true },
+                    { "stage", "validate_only" },
+                    { "total_width_m", Math.Round(totalW, 2) },
+                    { "total_depth_m", Math.Round(totalD, 2) },
+                    { "footprint_area_m2", Math.Round(totalW * totalD, 2) },
+                    { "wall_thickness_m", tWall },
+                    { "connectivity_verified", true },
+                    { "doors_planned", doors.Count },
+                    { "windows_planned", windows.Count },
+                    { "warnings", codeWarnings },
+                    { "rooms", roomPayload }
+                });
+            }
+
+            // Build actual CAD entities inside AutoCAD ModelSpace
+            double unitsPerM = 1.0;
+            bool switchedToModel = false;
+            try { if (!db.TileMode) { db.TileMode = true; switchedToModel = true; } } catch { }
+
+            List<ObjectId> createdIds = new List<ObjectId>();
+            List<ObjectId> erasedIds = new List<ObjectId>();
+            Extents3d? planExt = null;
+
+            using (DocumentLock docLock = doc.LockDocument())
+            {
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    // Use Meters (1.0) on empty drawings and set INSUNITS=Meters cleanly; otherwise match drawing scale
+                    int nonAiCount = 0;
+                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    Dictionary<string, bool> layerHiddenFlags = BuildLayerHiddenMap(db, tr);
+
+                    string lWalls = EnsureLayerSafe(db, tr, "A-WALLS", 7, "Continuous");
+                    string lRooms = EnsureLayerSafe(db, tr, "A-ROOMS", 8, "DASHED");
+                    string lDoors = EnsureLayerSafe(db, tr, "A-DOORS-WINDOWS", 4, "Continuous");
+                    string lGarden = EnsureLayerSafe(db, tr, "A-GARDEN", 3, "Continuous");
+                    string lText = EnsureLayerSafe(db, tr, "A-TEXT", 2, "Continuous");
+                    string lDim = EnsureLayerSafe(db, tr, "A-DIM", 6, "Continuous");
+
+                    HashSet<string> archLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        lWalls, lRooms, lDoors, lGarden, lText, lDim,
+                        "A-WALL", "A-DOOR", "A-WINDOW", "A-FURN"
+                    };
+                    if (replaceExisting)
+                    {
+                        foreach (ObjectId oid in ms)
+                        {
+                            Entity oe = tr.GetObject(oid, OpenMode.ForRead) as Entity;
+                            if (oe == null || oe.IsErased) continue;
+                            if (archLayers.Contains(oe.Layer ?? ""))
+                            {
+                                oe.UpgradeOpen();
+                                oe.Erase(true);
+                                erasedIds.Add(oid);
+                            }
+                        }
+                    }
+
+                    // Re-count remaining non-AI, non-replaced entities so replacing a stale mm template cleanly resets INSUNITS to Meters
+                    nonAiCount = 0;
+                    foreach (ObjectId oid in ms)
+                    {
+                        Entity oe = tr.GetObject(oid, OpenMode.ForRead) as Entity;
+                        if (oe == null || oe.IsErased || IsAiAnnotationLayer(oe.Layer)) continue;
+                        nonAiCount++;
+                    }
+                    if (nonAiCount == 0)
+                    {
+                        try { db.Insunits = UnitsValue.Meters; } catch { }
+                        unitsPerM = 1.0;
+                    }
+                    else
+                    {
+                        bool scInf;
+                        string scWarn;
+                        unitsPerM = ResolveLightingUnitsPerMeter(db, ms, tr, layerHiddenFlags, out scInf, out scWarn);
+                        if (unitsPerM <= 1e-9) unitsPerM = 1.0;
+                    }
+
+                    ObjectId uStyle = EnsureUnicodeTextStyle(db, tr);
+
+                    // 1. Draw A-ROOMS clean closed Polylines (read by lighting_design_engine & DIALux)
+                    for (int i = 0; i < solvedRooms.Count; i++)
+                    {
+                        ArchRoomSpec rm = solvedRooms[i];
+                        Polyline pl = new Polyline();
+                        pl.Layer = lRooms;
+                        pl.ColorIndex = 256;
+                        pl.AddVertexAt(0, new Point2d(rm.X0 * unitsPerM, rm.Y0 * unitsPerM), 0, 0, 0);
+                        pl.AddVertexAt(1, new Point2d(rm.X1 * unitsPerM, rm.Y0 * unitsPerM), 0, 0, 0);
+                        pl.AddVertexAt(2, new Point2d(rm.X1 * unitsPerM, rm.Y1 * unitsPerM), 0, 0, 0);
+                        pl.AddVertexAt(3, new Point2d(rm.X0 * unitsPerM, rm.Y1 * unitsPerM), 0, 0, 0);
+                        pl.Closed = true;
+                        ms.AppendEntity(pl);
+                        tr.AddNewlyCreatedDBObject(pl, true);
+                        createdIds.Add(pl.ObjectId);
+                        rm.Handle = pl.Handle.ToString();
+                        try
+                        {
+                            string xPayload = rm.Id + "|" + rm.Category + "|" + rm.Name;
+                            EnsureRegApp(db, tr, "AIENG_ARCH_ROOM");
+                            pl.XData = new ResultBuffer(
+                                new TypedValue((int)DxfCode.ExtendedDataRegAppName, "AIENG_ARCH_ROOM"),
+                                new TypedValue((int)DxfCode.ExtendedDataAsciiString, xPayload));
+                        }
+                        catch { }
+
+                        // Centered room label on A-TEXT
+                        double textH = Math.Max(0.08 * unitsPerM, Math.Min(0.15 * unitsPerM, Math.Min(rm.WidthM, rm.DepthM) * 0.065 * unitsPerM));
+                        MText mt = new MText();
+                        mt.SetDatabaseDefaults(db);
+                        mt.Layer = lText;
+                        mt.ColorIndex = 256;
+                        mt.TextStyleId = uStyle;
+                        mt.TextHeight = textH;
+                        mt.Width = 0.0;
+                        mt.Attachment = AttachmentPoint.MiddleCenter;
+                        mt.Location = new Point3d(rm.Cx * unitsPerM, rm.Cy * unitsPerM, 0.0);
+                        mt.Contents = rm.Name + "\\P" +
+                                      rm.WidthM.ToString("0.00", CultureInfo.InvariantCulture) + "x" +
+                                      rm.DepthM.ToString("0.00", CultureInfo.InvariantCulture) + "m (" +
+                                      rm.AreaM2.ToString("0.0", CultureInfo.InvariantCulture) + " m²)";
+                        ms.AppendEntity(mt);
+                        tr.AddNewlyCreatedDBObject(mt, true);
+                        createdIds.Add(mt.ObjectId);
+                    }
+
+                    // 2. Draw double-line 20cm walls cut accurately around door openings on A-WALLS
+                    DrawCutArchitecturalWalls(db, ms, tr, lWalls, unitsPerM, wallSegments, doors, windows, createdIds);
+
+                    // 3. Draw Doors (jambs, leaf, 90-deg swing arc) and Windows on A-DOORS-WINDOWS
+                    DrawArchitecturalDoorsAndWindows(db, ms, tr, lDoors, unitsPerM, tWall, doors, windows, createdIds);
+
+                    // 4. Optional Front Garden + Entrance Walkway on A-GARDEN
+                    Dictionary<string, object> gardenDict = AsDict(GetObj(args, "front_garden"));
+                    if (gardenDict != null)
+                    {
+                        double gDepth = Math.Max(1.0, GetDouble(gardenDict, "depth_m", 6.0));
+                        double gWidth = Math.Max(2.0, GetDouble(gardenDict, "width_m", totalW));
+                        string gLabel = GetStr(gardenDict, "label") ?? "الحديقة الأمامية";
+                        double gx0 = originX + (totalW - gWidth) * 0.5;
+                        double gy0 = (entranceSide == "north") ? (originY + totalD) : (originY - gDepth);
+                        double gy1 = (entranceSide == "north") ? (originY + totalD + gDepth) : originY;
+
+                        Polyline gPl = new Polyline();
+                        gPl.Layer = lGarden;
+                        gPl.ColorIndex = 3;
+                        gPl.AddVertexAt(0, new Point2d(gx0 * unitsPerM, gy0 * unitsPerM), 0, 0, 0);
+                        gPl.AddVertexAt(1, new Point2d((gx0 + gWidth) * unitsPerM, gy0 * unitsPerM), 0, 0, 0);
+                        gPl.AddVertexAt(2, new Point2d((gx0 + gWidth) * unitsPerM, gy1 * unitsPerM), 0, 0, 0);
+                        gPl.AddVertexAt(3, new Point2d(gx0 * unitsPerM, gy1 * unitsPerM), 0, 0, 0);
+                        gPl.Closed = true;
+                        ms.AppendEntity(gPl);
+                        tr.AddNewlyCreatedDBObject(gPl, true);
+                        createdIds.Add(gPl.ObjectId);
+
+                        MText gMt = new MText();
+                        gMt.SetDatabaseDefaults(db);
+                        gMt.Layer = lGarden;
+                        gMt.ColorIndex = 3;
+                        gMt.TextStyleId = uStyle;
+                        gMt.TextHeight = 0.24 * unitsPerM;
+                        gMt.Attachment = AttachmentPoint.MiddleCenter;
+                        gMt.Location = new Point3d((gx0 + gWidth * 0.5) * unitsPerM, (gy0 + gDepth * 0.5) * unitsPerM, 0.0);
+                        gMt.Contents = gLabel + "\\P" + gWidth.ToString("0.00", CultureInfo.InvariantCulture) + "x" + gDepth.ToString("0.00", CultureInfo.InvariantCulture) + "m (" + (gWidth * gDepth).ToString("0.0", CultureInfo.InvariantCulture) + " m²)";
+                        ms.AppendEntity(gMt);
+                        tr.AddNewlyCreatedDBObject(gMt, true);
+                        createdIds.Add(gMt.ObjectId);
+                    }
+
+                    // 5. Outer Overall Dimensions on A-DIM
+                    if (drawDims)
+                    {
+                        AddArchDimension(db, ms, tr, lDim, unitsPerM,
+                            new Point3d(originX * unitsPerM, (originY + totalD) * unitsPerM, 0),
+                            new Point3d((originX + totalW) * unitsPerM, (originY + totalD) * unitsPerM, 0),
+                            new Point3d((originX + totalW * 0.5) * unitsPerM, (originY + totalD + 0.90) * unitsPerM, 0),
+                            totalW.ToString("0.00", CultureInfo.InvariantCulture) + " m", createdIds);
+                        AddArchDimension(db, ms, tr, lDim, unitsPerM,
+                            new Point3d((originX + totalW) * unitsPerM, originY * unitsPerM, 0),
+                            new Point3d((originX + totalW) * unitsPerM, (originY + totalD) * unitsPerM, 0),
+                            new Point3d((originX + totalW + 0.90) * unitsPerM, (originY + totalD * 0.5) * unitsPerM, 0),
+                            totalD.ToString("0.00", CultureInfo.InvariantCulture) + " m", createdIds);
+                    }
+
+                    foreach (ObjectId cid in createdIds)
+                    {
+                        Entity ce = tr.GetObject(cid, OpenMode.ForRead) as Entity;
+                        if (ce == null) continue;
+                        try
+                        {
+                            Extents3d ex = ce.GeometricExtents;
+                            if (!IsFiniteBounds(ex)) continue;
+                            if (!planExt.HasValue) planExt = ex;
+                            else { Extents3d m = planExt.Value; m.AddExtents(ex); planExt = m; }
+                        }
+                        catch { }
+                    }
+
+                    db.UpdateExt(true);
+                    tr.Commit();
+                }
+
+                // Store active plan state for downstream MEP tools
+                ArchPlanState state = new ArchPlanState
+                {
+                    OriginXm = originX,
+                    OriginYm = originY,
+                    TotalWidthM = totalW,
+                    TotalDepthM = totalD,
+                    WallThicknessM = tWall,
+                    UnitsPerM = unitsPerM,
+                    BuildingType = buildingType,
+                    EntranceSide = entranceSide,
+                    Rooms = solvedRooms,
+                    Doors = doors,
+                    Windows = windows
+                };
+                lock (s_lastCoordLock)
+                {
+                    s_archPlanByDb[db.UnmanagedObject] = state;
+                }
+
+                if (createdIds.Count > 0 || erasedIds.Count > 0)
+                {
+                    CadUndoEntry undo = new CadUndoEntry();
+                    undo.ToolName = "design_architectural_floorplan";
+                    undo.Summary = "Architectural Floorplan (" + buildingType + ", " + solvedRooms.Count + " rooms, " + doors.Count + " doors, " + (totalW * totalD).ToString("0.0", CultureInfo.InvariantCulture) + " m²)";
+                    undo.CreatedIds.AddRange(createdIds);
+                    undo.ErasedIds.AddRange(erasedIds);
+                    PushUndoEntry(doc, undo);
+                }
+
+                if (zoom && planExt.HasValue && IsFiniteBounds(planExt.Value))
+                    ZoomToExtents3d(doc, planExt.Value, 1.15);
+                else
+                    doc.Editor.Regen();
+                doc.Editor.UpdateScreen();
+            }
+
+            // Update room payload handles
+            for (int i = 0; i < solvedRooms.Count && i < roomPayload.Count; i++)
+                roomPayload[i]["handle"] = solvedRooms[i].Handle;
+
+            return Ok(new Dictionary<string, object>
+            {
+                { "stage", "built_and_verified" },
+                { "building_type", buildingType },
+                { "units_per_m", unitsPerM },
+                { "total_width_m", Math.Round(totalW, 2) },
+                { "total_depth_m", Math.Round(totalD, 2) },
+                { "footprint_area_m2", Math.Round(totalW * totalD, 2) },
+                { "wall_thickness_m", tWall },
+                { "connectivity_verified", true },
+                { "doors_count", doors.Count },
+                { "windows_count", windows.Count },
+                { "created_count", createdIds.Count },
+                { "erased_count", erasedIds.Count },
+                { "switched_to_model", switchedToModel },
+                { "warnings", codeWarnings },
+                { "rooms", roomPayload }
+            });
+        }
+
+        private static List<object> BuildOptimalBuildingBands(
+            string buildingType,
+            double targetAreaM2,
+            double? reqW,
+            double? reqD,
+            double tWall,
+            Dictionary<string, object> args,
+            out double totalW,
+            out double totalD)
+        {
+            if (buildingType == "school")
+            {
+                return BuildOptimalSchoolBands(targetAreaM2, reqW, reqD, tWall, args, out totalW, out totalD);
+            }
+            if (buildingType == "hospital")
+            {
+                return BuildOptimalHospitalBands(targetAreaM2, reqW, reqD, tWall, args, out totalW, out totalD);
+            }
+            int? reqBed = GetNullableInt(args, "bedrooms") ?? GetNullableInt(args, "bedrooms_count");
+            int beds = Math.Max(1, Math.Min(6, reqBed.HasValue ? reqBed.Value : 3));
+            int baths = Math.Max(1, Math.Min(3, GetInt(args, "bathrooms", GetInt(args, "bathrooms_count", targetAreaM2 >= 120.0 ? 2 : 1))));
+            bool hasKitchen = GetBool(args, "has_kitchen", true);
+            bool hasLiving = GetBool(args, "has_living", targetAreaM2 >= 115.0);
+            bool hasEntrance = GetBool(args, "has_entrance", true);
+            return BuildOptimalEgyptianCodeBands(
+                targetAreaM2, reqW, reqD, tWall,
+                beds, baths, hasKitchen, hasLiving, hasEntrance,
+                out totalW, out totalD);
+        }
+
+        private static List<object> BuildOptimalSchoolBands(
+            double targetAreaM2,
+            double? reqW,
+            double? reqD,
+            double tWall,
+            Dictionary<string, object> args,
+            out double totalW,
+            out double totalD)
+        {
+            int classrooms = Math.Max(2, Math.Min(8, GetInt(args, "classrooms", targetAreaM2 >= 650.0 ? 6 : 4)));
+            bool hasLab = GetBool(args, "has_lab", true);
+            bool hasLibrary = GetBool(args, "has_library", true);
+
+            if (reqW.HasValue && reqW.Value >= 12.0 && reqD.HasValue && reqD.Value >= 10.0)
+            {
+                totalW = reqW.Value;
+                totalD = reqD.Value;
+            }
+            else if (reqW.HasValue && reqW.Value >= 12.0)
+            {
+                totalW = reqW.Value;
+                totalD = Math.Round(targetAreaM2 / totalW, 2);
+            }
+            else if (reqD.HasValue && reqD.Value >= 10.0)
+            {
+                totalD = reqD.Value;
+                totalW = Math.Round(targetAreaM2 / totalD, 2);
+            }
+            else
+            {
+                double minSchoolW = Math.Max(18.0, classrooms * 4.5 + 4.0);
+                totalW = Math.Round(Math.Max(minSchoolW, Math.Sqrt(targetAreaM2 * 1.45)), 2);
+                totalD = Math.Round(targetAreaM2 / totalW, 2);
+            }
+
+            List<object> bands = new List<object>();
+
+            // Band 0 (South / Front Wing: Entrance + Admin + Teachers + Library/Lab + overflow classrooms if >= 5)
+            int backClassrooms = classrooms >= 5 ? (int)Math.Ceiling(classrooms * 0.5) + 1 : classrooms;
+            if (backClassrooms > 4) backClassrooms = 4;
+            int frontClassrooms = classrooms - backClassrooms;
+
+            List<object> frontCells = new List<object>();
+            frontCells.Add(new Dictionary<string, object> { { "name", "مدخل المدرسة" }, { "category", "lobby" }, { "width_m", Math.Round(Math.Min(3.40, Math.Max(2.20, totalW * 0.13)), 2) } });
+            frontCells.Add(new Dictionary<string, object> { { "name", "الإدارة وشئون الطلاب" }, { "category", "admin_office" }, { "width_m", 0.0 } });
+            frontCells.Add(new Dictionary<string, object> { { "name", "غرفة المدرسين" }, { "category", "teachers_room" }, { "width_m", 0.0 } });
+            if (hasLibrary)
+                frontCells.Add(new Dictionary<string, object> { { "name", "المكتبة والمطالعة" }, { "category", "library" }, { "width_m", 0.0 } });
+            if (hasLab)
+                frontCells.Add(new Dictionary<string, object> { { "name", "معمل العلوم والحاسب" }, { "category", "science_lab" }, { "width_m", 0.0 } });
+            for (int fc = 0; fc < frontClassrooms; fc++)
+                frontCells.Add(new Dictionary<string, object> { { "name", "فصل دراسي " + (backClassrooms + fc + 1) }, { "category", "classroom" }, { "width_m", 0.0 } });
+            bands.Add(new Dictionary<string, object> { { "depth_m", Math.Round(Math.Max(4.20, totalD * 0.36), 2) }, { "cells", frontCells.ToArray() } });
+
+            // Band 1 (Central Full-Width School Corridor connecting all South & North rooms)
+            double corrD = Math.Min(2.60, Math.Max(2.00, totalD * 0.15));
+            bands.Add(new Dictionary<string, object>
+            {
+                { "depth_m", Math.Round(corrD, 2) },
+                { "cells", new object[] { new Dictionary<string, object> { { "name", "ممر الفصول الرئيسي" }, { "category", "corridor" }, { "width_m", 0.0 } } } }
+            });
+
+            // Band 2 (North / Quiet Classrooms + Dedicated Student Restrooms with Corridor Lobby)
+            List<object> backCells = new List<object>();
+            int leftCls = backClassrooms / 2;
+            for (int c = 1; c <= leftCls; c++)
+                backCells.Add(new Dictionary<string, object> { { "name", "فصل دراسي " + c }, { "category", "classroom" }, { "width_m", 0.0 } });
+            backCells.Add(new Dictionary<string, object>
+            {
+                { "width_m", Math.Round(Math.Min(3.20, Math.Max(2.20, totalW * 0.11)), 2) },
+                { "sub_rows", new object[]
+                    {
+                        new Dictionary<string, object> { { "name", "موزع دورات المياه" }, { "category", "lobby" }, { "depth_m", 1.45 } },
+                        new Dictionary<string, object> { { "name", "دورات مياه الطلاب" }, { "category", "bathroom" }, { "depth_m", 0.0 } }
+                    }
+                }
+            });
+            for (int c = leftCls + 1; c <= backClassrooms; c++)
+                backCells.Add(new Dictionary<string, object> { { "name", "فصل دراسي " + c }, { "category", "classroom" }, { "width_m", 0.0 } });
+            bands.Add(new Dictionary<string, object> { { "depth_m", 0.0 }, { "cells", backCells.ToArray() } });
+            return bands;
+        }
+
+        private static List<object> BuildOptimalHospitalBands(
+            double targetAreaM2,
+            double? reqW,
+            double? reqD,
+            double tWall,
+            Dictionary<string, object> args,
+            out double totalW,
+            out double totalD)
+        {
+            int wards = Math.Max(1, Math.Min(4, GetInt(args, "wards", GetInt(args, "patient_wards", 2))));
+            int operatingRooms = Math.Max(0, Math.Min(2, GetInt(args, "operating_rooms", 1)));
+            bool hasIcu = GetBool(args, "has_icu", true);
+            bool hasRadiology = GetBool(args, "has_radiology", true);
+            bool hasPharmacy = GetBool(args, "has_pharmacy", true);
+
+            if (reqW.HasValue && reqW.Value >= 14.0 && reqD.HasValue && reqD.Value >= 12.0)
+            {
+                totalW = reqW.Value;
+                totalD = reqD.Value;
+            }
+            else if (reqW.HasValue && reqW.Value >= 14.0)
+            {
+                totalW = reqW.Value;
+                totalD = Math.Round(targetAreaM2 / totalW, 2);
+            }
+            else if (reqD.HasValue && reqD.Value >= 12.0)
+            {
+                totalD = reqD.Value;
+                totalW = Math.Round(targetAreaM2 / totalD, 2);
+            }
+            else
+            {
+                totalW = Math.Round(Math.Max(22.0, Math.Sqrt(targetAreaM2 * 1.50)), 2);
+                totalD = Math.Round(targetAreaM2 / totalW, 2);
+            }
+
+            List<object> bands = new List<object>();
+
+            // Band 0 (South / Diagnostics, Emergency, Outpatient Clinic, Pharmacy & Radiology)
+            List<object> frontCells = new List<object>();
+            frontCells.Add(new Dictionary<string, object> { { "name", "مدخل الطوارئ والاستقبال" }, { "category", "lobby" }, { "width_m", Math.Round(Math.Min(3.40, Math.Max(2.20, totalW * 0.13)), 2) } });
+            frontCells.Add(new Dictionary<string, object> { { "name", "قسم الطوارئ والإسعاف" }, { "category", "emergency" }, { "width_m", 0.0 } });
+            frontCells.Add(new Dictionary<string, object> { { "name", "عيادة الكشف 1" }, { "category", "clinic" }, { "width_m", 0.0 } });
+            if (hasPharmacy)
+                frontCells.Add(new Dictionary<string, object> { { "name", "صيدلية ومعمل تحاليل" }, { "category", "pharmacy" }, { "width_m", 0.0 } });
+            if (hasRadiology)
+                frontCells.Add(new Dictionary<string, object> { { "name", "قسم الأشعة" }, { "category", "radiology" }, { "width_m", 0.0 } });
+            bands.Add(new Dictionary<string, object> { { "depth_m", Math.Round(Math.Max(4.20, totalD * 0.36), 2) }, { "cells", frontCells.ToArray() } });
+
+            // Band 1 (Central Wide Hospital Corridor for beds & stretchers)
+            double corrD = Math.Min(2.80, Math.Max(2.20, totalD * 0.16));
+            bands.Add(new Dictionary<string, object>
+            {
+                { "depth_m", Math.Round(corrD, 2) },
+                { "cells", new object[] { new Dictionary<string, object> { { "name", "ممر المستشفى الرئيسي" }, { "category", "corridor" }, { "width_m", 0.0 } } } }
+            });
+
+            // Band 2 (North / Inpatient Wards, Patient Bath Lobby, Nurse Station, ICU, Operating Theatre)
+            List<object> backCells = new List<object>();
+            for (int w = 1; w <= wards; w++)
+                backCells.Add(new Dictionary<string, object> { { "name", "عنبر مرضى " + w }, { "category", "patient_ward" }, { "width_m", 0.0 } });
+            backCells.Add(new Dictionary<string, object>
+            {
+                { "width_m", Math.Round(Math.Min(3.00, Math.Max(2.10, totalW * 0.10)), 2) },
+                { "sub_rows", new object[]
+                    {
+                        new Dictionary<string, object> { { "name", "موزع خدمات المرضى" }, { "category", "lobby" }, { "depth_m", 1.45 } },
+                        new Dictionary<string, object> { { "name", "حمام المرضى" }, { "category", "bathroom" }, { "depth_m", 0.0 } }
+                    }
+                }
+            });
+            backCells.Add(new Dictionary<string, object> { { "name", "محطة التمريض" }, { "category", "nurse_station" }, { "width_m", Math.Round(Math.Min(3.60, Math.Max(2.40, totalW * 0.13)), 2) } });
+            if (hasIcu)
+                backCells.Add(new Dictionary<string, object> { { "name", "العناية المركزة (ICU)" }, { "category", "icu" }, { "width_m", 0.0 } });
+            for (int op = 1; op <= operatingRooms; op++)
+                backCells.Add(new Dictionary<string, object> { { "name", operatingRooms == 1 ? "غرفة العمليات الرئيسية" : "غرفة عمليات " + op }, { "category", "operating_room" }, { "width_m", 0.0 } });
+            bands.Add(new Dictionary<string, object> { { "depth_m", 0.0 }, { "cells", backCells.ToArray() } });
+            return bands;
+        }
+
+        private static List<object> BuildOptimalEgyptianCodeBands(
+            double targetAreaM2,
+            double? reqW,
+            double? reqD,
+            double tWall,
+            int bedrooms,
+            int bathrooms,
+            bool hasKitchen,
+            bool hasLiving,
+            bool hasEntrance,
+            out double totalW,
+            out double totalD)
+        {
+            if (reqW.HasValue && reqW.Value >= 6.0 && reqD.HasValue && reqD.Value >= 6.0)
+            {
+                totalW = reqW.Value;
+                totalD = reqD.Value;
+            }
+            else if (reqW.HasValue && reqW.Value >= 6.0)
+            {
+                totalW = reqW.Value;
+                totalD = Math.Round(targetAreaM2 / totalW, 2);
+            }
+            else if (reqD.HasValue && reqD.Value >= 6.0)
+            {
+                totalD = reqD.Value;
+                totalW = Math.Round(targetAreaM2 / totalD, 2);
+            }
+            else
+            {
+                double minAspectW = Math.Max(9.5, (bedrooms >= 4 ? 14.5 : (bedrooms == 3 ? 12.0 : 10.0)));
+                totalW = Math.Round(Math.Max(minAspectW, Math.Sqrt(targetAreaM2 * 1.08)), 2);
+                totalD = Math.Round(targetAreaM2 / totalW, 2);
+            }
+
+            List<object> bands = new List<object>();
+
+            // Band 0 (South / Front Public Zone): Reception + Entrance + Guest WC Lobby (or Kitchen if no living band)
+            List<object> frontCells = new List<object>();
+            if (hasEntrance)
+                frontCells.Add(new Dictionary<string, object> { { "name", "مدخل الشقة" }, { "category", "lobby" }, { "width_m", Math.Round(Math.Min(2.10, totalW * 0.15), 2) } });
+            frontCells.Add(new Dictionary<string, object> { { "name", "الاستقبال والصالون" }, { "category", "reception" }, { "width_m", 0.0 } });
+            if (bathrooms >= 2)
+            {
+                frontCells.Add(new Dictionary<string, object>
+                {
+                    { "width_m", Math.Round(Math.Min(2.20, Math.Max(1.60, totalW * 0.15)), 2) },
+                    { "sub_rows", new object[]
+                        {
+                            new Dictionary<string, object> { { "name", "حمام الضيوف (1)" }, { "category", "guest_wc" }, { "depth_m", 0.0 } },
+                            new Dictionary<string, object> { { "name", "موزع الضيوف" }, { "category", "lobby" }, { "depth_m", 1.35 } }
+                        }
+                    }
+                });
+            }
+            else if (hasKitchen && !hasLiving)
+            {
+                frontCells.Add(new Dictionary<string, object> { { "name", "المطبخ" }, { "category", "kitchen" }, { "width_m", Math.Round(Math.Min(3.40, totalW * 0.26), 2) } });
+            }
+            bands.Add(new Dictionary<string, object> { { "depth_m", Math.Round(totalD * (hasLiving ? 0.30 : 0.40), 2) }, { "cells", frontCells.ToArray() } });
+
+            // Band 1 (Middle Shared Living + Kitchen Zone, or Side Bedrooms if bedrooms >= 4)
+            int backBedCount = bedrooms >= 4 ? Math.Max(3, bedrooms - 2) : bedrooms;
+            int midSideBeds = bedrooms - backBedCount;
+            if (hasLiving || midSideBeds > 0 || (hasKitchen && bathrooms >= 2))
+            {
+                List<object> midCells = new List<object>();
+                if (midSideBeds >= 1)
+                    midCells.Add(new Dictionary<string, object> { { "name", "غرفة نوم " + bedrooms }, { "category", "bedroom" }, { "width_m", Math.Round(totalW * 0.28, 2) } });
+                if (hasLiving || midSideBeds == 0)
+                    midCells.Add(new Dictionary<string, object> { { "name", "الصالة المشتركة" }, { "category", "living" }, { "width_m", 0.0 } });
+                if (midSideBeds >= 2)
+                    midCells.Add(new Dictionary<string, object> { { "name", "غرفة نوم " + (bedrooms - 1) }, { "category", "bedroom" }, { "width_m", Math.Round(totalW * 0.28, 2) } });
+                else if (hasKitchen && (bathrooms >= 2 || hasLiving))
+                    midCells.Add(new Dictionary<string, object> { { "name", "المطبخ" }, { "category", "kitchen" }, { "width_m", Math.Round(Math.Min(3.60, Math.Max(2.70, totalW * 0.27)), 2) } });
+                bands.Add(new Dictionary<string, object> { { "depth_m", Math.Round(totalD * 0.23, 2) }, { "cells", midCells.ToArray() } });
+            }
+
+            // Band 2 (Dedicated Distribution Corridor connecting all Bedrooms & Main Bathroom)
+            double corrD = targetAreaM2 >= 140.0 ? 1.40 : 1.25;
+            bands.Add(new Dictionary<string, object>
+            {
+                { "depth_m", corrD },
+                { "cells", new object[] { new Dictionary<string, object> { { "name", "ممر التوزيع" }, { "category", "corridor" }, { "width_m", 0.0 } } } }
+            });
+
+            // Band 3 (Back Private Zone: Bedrooms 1..N + Main Family Bathroom)
+            List<object> backCells = new List<object>();
+            backCells.Add(new Dictionary<string, object> { { "name", "غرفة نوم 1 (الرئيسية)" }, { "category", "master_bedroom" }, { "width_m", 0.0 } });
+            backCells.Add(new Dictionary<string, object> { { "name", bathrooms >= 2 ? "الحمام الرئيسي (2)" : "الحمام الرئيسي" }, { "category", "bathroom" }, { "width_m", Math.Round(Math.Min(2.40, Math.Max(1.80, totalW * 0.16)), 2) } });
+            for (int b = 2; b <= backBedCount; b++)
+                backCells.Add(new Dictionary<string, object> { { "name", "غرفة نوم " + b }, { "category", "bedroom" }, { "width_m", 0.0 } });
+
+            bands.Add(new Dictionary<string, object> { { "depth_m", 0.0 }, { "cells", backCells.ToArray() } });
+            return bands;
+        }
+
+        private static void SolveArchWallsDoorsWindowsAndConnectivity(
+            List<ArchRoomSpec> rooms,
+            double originX,
+            double originY,
+            double totalW,
+            double totalD,
+            double tWall,
+            string entranceSide,
+            List<object> explicitDoorsRaw,
+            out List<ArchWallSegment> segments,
+            out List<ArchDoorOpening> doors,
+            out List<ArchWindowOpening> windows,
+            out List<string> connectivityErrors,
+            List<string> codeWarnings)
+        {
+            segments = new List<ArchWallSegment>();
+            List<ArchDoorOpening> doorList = new List<ArchDoorOpening>();
+            windows = new List<ArchWindowOpening>();
+            connectivityErrors = new List<string>();
+            double tol = 0.03;
+
+            // Collect horizontal and vertical wall line coordinates from room boundaries
+            List<double> hCoords = new List<double>();
+            List<double> vCoords = new List<double>();
+            Action<List<double>, double> addUniqueCoord = delegate(List<double> list, double val)
+            {
+                for (int i = 0; i < list.Count; i++)
+                    if (Math.Abs(list[i] - val) < 0.015) return;
+                list.Add(val);
+            };
+
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                ArchRoomSpec r = rooms[i];
+                addUniqueCoord(hCoords, r.Y0 - tWall * 0.5);
+                addUniqueCoord(hCoords, r.Y1 + tWall * 0.5);
+                addUniqueCoord(vCoords, r.X0 - tWall * 0.5);
+                addUniqueCoord(vCoords, r.X1 + tWall * 0.5);
+            }
+            hCoords.Sort();
+            vCoords.Sort();
+
+            // Build horizontal segments split at ALL vertical wall coordinates so cross-band checks are exact per cell
+            for (int hi = 0; hi < hCoords.Count; hi++)
+            {
+                double yc = hCoords[hi];
+                List<double> breaks = new List<double>(vCoords);
+                addUniqueCoord(breaks, originX + tWall * 0.5);
+                addUniqueCoord(breaks, originX + totalW - tWall * 0.5);
+                breaks.Sort();
+                for (int bi = 0; bi < breaks.Count - 1; bi++)
+                {
+                    double x0 = breaks[bi], x1 = breaks[bi + 1];
+                    if (x1 - x0 < 0.15) continue;
+                    double midX = (x0 + x1) * 0.5;
+                    bool hasRealWallHere = false;
+                    for (int ri = 0; ri < rooms.Count; ri++)
+                    {
+                        ArchRoomSpec rm = rooms[ri];
+                        if ((Math.Abs((rm.Y0 - tWall * 0.5) - yc) < tol || Math.Abs((rm.Y1 + tWall * 0.5) - yc) < tol) &&
+                            midX >= rm.X0 - tol && midX <= rm.X1 + tol)
+                        {
+                            hasRealWallHere = true;
+                            break;
+                        }
+                    }
+                    if (!hasRealWallHere) continue;
+                    string negId = FindRoomContainingPoint(rooms, midX, yc - tWall);
+                    string posId = FindRoomContainingPoint(rooms, midX, yc + tWall);
+                    if (string.IsNullOrEmpty(negId) && string.IsNullOrEmpty(posId)) continue;
+                    if (string.Equals(negId, posId, StringComparison.OrdinalIgnoreCase)) continue;
+                    segments.Add(new ArchWallSegment
+                    {
+                        IsHorizontal = true,
+                        CenterCoord = yc,
+                        StartCoord = x0,
+                        EndCoord = x1,
+                        ThicknessM = tWall,
+                        IsExterior = string.IsNullOrEmpty(negId) || string.IsNullOrEmpty(posId),
+                        RoomNeg = negId,
+                        RoomPos = posId
+                    });
+                }
+            }
+
+            // Build vertical segments split at ALL horizontal wall coordinates so cross-band checks never bleed across corridors/rooms
+            for (int vi = 0; vi < vCoords.Count; vi++)
+            {
+                double xc = vCoords[vi];
+                List<double> breaks = new List<double>(hCoords);
+                addUniqueCoord(breaks, originY + tWall * 0.5);
+                addUniqueCoord(breaks, originY + totalD - tWall * 0.5);
+                breaks.Sort();
+                for (int bi = 0; bi < breaks.Count - 1; bi++)
+                {
+                    double y0 = breaks[bi], y1 = breaks[bi + 1];
+                    if (y1 - y0 < 0.15) continue;
+                    double midY = (y0 + y1) * 0.5;
+                    bool hasRealWallHere = false;
+                    for (int ri = 0; ri < rooms.Count; ri++)
+                    {
+                        ArchRoomSpec rm = rooms[ri];
+                        if ((Math.Abs((rm.X0 - tWall * 0.5) - xc) < tol || Math.Abs((rm.X1 + tWall * 0.5) - xc) < tol) &&
+                            midY >= rm.Y0 - tol && midY <= rm.Y1 + tol)
+                        {
+                            hasRealWallHere = true;
+                            break;
+                        }
+                    }
+                    if (!hasRealWallHere) continue;
+                    string negId = FindRoomContainingPoint(rooms, xc - tWall, midY);
+                    string posId = FindRoomContainingPoint(rooms, xc + tWall, midY);
+                    if (string.IsNullOrEmpty(negId) && string.IsNullOrEmpty(posId)) continue;
+                    if (string.Equals(negId, posId, StringComparison.OrdinalIgnoreCase)) continue;
+                    segments.Add(new ArchWallSegment
+                    {
+                        IsHorizontal = false,
+                        CenterCoord = xc,
+                        StartCoord = y0,
+                        EndCoord = y1,
+                        ThicknessM = tWall,
+                        IsExterior = string.IsNullOrEmpty(negId) || string.IsNullOrEmpty(posId),
+                        RoomNeg = negId,
+                        RoomPos = posId
+                    });
+                }
+            }
+
+            Dictionary<string, ArchRoomSpec> roomById = new Dictionary<string, ArchRoomSpec>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < rooms.Count; i++) roomById[rooms[i].Id] = rooms[i];
+
+            Func<string, string, string> edgeKey = delegate(string a, string b)
+            {
+                return string.Compare(a, b, StringComparison.OrdinalIgnoreCase) <= 0 ? (a + "<>" + b) : (b + "<>" + a);
+            };
+            HashSet<string> linkedPairs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            Func<ArchDoorOpening, double[]> getDoorSwingBox = delegate(ArchDoorOpening d)
+            {
+                double dw = d.WidthM;
+                double minX = Math.Min(d.HingeM.X, d.LatchM.X);
+                double maxX = Math.Max(d.HingeM.X, d.LatchM.X);
+                double minY = Math.Min(d.HingeM.Y, d.LatchM.Y);
+                double maxY = Math.Max(d.HingeM.Y, d.LatchM.Y);
+                if (!d.IsOpenPassage)
+                {
+                    if (d.IsHorizontalWall)
+                    {
+                        if (d.WallSideInB == "S") maxY += dw;
+                        else minY -= dw;
+                    }
+                    else
+                    {
+                        if (d.WallSideInB == "W") maxX += dw;
+                        else minX -= dw;
+                    }
+                }
+                return new double[] { minX, minY, maxX, maxY };
+            };
+
+            Func<ArchWallSegment, string, string, double, bool, bool> tryAddDoorOnSegment =
+                delegate(ArchWallSegment seg, string fromId, string toId, double reqWidth, bool openPassage)
+            {
+                if (seg == null) return false;
+                double usableStart = seg.StartCoord + tWall * 0.5 + 0.15;
+                double usableEnd = seg.EndCoord - tWall * 0.5 - 0.15;
+                double avail = usableEnd - usableStart;
+                if (avail < 0.72) return false;
+                double dw = Math.Min(reqWidth, Math.Max(0.75, avail - 0.05));
+                bool swingPos = (seg.RoomPos == toId);
+                double wallFaceInsideTarget = seg.CenterCoord + (swingPos ? tWall * 0.5 : -tWall * 0.5);
+                string wallSide = seg.IsHorizontal ? (swingPos ? "S" : "N") : (swingPos ? "W" : "E");
+
+                // Try centered position first, then shift along wall if near-corner door swing collides with another door
+                double mid = (usableStart + usableEnd) * 0.5;
+                List<double> candStarts = new List<double>
+                {
+                    mid - dw * 0.5,
+                    usableStart,
+                    usableEnd - dw,
+                    usableStart + (avail - dw) * 0.25,
+                    usableStart + (avail - dw) * 0.75
+                };
+
+                for (int ci = 0; ci < candStarts.Count; ci++)
+                {
+                    double dStart = Math.Max(usableStart, Math.Min(usableEnd - dw, candStarts[ci]));
+                    double dEnd = dStart + dw;
+                    bool conflict = false;
+
+                    for (int di = 0; di < doorList.Count; di++)
+                    {
+                        ArchDoorOpening ex = doorList[di];
+                        if (ex.IsHorizontalWall == seg.IsHorizontal && Math.Abs(ex.WallCenterCoord - seg.CenterCoord) < 0.03)
+                        {
+                            if (Math.Min(dEnd, ex.EndCoord) - Math.Max(dStart, ex.StartCoord) > -0.15)
+                            {
+                                conflict = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (conflict) continue;
+
+                    Point2d hinge = seg.IsHorizontal
+                        ? new Point2d(dStart, wallFaceInsideTarget)
+                        : new Point2d(wallFaceInsideTarget, dStart);
+                    Point2d latch = seg.IsHorizontal
+                        ? new Point2d(dEnd, wallFaceInsideTarget)
+                        : new Point2d(wallFaceInsideTarget, dEnd);
+
+                    ArchDoorOpening candDoor = new ArchDoorOpening
+                    {
+                        RoomA = fromId,
+                        RoomB = toId,
+                        IsHorizontalWall = seg.IsHorizontal,
+                        WallCenterCoord = seg.CenterCoord,
+                        StartCoord = dStart,
+                        EndCoord = dEnd,
+                        IsOpenPassage = openPassage,
+                        SwingIntoB = true,
+                        HingeM = hinge,
+                        LatchM = latch,
+                        WallSideInB = wallSide
+                    };
+
+                    if (!openPassage)
+                    {
+                        double[] b1 = getDoorSwingBox(candDoor);
+                        for (int di = 0; di < doorList.Count; di++)
+                        {
+                            if (doorList[di].IsOpenPassage) continue;
+                            double[] b2 = getDoorSwingBox(doorList[di]);
+                            double ox = Math.Min(b1[2], b2[2]) - Math.Max(b1[0], b2[0]);
+                            double oy = Math.Min(b1[3], b2[3]) - Math.Max(b1[1], b2[1]);
+                            if (ox > -0.10 && oy > -0.10)
+                            {
+                                conflict = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (conflict) continue;
+
+                    double swInset = 0.08;
+                    candDoor.SwitchSuggestM = seg.IsHorizontal
+                        ? new Point2d(Math.Min(usableEnd, dEnd + 0.18), wallFaceInsideTarget + (swingPos ? swInset : -swInset))
+                        : new Point2d(wallFaceInsideTarget + (swingPos ? swInset : -swInset), Math.Min(usableEnd, dEnd + 0.18));
+
+                    doorList.Add(candDoor);
+                    linkedPairs.Add(edgeKey(fromId, toId));
+                    if (roomById.ContainsKey(fromId) && !roomById[fromId].ConnectedTo.Contains(toId)) roomById[fromId].ConnectedTo.Add(toId);
+                    if (roomById.ContainsKey(toId) && !roomById[toId].ConnectedTo.Contains(fromId)) roomById[toId].ConnectedTo.Add(fromId);
+                    return true;
+                }
+                return false;
+            };
+
+            // 1. Place explicit doors if provided
+            for (int i = 0; i < explicitDoorsRaw.Count; i++)
+            {
+                Dictionary<string, object> ed = AsDict(explicitDoorsRaw[i]);
+                if (ed == null) continue;
+                string fName = GetStr(ed, "from") ?? "EXTERIOR";
+                string tName = GetStr(ed, "to") ?? "";
+                double dw = GetDouble(ed, "width_m", 0.90);
+                bool openPass = GetBool(ed, "open_passage", false);
+                ArchRoomSpec rA = FindRoomByNameOrId(rooms, fName);
+                ArchRoomSpec rB = FindRoomByNameOrId(rooms, tName);
+                string idA = (fName.Equals("EXTERIOR", StringComparison.OrdinalIgnoreCase)) ? "EXTERIOR" : (rA != null ? rA.Id : "");
+                string idB = (rB != null) ? rB.Id : "";
+                if (string.IsNullOrEmpty(idB) && idA != "EXTERIOR" && rA != null) { idB = idA; idA = "EXTERIOR"; }
+                if (string.IsNullOrEmpty(idA) || string.IsNullOrEmpty(idB)) continue;
+                ArchWallSegment bestSeg = FindLongestSharedWall(segments, idA == "EXTERIOR" ? "" : idA, idB, idA == "EXTERIOR", entranceSide);
+                tryAddDoorOnSegment(bestSeg, idA, idB, dw, openPass);
+            }
+
+            // 2. Place Main Entrance on entranceSide into Reception / Lobby / Living
+            ArchRoomSpec entryRoom = null;
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                if (rooms[i].Category == "reception" || rooms[i].Category == "lobby")
+                {
+                    if (FindLongestExteriorWallOnSide(segments, rooms[i].Id, entranceSide) != null)
+                    {
+                        entryRoom = rooms[i];
+                        break;
+                    }
+                }
+            }
+            if (entryRoom == null)
+            {
+                for (int i = 0; i < rooms.Count; i++)
+                {
+                    if (FindLongestExteriorWallOnSide(segments, rooms[i].Id, entranceSide) != null && !IsPrivateTerminalCategory(rooms[i].Category))
+                    {
+                        entryRoom = rooms[i];
+                        break;
+                    }
+                }
+            }
+            if (entryRoom == null && rooms.Count > 0) entryRoom = rooms[0];
+
+            if (entryRoom != null && !linkedPairs.Contains(edgeKey("EXTERIOR", entryRoom.Id)))
+            {
+                ArchWallSegment entSeg = FindLongestExteriorWallOnSide(segments, entryRoom.Id, entranceSide)
+                                      ?? FindLongestSharedWall(segments, "", entryRoom.Id, true, entranceSide);
+                if (!tryAddDoorOnSegment(entSeg, "EXTERIOR", entryRoom.Id, 1.20, false))
+                    connectivityErrors.Add("تعذر إيجاد جدار خارجي مناسب لفتح المدخل الرئيسي في '" + entryRoom.Name + "'.");
+            }
+
+            // 3. Connect all circulation spaces (reception, living, corridor, lobby) into one backbone graph
+            for (int i = 0; i < segments.Count; i++)
+            {
+                ArchWallSegment seg = segments[i];
+                if (seg.IsExterior) continue;
+                ArchRoomSpec rNeg = roomById.ContainsKey(seg.RoomNeg) ? roomById[seg.RoomNeg] : null;
+                ArchRoomSpec rPos = roomById.ContainsKey(seg.RoomPos) ? roomById[seg.RoomPos] : null;
+                if (rNeg == null || rPos == null) continue;
+                if (IsCirculationCategory(rNeg.Category) && IsCirculationCategory(rPos.Category))
+                {
+                    if (!linkedPairs.Contains(edgeKey(rNeg.Id, rPos.Id)))
+                    {
+                        double passW = Math.Min(2.00, Math.Max(1.20, (seg.EndCoord - seg.StartCoord) - tWall - 0.40));
+                        tryAddDoorOnSegment(seg, rNeg.Id, rPos.Id, passW, true);
+                    }
+                }
+            }
+
+            bool hasCorridorOrLiving = false;
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                if (rooms[i].Category == "corridor" || rooms[i].Category == "living")
+                {
+                    hasCorridorOrLiving = true;
+                    break;
+                }
+            }
+
+            // 4. Connect non-circulation rooms STRICTLY to circulation spaces (or master bedroom for ensuite/dressing)
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                ArchRoomSpec rm = rooms[i];
+                if (IsCirculationCategory(rm.Category)) continue;
+                if (rm.ConnectedTo.Count > 0) continue;
+
+                // Gather candidate adjacent segments sorted by desirability (corridor/lobby > living > reception; never through another bedroom/bath)
+                List<ArchWallSegment> adjSegs = new List<ArchWallSegment>();
+                for (int s = 0; s < segments.Count; s++)
+                {
+                    ArchWallSegment seg = segments[s];
+                    if (seg.IsExterior) continue;
+                    if (seg.RoomNeg == rm.Id || seg.RoomPos == rm.Id) adjSegs.Add(seg);
+                }
+
+                adjSegs.Sort(delegate(ArchWallSegment a, ArchWallSegment b)
+                {
+                    string oa = (a.RoomNeg == rm.Id) ? a.RoomPos : a.RoomNeg;
+                    string ob = (b.RoomNeg == rm.Id) ? b.RoomPos : b.RoomNeg;
+                    int sa = ScoreDoorNeighbor(rm, roomById.ContainsKey(oa) ? roomById[oa] : null, hasCorridorOrLiving) + (int)Math.Round((a.EndCoord - a.StartCoord) * 10);
+                    int sb = ScoreDoorNeighbor(rm, roomById.ContainsKey(ob) ? roomById[ob] : null, hasCorridorOrLiving) + (int)Math.Round((b.EndCoord - b.StartCoord) * 10);
+                    return sb.CompareTo(sa);
+                });
+
+                bool connected = false;
+                for (int s = 0; s < adjSegs.Count; s++)
+                {
+                    ArchWallSegment seg = adjSegs[s];
+                    string otherId = (seg.RoomNeg == rm.Id) ? seg.RoomPos : seg.RoomNeg;
+                    ArchRoomSpec other = roomById.ContainsKey(otherId) ? roomById[otherId] : null;
+                    if (other == null) continue;
+                    if (ScoreDoorNeighbor(rm, other, hasCorridorOrLiving) < 0) continue;
+                    if (tryAddDoorOnSegment(seg, other.Id, rm.Id, DefaultDoorWidthForCategory(rm.Category), false))
+                    {
+                        connected = true;
+                        break;
+                    }
+                }
+                if (!connected)
+                {
+                    connectivityErrors.Add("الغرفة/الفراغ '" + rm.Name + "' معزولة تماماً عن الصالة المشتركة أو الممر (تحتاج لممر توزيع مجاور حتى لا يتم الدخول إليها من داخل غرفة أخرى).");
+                }
+            }
+
+            // 5. BFS Connectivity Gate from EXTERIOR: must reach 100% of rooms without traversing through bedrooms/bathrooms
+            HashSet<string> visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Queue<string> q = new Queue<string>();
+            if (entryRoom != null && linkedPairs.Contains(edgeKey("EXTERIOR", entryRoom.Id)))
+            {
+                visited.Add(entryRoom.Id);
+                q.Enqueue(entryRoom.Id);
+            }
+            while (q.Count > 0)
+            {
+                string curId = q.Dequeue();
+                ArchRoomSpec curRm = roomById.ContainsKey(curId) ? roomById[curId] : null;
+                if (curRm == null) continue;
+                // Private terminal rooms cannot act as pass-through corridors (except master_bedroom -> ensuite/dressing)
+                for (int ni = 0; ni < curRm.ConnectedTo.Count; ni++)
+                {
+                    string nxtId = curRm.ConnectedTo[ni];
+                    if (nxtId == "EXTERIOR" || visited.Contains(nxtId)) continue;
+                    ArchRoomSpec nxtRm = roomById.ContainsKey(nxtId) ? roomById[nxtId] : null;
+                    if (nxtRm == null) continue;
+                    if (IsPrivateTerminalCategory(curRm.Category))
+                    {
+                        bool allowedMasterChild = (curRm.Category == "master_bedroom") &&
+                                                  (nxtRm.Category == "ensuite" || nxtRm.Category == "dressing");
+                        if (!allowedMasterChild) continue;
+                    }
+                    visited.Add(nxtId);
+                    q.Enqueue(nxtId);
+                }
+            }
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                if (!visited.Contains(rooms[i].Id))
+                {
+                    connectivityErrors.Add("لا يوجد مسار وصول قانوني من المدخل الرئيسي إلى '" + rooms[i].Name + "' عبر الصالة/الممر.");
+                }
+            }
+
+            // 6. Exterior Windows & Egyptian Code 10% Ventilation Audit (sealed OR/Radiology/Nurse spaces rely on sterile HVAC)
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                ArchRoomSpec rm = rooms[i];
+                if (rm.Category == "corridor" || rm.Category == "lobby" || rm.Category == "dressing" || rm.Category == "storage" ||
+                    rm.Category == "operating_room" || rm.Category == "radiology" || rm.Category == "nurse_station")
+                    continue;
+
+                ArchWallSegment bestExt = null;
+                double bestLen = 0.0;
+                for (int s = 0; s < segments.Count; s++)
+                {
+                    ArchWallSegment seg = segments[s];
+                    if (!seg.IsExterior) continue;
+                    if (seg.RoomNeg != rm.Id && seg.RoomPos != rm.Id) continue;
+                    double segLen = seg.EndCoord - seg.StartCoord;
+                    if (segLen > bestLen)
+                    {
+                        bestLen = segLen;
+                        bestExt = seg;
+                    }
+                }
+                if (bestExt == null)
+                {
+                    codeWarnings.Add("تحذير تهوية (الكود المصري): '" + rm.Name + "' لا يطل على أي جدار خارجي (يحتاج لمنور تهوية أو تعديل موقعه للواجهة).");
+                    continue;
+                }
+
+                double winH = (rm.Category == "bathroom" || rm.Category == "guest_wc" || rm.Category == "ensuite") ? 0.80 : 1.25;
+                double reqArea = rm.AreaM2 * 0.10;
+                double targetW = Math.Max((rm.Category == "bathroom" || rm.Category == "guest_wc" || rm.Category == "ensuite") ? 0.80 : 1.40, reqArea / winH);
+                double maxAllowedW = Math.Max(0.60, bestLen - tWall - 0.50);
+                double winW = Math.Min(targetW, maxAllowedW);
+                double mid = (bestExt.StartCoord + bestExt.EndCoord) * 0.5;
+                double wStart = mid - winW * 0.5;
+                double wEnd = mid + winW * 0.5;
+
+                // Shift window away from Main Entrance door if on same exterior segment
+                for (int di = 0; di < doorList.Count; di++)
+                {
+                    ArchDoorOpening dr = doorList[di];
+                    if (dr.IsHorizontalWall == bestExt.IsHorizontal && Math.Abs(dr.WallCenterCoord - bestExt.CenterCoord) < 0.03)
+                    {
+                        if (Math.Min(wEnd, dr.EndCoord) - Math.Max(wStart, dr.StartCoord) > -0.25)
+                        {
+                            double leftSpace = (dr.StartCoord - 0.25) - (bestExt.StartCoord + tWall * 0.5 + 0.20);
+                            double rightSpace = (bestExt.EndCoord - tWall * 0.5 - 0.20) - (dr.EndCoord + 0.25);
+                            if (rightSpace >= leftSpace && rightSpace >= 0.80)
+                            {
+                                winW = Math.Min(winW, rightSpace);
+                                wStart = (dr.EndCoord + 0.25 + bestExt.EndCoord - tWall * 0.5 - 0.20) * 0.5 - winW * 0.5;
+                                wEnd = wStart + winW;
+                            }
+                            else if (leftSpace >= 0.80)
+                            {
+                                winW = Math.Min(winW, leftSpace);
+                                wStart = (bestExt.StartCoord + tWall * 0.5 + 0.20 + dr.StartCoord - 0.25) * 0.5 - winW * 0.5;
+                                wEnd = wStart + winW;
+                            }
+                            else
+                            {
+                                winW = 0.0;
+                            }
+                        }
+                    }
+                }
+                if (winW >= 0.60)
+                {
+                    windows.Add(new ArchWindowOpening
+                    {
+                        RoomId = rm.Id,
+                        IsHorizontalWall = bestExt.IsHorizontal,
+                        WallCenterCoord = bestExt.CenterCoord,
+                        StartCoord = wStart,
+                        EndCoord = wEnd,
+                        HeightM = winH
+                    });
+                    rm.HasExteriorWindow = true;
+                    rm.WindowAreaM2 = winW * winH;
+                }
+            }
+            doors = doorList;
+        }
+
+        private static int ScoreDoorNeighbor(ArchRoomSpec room, ArchRoomSpec neighbor, bool hasCorridorOrLiving)
+        {
+            if (room == null || neighbor == null) return -1000;
+            if (room.Category == "ensuite" || room.Category == "dressing")
+            {
+                if (!string.IsNullOrWhiteSpace(room.EnsuiteFor))
+                    return NormalizeRoomMatchText(neighbor.Name).Contains(NormalizeRoomMatchText(room.EnsuiteFor)) ? 500 : -1000;
+                return neighbor.Category == "master_bedroom" ? 500 : (neighbor.Category == "corridor" ? 200 : -1000);
+            }
+            if (neighbor.Category == "corridor") return 400;
+            if (neighbor.Category == "lobby") return 350;
+            if (neighbor.Category == "living")
+            {
+                if (room.Category == "guest_wc") return 150;
+                return 300;
+            }
+            if (neighbor.Category == "reception")
+            {
+                if (room.Category == "bedroom" || room.Category == "master_bedroom") return hasCorridorOrLiving ? -100 : 50; // bedrooms must use corridor/living when present
+                if (room.Category == "guest_wc" || room.Category == "bathroom") return -50;
+                return 180;
+            }
+            return -1000; // NEVER enter bedroom/bathroom/kitchen from another bedroom/bathroom!
+        }
+
+        private static string FindRoomContainingPoint(List<ArchRoomSpec> rooms, double x, double y)
+        {
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                ArchRoomSpec r = rooms[i];
+                if (x >= r.X0 - 0.02 && x <= r.X1 + 0.02 && y >= r.Y0 - 0.02 && y <= r.Y1 + 0.02)
+                    return r.Id;
+            }
+            return "";
+        }
+
+        private static ArchRoomSpec FindRoomByNameOrId(List<ArchRoomSpec> rooms, string query)
+        {
+            if (string.IsNullOrWhiteSpace(query)) return null;
+            string qNorm = NormalizeRoomMatchText(query);
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                if (string.Equals(rooms[i].Id, query.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                    NormalizeRoomMatchText(rooms[i].Name) == qNorm)
+                    return rooms[i];
+            }
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                if (NormalizeRoomMatchText(rooms[i].Name).Contains(qNorm))
+                    return rooms[i];
+            }
+            return null;
+        }
+
+        private static ArchWallSegment FindLongestExteriorWallOnSide(List<ArchWallSegment> segments, string roomId, string side)
+        {
+            ArchWallSegment best = null;
+            double bestLen = 0.0;
+            bool wantHoriz = (side == "south" || side == "north");
+            for (int i = 0; i < segments.Count; i++)
+            {
+                ArchWallSegment s = segments[i];
+                if (!s.IsExterior || s.IsHorizontal != wantHoriz) continue;
+                bool match = (side == "south" && s.RoomPos == roomId && string.IsNullOrEmpty(s.RoomNeg)) ||
+                             (side == "north" && s.RoomNeg == roomId && string.IsNullOrEmpty(s.RoomPos)) ||
+                             (side == "west" && s.RoomPos == roomId && string.IsNullOrEmpty(s.RoomNeg)) ||
+                             (side == "east" && s.RoomNeg == roomId && string.IsNullOrEmpty(s.RoomPos));
+                if (!match) continue;
+                double len = s.EndCoord - s.StartCoord;
+                if (len > bestLen) { bestLen = len; best = s; }
+            }
+            return best;
+        }
+
+        private static ArchWallSegment FindLongestSharedWall(List<ArchWallSegment> segments, string idA, string idB, bool exteriorOnly, string preferSide)
+        {
+            ArchWallSegment best = null;
+            double bestLen = 0.0;
+            for (int i = 0; i < segments.Count; i++)
+            {
+                ArchWallSegment s = segments[i];
+                if (exteriorOnly)
+                {
+                    if (!s.IsExterior || (s.RoomNeg != idB && s.RoomPos != idB)) continue;
+                }
+                else
+                {
+                    if (!((s.RoomNeg == idA && s.RoomPos == idB) || (s.RoomNeg == idB && s.RoomPos == idA))) continue;
+                }
+                double len = s.EndCoord - s.StartCoord;
+                if (len > bestLen) { bestLen = len; best = s; }
+            }
+            return best;
+        }
+
+        private static void DrawCutArchitecturalWalls(
+            Database db,
+            BlockTableRecord ms,
+            Transaction tr,
+            string wallLayer,
+            double unitsPerM,
+            List<ArchWallSegment> segments,
+            List<ArchDoorOpening> doors,
+            List<ArchWindowOpening> windows,
+            List<ObjectId> createdIds)
+        {
+            // First compute solid runs (after subtracting door & window openings) for every wall segment
+            List<List<double[]>> segSolidRuns = new List<List<double[]>>();
+            for (int i = 0; i < segments.Count; i++)
+            {
+                ArchWallSegment seg = segments[i];
+                double halfT = seg.ThicknessM * 0.5;
+                List<double[]> cuts = new List<double[]>();
+                for (int d = 0; d < doors.Count; d++)
+                {
+                    ArchDoorOpening dr = doors[d];
+                    if (dr.IsHorizontalWall == seg.IsHorizontal && Math.Abs(dr.WallCenterCoord - seg.CenterCoord) < 0.03)
+                    {
+                        double cs = Math.Max(seg.StartCoord - halfT, dr.StartCoord);
+                        double ce = Math.Min(seg.EndCoord + halfT, dr.EndCoord);
+                        if (ce - cs > 0.05) cuts.Add(new double[] { cs, ce });
+                    }
+                }
+                for (int w = 0; w < windows.Count; w++)
+                {
+                    ArchWindowOpening wn = windows[w];
+                    if (wn.IsHorizontalWall == seg.IsHorizontal && Math.Abs(wn.WallCenterCoord - seg.CenterCoord) < 0.03)
+                    {
+                        double cs = Math.Max(seg.StartCoord - halfT, wn.StartCoord);
+                        double ce = Math.Min(seg.EndCoord + halfT, wn.EndCoord);
+                        if (ce - cs > 0.05) cuts.Add(new double[] { cs, ce });
+                    }
+                }
+
+                cuts.Sort(delegate(double[] a, double[] b) { return a[0].CompareTo(b[0]); });
+                double cursor = seg.StartCoord - halfT;
+                double segMax = seg.EndCoord + halfT;
+                List<double[]> solidRuns = new List<double[]>();
+                for (int c = 0; c < cuts.Count; c++)
+                {
+                    if (cuts[c][0] > cursor + 0.01)
+                        solidRuns.Add(new double[] { cursor, cuts[c][0] });
+                    if (cuts[c][1] > cursor) cursor = cuts[c][1];
+                }
+                if (segMax > cursor + 0.01)
+                    solidRuns.Add(new double[] { cursor, segMax });
+                segSolidRuns.Add(solidRuns);
+            }
+
+            // Now draw both wall faces while subtracting perpendicular wall intersections so corners & T-junctions have zero crossing boxes
+            for (int i = 0; i < segments.Count; i++)
+            {
+                ArchWallSegment seg = segments[i];
+                double halfT = seg.ThicknessM * 0.5;
+                List<double[]> solidRuns = segSolidRuns[i];
+                double[] faces = new double[] { seg.CenterCoord - halfT, seg.CenterCoord + halfT };
+
+                for (int fi = 0; fi < faces.Length; fi++)
+                {
+                    double faceCoord = faces[fi];
+                    List<double[]> perpMasks = new List<double[]>();
+                    for (int j = 0; j < segments.Count; j++)
+                    {
+                        if (segments[j].IsHorizontal == seg.IsHorizontal) continue;
+                        double pHalf = segments[j].ThicknessM * 0.5;
+                        List<double[]> pRuns = segSolidRuns[j];
+                        for (int pr = 0; pr < pRuns.Count; pr++)
+                        {
+                            // Strictly inside perpendicular solid run -> hide crossing face line inside wall core
+                            if (faceCoord > pRuns[pr][0] + 0.005 && faceCoord < pRuns[pr][1] - 0.005)
+                                perpMasks.Add(new double[] { segments[j].CenterCoord - pHalf, segments[j].CenterCoord + pHalf });
+                        }
+                    }
+                    perpMasks.Sort(delegate(double[] a, double[] b) { return a[0].CompareTo(b[0]); });
+
+                    for (int r = 0; r < solidRuns.Count; r++)
+                    {
+                        double runStart = solidRuns[r][0];
+                        double runEnd = solidRuns[r][1];
+                        double cur = runStart;
+                        for (int m = 0; m < perpMasks.Count; m++)
+                        {
+                            double ms0 = Math.Max(runStart, perpMasks[m][0]);
+                            double ms1 = Math.Min(runEnd, perpMasks[m][1]);
+                            if (ms1 <= ms0 + 0.005) continue;
+                            if (ms0 > cur + 0.01)
+                                EmitWallFace(ms, tr, wallLayer, seg.IsHorizontal, faceCoord, cur, ms0, unitsPerM, createdIds);
+                            if (ms1 > cur) cur = ms1;
+                        }
+                        if (runEnd > cur + 0.01)
+                            EmitWallFace(ms, tr, wallLayer, seg.IsHorizontal, faceCoord, cur, runEnd, unitsPerM, createdIds);
+                    }
+                }
+            }
+        }
+
+        private static void EmitWallFace(BlockTableRecord ms, Transaction tr, string wallLayer, bool isHorizontal, double faceCoordM, double s0M, double s1M, double unitsPerM, List<ObjectId> createdIds)
+        {
+            if (isHorizontal)
+                AddWallLine(ms, tr, wallLayer, s0M * unitsPerM, faceCoordM * unitsPerM, s1M * unitsPerM, faceCoordM * unitsPerM, createdIds);
+            else
+                AddWallLine(ms, tr, wallLayer, faceCoordM * unitsPerM, s0M * unitsPerM, faceCoordM * unitsPerM, s1M * unitsPerM, createdIds);
+        }
+
+        private static void DrawArchitecturalDoorsAndWindows(
+            Database db,
+            BlockTableRecord ms,
+            Transaction tr,
+            string layer,
+            double unitsPerM,
+            double tWall,
+            List<ArchDoorOpening> doors,
+            List<ArchWindowOpening> windows,
+            List<ObjectId> createdIds)
+        {
+            double halfT = tWall * 0.5;
+            for (int i = 0; i < doors.Count; i++)
+            {
+                ArchDoorOpening dr = doors[i];
+                double cNeg = dr.WallCenterCoord - halfT;
+                double cPos = dr.WallCenterCoord + halfT;
+                // Draw jamb caps on both sides of the opening
+                if (dr.IsHorizontalWall)
+                {
+                    AddLayerLine(ms, tr, layer, 256, dr.StartCoord * unitsPerM, cNeg * unitsPerM, dr.StartCoord * unitsPerM, cPos * unitsPerM, createdIds);
+                    AddLayerLine(ms, tr, layer, 256, dr.EndCoord * unitsPerM, cNeg * unitsPerM, dr.EndCoord * unitsPerM, cPos * unitsPerM, createdIds);
+                }
+                else
+                {
+                    AddLayerLine(ms, tr, layer, 256, cNeg * unitsPerM, dr.StartCoord * unitsPerM, cPos * unitsPerM, dr.StartCoord * unitsPerM, createdIds);
+                    AddLayerLine(ms, tr, layer, 256, cNeg * unitsPerM, dr.EndCoord * unitsPerM, cPos * unitsPerM, dr.EndCoord * unitsPerM, createdIds);
+                }
+                if (dr.IsOpenPassage) continue;
+
+                // Draw Door Leaf (90-degree open) and Swing Arc into RoomB
+                double dw = dr.WidthM;
+                double hx = dr.HingeM.X * unitsPerM;
+                double hy = dr.HingeM.Y * unitsPerM;
+                double rU = dw * unitsPerM;
+
+                double openDx = 0.0, openDy = 0.0;
+                double startAng = 0.0, endAng = Math.PI * 0.5;
+                if (dr.IsHorizontalWall)
+                {
+                    bool up = (dr.WallSideInB == "S");
+                    openDy = up ? rU : -rU;
+                    startAng = up ? 0.0 : 1.5 * Math.PI;
+                    endAng = up ? 0.5 * Math.PI : 2.0 * Math.PI;
+                }
+                else
+                {
+                    bool right = (dr.WallSideInB == "W");
+                    openDx = right ? rU : -rU;
+                    startAng = right ? 0.0 : 0.5 * Math.PI;
+                    endAng = right ? 0.5 * Math.PI : Math.PI;
+                }
+
+                AddLayerLine(ms, tr, layer, 256, hx, hy, hx + openDx, hy + openDy, createdIds);
+                Arc swingArc = new Arc(new Point3d(hx, hy, 0.0), rU, startAng, endAng);
+                swingArc.Layer = layer;
+                swingArc.ColorIndex = 256;
+                ms.AppendEntity(swingArc);
+                tr.AddNewlyCreatedDBObject(swingArc, true);
+                createdIds.Add(swingArc.ObjectId);
+            }
+
+            for (int i = 0; i < windows.Count; i++)
+            {
+                ArchWindowOpening wn = windows[i];
+                double cNeg = wn.WallCenterCoord - halfT;
+                double cPos = wn.WallCenterCoord + halfT;
+                double cMid = wn.WallCenterCoord;
+                if (wn.IsHorizontalWall)
+                {
+                    AddLayerLine(ms, tr, layer, 3, wn.StartCoord * unitsPerM, cNeg * unitsPerM, wn.EndCoord * unitsPerM, cNeg * unitsPerM, createdIds);
+                    AddLayerLine(ms, tr, layer, 3, wn.StartCoord * unitsPerM, cMid * unitsPerM, wn.EndCoord * unitsPerM, cMid * unitsPerM, createdIds);
+                    AddLayerLine(ms, tr, layer, 3, wn.StartCoord * unitsPerM, cPos * unitsPerM, wn.EndCoord * unitsPerM, cPos * unitsPerM, createdIds);
+                    AddLayerLine(ms, tr, layer, 3, wn.StartCoord * unitsPerM, cNeg * unitsPerM, wn.StartCoord * unitsPerM, cPos * unitsPerM, createdIds);
+                    AddLayerLine(ms, tr, layer, 3, wn.EndCoord * unitsPerM, cNeg * unitsPerM, wn.EndCoord * unitsPerM, cPos * unitsPerM, createdIds);
+                }
+                else
+                {
+                    AddLayerLine(ms, tr, layer, 3, cNeg * unitsPerM, wn.StartCoord * unitsPerM, cNeg * unitsPerM, wn.EndCoord * unitsPerM, createdIds);
+                    AddLayerLine(ms, tr, layer, 3, cMid * unitsPerM, wn.StartCoord * unitsPerM, cMid * unitsPerM, wn.EndCoord * unitsPerM, createdIds);
+                    AddLayerLine(ms, tr, layer, 3, cPos * unitsPerM, wn.StartCoord * unitsPerM, cPos * unitsPerM, wn.EndCoord * unitsPerM, createdIds);
+                    AddLayerLine(ms, tr, layer, 3, cNeg * unitsPerM, wn.StartCoord * unitsPerM, cPos * unitsPerM, wn.StartCoord * unitsPerM, createdIds);
+                    AddLayerLine(ms, tr, layer, 3, cNeg * unitsPerM, wn.EndCoord * unitsPerM, cPos * unitsPerM, wn.EndCoord * unitsPerM, createdIds);
+                }
+            }
+        }
+
+        private static void AddWallLine(BlockTableRecord ms, Transaction tr, string layer, double x0, double y0, double x1, double y1, List<ObjectId> createdIds)
+        {
+            AddLayerLine(ms, tr, layer, 256, x0, y0, x1, y1, createdIds);
+        }
+
+        private static void AddLayerLine(BlockTableRecord ms, Transaction tr, string layer, short colorIndex, double x0, double y0, double x1, double y1, List<ObjectId> createdIds)
+        {
+            Line ln = new Line(new Point3d(x0, y0, 0.0), new Point3d(x1, y1, 0.0));
+            ln.Layer = layer;
+            ln.ColorIndex = colorIndex;
+            ms.AppendEntity(ln);
+            tr.AddNewlyCreatedDBObject(ln, true);
+            createdIds.Add(ln.ObjectId);
+        }
+
+        private static void AddArchDimension(Database db, BlockTableRecord ms, Transaction tr, string layer, double unitsPerM, Point3d p1, Point3d p2, Point3d dimLinePt, string textOverride, List<ObjectId> createdIds)
+        {
+            AlignedDimension dim = new AlignedDimension(p1, p2, dimLinePt, textOverride, db.Dimstyle);
+            dim.Layer = layer;
+            dim.ColorIndex = 256;
+            try { dim.Dimtxt = 0.22 * unitsPerM; dim.Dimasz = 0.14 * unitsPerM; } catch { }
+            ms.AppendEntity(dim);
+            tr.AddNewlyCreatedDBObject(dim, true);
+            if (createdIds != null) createdIds.Add(dim.ObjectId);
+        }
+    }
+}
