@@ -2505,8 +2505,8 @@ namespace AIEngineer.AutoCAD
             string reportPath = null;
             using (System.Windows.Forms.OpenFileDialog dlg = new System.Windows.Forms.OpenFileDialog())
             {
-                dlg.Title = IsArabic ? "اختر ملف تقرير نتائج DIALux (CSV / XML / TXT)" : "Select DIALux Report File (CSV / XML / TXT)";
-                dlg.Filter = "DIALux Reports (*.csv;*.xml;*.txt;*.tsv)|*.csv;*.xml;*.txt;*.tsv|All Files (*.*)|*.*";
+                dlg.Title = IsArabic ? "اختر ملف تقرير نتائج DIALux (PDF / CSV / XML)" : "Select DIALux Report File (PDF / CSV / XML)";
+                dlg.Filter = "DIALux Reports (*.pdf;*.csv;*.xml;*.txt;*.tsv)|*.pdf;*.csv;*.xml;*.txt;*.tsv|All Files (*.*)|*.*";
                 if (dlg.ShowDialog() != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.FileName)) return;
                 reportPath = dlg.FileName;
             }

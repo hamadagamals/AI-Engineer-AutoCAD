@@ -2935,13 +2935,211 @@ namespace AIEngineer.AutoCAD
                    (rawR.Contains(rawC) || rawC.Contains(rawR));
         }
 
-        private static List<DialuxMeasuredRoomResult> ParseDialuxReportFile(string path, out string detectedFormat)
+        private static string ExtractPdfTextManaged(string pdfPath)
+        {
+            byte[] bytes = File.ReadAllBytes(pdfPath);
+            string latin1 = Encoding.GetEncoding(28591).GetString(bytes);
+            StringBuilder outText = new StringBuilder();
+            Regex rxStream = new Regex(@"stream\r?\n(.*?)\r?\nendstream", RegexOptions.Singleline);
+            Regex rxTj = new Regex(@"\(([^\(\)\\]*(?:\\.[^\(\)\\]*)*)\)\s*Tj|\[(.*?)\]\s*TJ", RegexOptions.Singleline);
+            Regex rxPart = new Regex(@"\(([^\(\)\\]*(?:\\.[^\(\)\\]*)*)\)");
+
+            MatchCollection streams = rxStream.Matches(latin1);
+            for (int si = 0; si < streams.Count; si++)
+            {
+                string body = streams[si].Groups[1].Value;
+                string decoded = body;
+                try
+                {
+                    byte[] rawChunk = Encoding.GetEncoding(28591).GetBytes(body);
+                    // Skip 2-byte zlib header if FlateDecode (0x78 ...)
+                    if (rawChunk.Length > 6 && rawChunk[0] == 0x78)
+                    {
+                        using (MemoryStream msIn = new MemoryStream(rawChunk, 2, rawChunk.Length - 2))
+                        using (System.IO.Compression.DeflateStream ds = new System.IO.Compression.DeflateStream(msIn, System.IO.Compression.CompressionMode.Decompress))
+                        using (MemoryStream msOut = new MemoryStream())
+                        {
+                            ds.CopyTo(msOut);
+                            decoded = Encoding.GetEncoding(28591).GetString(msOut.ToArray());
+                        }
+                    }
+                }
+                catch { }
+
+                MatchCollection tjs = rxTj.Matches(decoded);
+                for (int ti = 0; ti < tjs.Count; ti++)
+                {
+                    if (tjs[ti].Groups[1].Success)
+                    {
+                        outText.AppendLine(tjs[ti].Groups[1].Value.Replace("\\(", "(").Replace("\\)", ")").Replace("\\\\", "\\"));
+                    }
+                    else if (tjs[ti].Groups[2].Success)
+                    {
+                        StringBuilder line = new StringBuilder();
+                        MatchCollection parts = rxPart.Matches(tjs[ti].Groups[2].Value);
+                        for (int pi = 0; pi < parts.Count; pi++)
+                            line.Append(parts[pi].Groups[1].Value.Replace("\\(", "(").Replace("\\)", ")").Replace("\\\\", "\\"));
+                        if (line.Length > 0) outText.AppendLine(line.ToString());
+                    }
+                }
+            }
+            return outText.ToString();
+        }
+
+        private static string ExtractPdfTextFromFile(string pdfPath)
+        {
+            // Try Python pdfplumber / PyPDF2 first (supports CID ToUnicode tables exported by DIALux evo PDF reports)
+            try
+            {
+                System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "python",
+                    Arguments = "-c \"import os,sys; p=os.environ['AIENG_PDF_PATH']; txt='';\n" +
+                                "try:\n import pdfplumber\n with pdfplumber.open(p) as pdf: txt='\\n'.join([(pg.extract_text() or '') for pg in pdf.pages])\n" +
+                                "except Exception:\n import PyPDF2\n r=PyPDF2.PdfReader(p); txt='\\n'.join([(pg.extract_text() or '') for pg in r.pages])\n" +
+                                "sys.stdout.buffer.write(txt.encode('utf-8'))\"",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                psi.EnvironmentVariables["AIENG_PDF_PATH"] = pdfPath;
+                using (System.Diagnostics.Process proc = System.Diagnostics.Process.Start(psi))
+                {
+                    if (proc != null)
+                    {
+                        using (MemoryStream ms = new MemoryStream())
+                        {
+                            proc.StandardOutput.BaseStream.CopyTo(ms);
+                            proc.WaitForExit(15000);
+                            if (proc.ExitCode == 0 && ms.Length > 0)
+                            {
+                                string pyTxt = Encoding.UTF8.GetString(ms.ToArray());
+                                if (!string.IsNullOrWhiteSpace(pyTxt)) return pyTxt;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return ExtractPdfTextManaged(pdfPath);
+        }
+
+        private static void ParseDialuxFreeformPdfText(
+            string pdfText,
+            List<RoomPolygonInfo> knownRooms,
+            List<DialuxMeasuredRoomResult> outResults)
+        {
+            if (string.IsNullOrWhiteSpace(pdfText)) return;
+            string[] lines = pdfText.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            HashSet<string> seenRoomKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            Regex rxLux = new Regex(@"(?:eav|em|e_m|avg|average)?\s*[:=]?\s*(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:lx|lux)\b", RegexOptions.IgnoreCase);
+            Regex rxEavNoUnit = new Regex(@"(?:\beav\b|\bem\b|\baverage\b)\s*[:=]?\s*(\d{1,4}(?:[.,]\d{1,2})?)", RegexOptions.IgnoreCase);
+            Regex rxU0 = new Regex(@"(?:u0|uo|g1|uniformity)?\s*[:=]?\s*(0[.,]\d{1,3}|1[.,]00?)\b", RegexOptions.IgnoreCase);
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string ln = (lines[i] ?? "").Trim();
+                if (ln.Length < 3) continue;
+
+                RoomPolygonInfo matchedRm = null;
+                if (knownRooms != null)
+                {
+                    for (int ri = 0; ri < knownRooms.Count; ri++)
+                    {
+                        if (DialuxReportMatchesCadRoom(ln, knownRooms[ri]))
+                        {
+                            matchedRm = knownRooms[ri];
+                            break;
+                        }
+                    }
+                }
+                if (matchedRm == null) continue;
+                string dedupKey = matchedRm.Handle;
+                if (seenRoomKeys.Contains(dedupKey)) continue;
+
+                // Search current line and up to next 4 lines (stopping if another room header starts) for Lux & U0
+                double foundLux = -1.0;
+                double foundU0 = -1.0;
+                for (int j = i; j < Math.Min(lines.Length, i + 5); j++)
+                {
+                    string sub = (lines[j] ?? "").Trim();
+                    if (string.IsNullOrEmpty(sub)) continue;
+                    if (j > i && knownRooms != null)
+                    {
+                        bool hitOtherRoom = false;
+                        for (int ri = 0; ri < knownRooms.Count; ri++)
+                        {
+                            if (!string.Equals(knownRooms[ri].Handle, matchedRm.Handle, StringComparison.OrdinalIgnoreCase) &&
+                                DialuxReportMatchesCadRoom(sub, knownRooms[ri]))
+                            {
+                                hitOtherRoom = true;
+                                break;
+                            }
+                        }
+                        if (hitOtherRoom) break;
+                    }
+                    // Skip lines that only state target/code threshold without actual reading
+                    string subLow = sub.ToLowerInvariant();
+                    if (subLow.Contains("target") && !subLow.Contains("working plane") && !subLow.Contains("eav"))
+                        continue;
+
+                    if (foundLux < 0)
+                    {
+                        Match ml = rxLux.Match(sub);
+                        if (ml.Success) foundLux = ParseDialuxNumber(ml.Groups[1].Value);
+                        else
+                        {
+                            Match me = rxEavNoUnit.Match(sub);
+                            if (me.Success) foundLux = ParseDialuxNumber(me.Groups[1].Value);
+                        }
+                    }
+                    if (foundU0 < 0 && foundLux >= 0)
+                    {
+                        MatchCollection ums = rxU0.Matches(sub);
+                        for (int ui = 0; ui < ums.Count; ui++)
+                        {
+                            double uVal = ParseDialuxNumber(ums[ui].Groups[1].Value);
+                            if (uVal > 0.05 && uVal <= 1.0 && Math.Abs(uVal - foundLux) > 0.05)
+                            {
+                                foundU0 = uVal;
+                                break;
+                            }
+                        }
+                    }
+                    if (foundLux >= 0 && foundU0 >= 0) break;
+                }
+
+                if (foundLux >= 0.0)
+                {
+                    seenRoomKeys.Add(dedupKey);
+                    outResults.Add(new DialuxMeasuredRoomResult
+                    {
+                        RoomName = ln,
+                        MeasuredLux = foundLux,
+                        MeasuredU0 = foundU0
+                    });
+                }
+            }
+        }
+
+        private static List<DialuxMeasuredRoomResult> ParseDialuxReportFile(string path, List<RoomPolygonInfo> knownRooms, out string detectedFormat)
         {
             detectedFormat = "none";
             List<DialuxMeasuredRoomResult> list = new List<DialuxMeasuredRoomResult>();
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return list;
 
             string ext = (Path.GetExtension(path) ?? "").Trim().ToLowerInvariant();
+            if (ext == ".pdf")
+            {
+                detectedFormat = "pdf";
+                string pdfTxt = ExtractPdfTextFromFile(path);
+                ParseDialuxFreeformPdfText(pdfTxt, knownRooms, list);
+                return list;
+            }
+
             string rawText = File.ReadAllText(path, Encoding.UTF8);
             if (string.IsNullOrWhiteSpace(rawText)) return list;
 
@@ -3095,42 +3293,6 @@ namespace AIEngineer.AutoCAD
             double? overrideMinU0 = GetNullableDouble(args, "min_uniformity_u0");
             bool zoom = GetBool(args, "zoom", true);
 
-            List<DialuxMeasuredRoomResult> parsedResults = new List<DialuxMeasuredRoomResult>();
-            string formatUsed = "inline";
-
-            List<object> inlineRows = ExtractDictObjectList(args, "dialux_results");
-            for (int i = 0; i < inlineRows.Count; i++)
-            {
-                Dictionary<string, object> rd = inlineRows[i] as Dictionary<string, object>;
-                if (rd == null) continue;
-                string rn = GetStr(rd, "room_name") ?? GetStr(rd, "name");
-                double? ml = GetNullableDouble(rd, "measured_lux") ?? GetNullableDouble(rd, "avg_lux") ?? GetNullableDouble(rd, "eav");
-                double? mu = GetNullableDouble(rd, "measured_u0") ?? GetNullableDouble(rd, "u0") ?? GetNullableDouble(rd, "uniformity");
-                if (!string.IsNullOrWhiteSpace(rn) && ml.HasValue && ml.Value >= 0.0)
-                    parsedResults.Add(new DialuxMeasuredRoomResult { RoomName = rn.Trim(), MeasuredLux = ml.Value, MeasuredU0 = mu ?? -1.0 });
-            }
-
-            if (parsedResults.Count == 0)
-            {
-                if (browse && string.IsNullOrWhiteSpace(reportPath))
-                {
-                    using (OpenFileDialog dlg = new OpenFileDialog())
-                    {
-                        dlg.Title = "اختر ملف تقرير نتائج DIALux (CSV / XML / TXT)";
-                        dlg.Filter = "DIALux Results (*.csv;*.xml;*.txt;*.tsv)|*.csv;*.xml;*.txt;*.tsv|All Files (*.*)|*.*";
-                        if (dlg.ShowDialog() != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.FileName))
-                            return Err("تم إلغاء اختيار ملف تقرير DIALux.");
-                        reportPath = dlg.FileName;
-                    }
-                }
-                if (string.IsNullOrWhiteSpace(reportPath) || !File.Exists(reportPath))
-                    return Err("يجب تمرير مسار ملف تقرير DIALux (`report_path` بصيغة CSV أو XML) أو تمرير `dialux_results` مباشرة.");
-                parsedResults = ParseDialuxReportFile(reportPath, out formatUsed);
-            }
-
-            if (parsedResults.Count == 0)
-                return Err("لم يتم العثور على صفوف نتائج غرف صالحة (اسم الغرفة + قيمة Lux) داخل ملف تقرير DIALux.");
-
             List<RoomPolygonInfo> rooms = null;
             Dictionary<string, int> curCountByRoom = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, string> curBlockByRoom = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -3176,6 +3338,42 @@ namespace AIEngineer.AutoCAD
 
             if (rooms == null || rooms.Count == 0)
                 return Err("لم يتم العثور على غرف مغلقة (A-ROOMS) في الرسم لإعادة الموازنة.");
+
+            List<DialuxMeasuredRoomResult> parsedResults = new List<DialuxMeasuredRoomResult>();
+            string formatUsed = "inline";
+
+            List<object> inlineRows = ExtractDictObjectList(args, "dialux_results");
+            for (int i = 0; i < inlineRows.Count; i++)
+            {
+                Dictionary<string, object> rd = inlineRows[i] as Dictionary<string, object>;
+                if (rd == null) continue;
+                string rn = GetStr(rd, "room_name") ?? GetStr(rd, "name");
+                double? ml = GetNullableDouble(rd, "measured_lux") ?? GetNullableDouble(rd, "avg_lux") ?? GetNullableDouble(rd, "eav");
+                double? mu = GetNullableDouble(rd, "measured_u0") ?? GetNullableDouble(rd, "u0") ?? GetNullableDouble(rd, "uniformity");
+                if (!string.IsNullOrWhiteSpace(rn) && ml.HasValue && ml.Value >= 0.0)
+                    parsedResults.Add(new DialuxMeasuredRoomResult { RoomName = rn.Trim(), MeasuredLux = ml.Value, MeasuredU0 = mu ?? -1.0 });
+            }
+
+            if (parsedResults.Count == 0)
+            {
+                if (browse && string.IsNullOrWhiteSpace(reportPath))
+                {
+                    using (OpenFileDialog dlg = new OpenFileDialog())
+                    {
+                        dlg.Title = "اختر ملف تقرير نتائج DIALux (PDF / CSV / XML / TXT)";
+                        dlg.Filter = "DIALux Results (*.pdf;*.csv;*.xml;*.txt;*.tsv)|*.pdf;*.csv;*.xml;*.txt;*.tsv|PDF Reports (*.pdf)|*.pdf|All Files (*.*)|*.*";
+                        if (dlg.ShowDialog() != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.FileName))
+                            return Err("تم إلغاء اختيار ملف تقرير DIALux.");
+                        reportPath = dlg.FileName;
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(reportPath) || !File.Exists(reportPath))
+                    return Err("يجب تمرير مسار ملف تقرير DIALux (`report_path` بصيغة PDF أو CSV أو XML) أو تمرير `dialux_results` مباشرة.");
+                parsedResults = ParseDialuxReportFile(reportPath, rooms, out formatUsed);
+            }
+
+            if (parsedResults.Count == 0)
+                return Err("لم يتم العثور على صفوف نتائج غرف صالحة (اسم الغرفة + قيمة Lux) داخل ملف تقرير DIALux.");
 
             int roomsChecked = 0;
             int roomsRebalanced = 0;

@@ -2686,7 +2686,31 @@ namespace AcCoreRegressionHarness
                 try { if (File.Exists(xml17k)) File.Delete(xml17k); } catch { }
                 AssertTrue(GetBoolVal(r17kXml, "ok") && GetStrVal(r17kXml, "report_format") == "xml" && GetIntVal(r17kXml, "rooms_checked") == 1,
                     "Test 17K DIALux XML report parse failed: " + jss.Serialize(r17kXml));
-                ed.WriteMessage("\nTEST17K=OK|CSV_AND_XML_REBALANCE|REBAL=4|PASSED=3|STF_REEXPORTED\n");
+
+                // Also test PDF report parser path end-to-end
+                string pdf17k = Path.Combine(Path.GetTempPath(), "ai_eng_dialux_17k_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".pdf");
+                string pdfStreamBody =
+                    "BT /F1 10 Tf 72 720 Td (Apartment Entrance 2.10x4.18m \\(8.8 m2\\) 235 lx 0.49) Tj ET\n" +
+                    "BT /F1 10 Tf 72 700 Td (Bedroom 1 \\(Master\\) 81.9 lx 0.29) Tj ET\n" +
+                    "BT /F1 10 Tf 72 680 Td (Kitchen 253 lx 0.50) Tj ET\n";
+                string minimalPdf =
+                    "%PDF-1.4\n" +
+                    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n" +
+                    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n" +
+                    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >> endobj\n" +
+                    "4 0 obj << /Length " + pdfStreamBody.Length.ToString(CultureInfo.InvariantCulture) + " >>\nstream\n" +
+                    pdfStreamBody +
+                    "\nendstream\nendobj\n" +
+                    "xref\n0 5\n0000000000 65535 f \ntrailer << /Size 5 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n";
+                File.WriteAllText(pdf17k, minimalPdf, System.Text.Encoding.ASCII);
+                Dictionary<string, object> r17kPdf = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "rebalance_lighting_from_dialux",
+                    new Dictionary<string, object> { { "report_path", pdf17k }, { "re_export_stf", false }, { "zoom", false } }
+                });
+                try { if (File.Exists(pdf17k)) File.Delete(pdf17k); } catch { }
+                AssertTrue(GetBoolVal(r17kPdf, "ok") && GetStrVal(r17kPdf, "report_format") == "pdf" && GetIntVal(r17kPdf, "rooms_checked") >= 3,
+                    "Test 17K DIALux PDF report parse failed: " + jss.Serialize(r17kPdf));
+                ed.WriteMessage("\nTEST17K=OK|CSV_XML_PDF_REBALANCE|REBAL=4|PASSED=3|STF_REEXPORTED\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }
