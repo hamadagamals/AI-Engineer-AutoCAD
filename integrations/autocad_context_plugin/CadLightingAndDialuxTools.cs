@@ -1112,6 +1112,65 @@ namespace AIEngineer.AutoCAD
             return string.IsNullOrEmpty(s) ? fallback : s;
         }
 
+        private static string SanitizeStfRoomName(string rawName, string fallback)
+        {
+            string s = (rawName ?? "").Trim();
+            if (string.IsNullOrEmpty(s)) return fallback;
+            // Dialux.ImportStf.dll reads STF files using single-byte ANSI/Latin-1; translate Arabic labels cleanly to readable English ASCII
+            KeyValuePair<string, string>[] map = new KeyValuePair<string, string>[]
+            {
+                new KeyValuePair<string, string>("غرفة نوم", "Bedroom"),
+                new KeyValuePair<string, string>("الرئيسية", "Master"),
+                new KeyValuePair<string, string>("الحمام الرئيسي", "Main Bathroom"),
+                new KeyValuePair<string, string>("حمام الضيوف", "Guest WC"),
+                new KeyValuePair<string, string>("موزع الضيوف", "Guest Lobby"),
+                new KeyValuePair<string, string>("موزع دورات المياه", "Restroom Lobby"),
+                new KeyValuePair<string, string>("موزع خدمات المرضى", "Patient Service Lobby"),
+                new KeyValuePair<string, string>("ممر التوزيع", "Distribution Corridor"),
+                new KeyValuePair<string, string>("ممر الفصول الرئيسي", "Main School Corridor"),
+                new KeyValuePair<string, string>("ممر المستشفى الرئيسي", "Main Hospital Corridor"),
+                new KeyValuePair<string, string>("الصالة المشتركة", "Family Living"),
+                new KeyValuePair<string, string>("الاستقبال والصالون", "Reception & Salon"),
+                new KeyValuePair<string, string>("مدخل الشقة", "Apartment Entrance"),
+                new KeyValuePair<string, string>("مدخل المدرسة", "School Entrance"),
+                new KeyValuePair<string, string>("مدخل الطوارئ والاستقبال", "ER Entrance & Reception"),
+                new KeyValuePair<string, string>("المطبخ", "Kitchen"),
+                new KeyValuePair<string, string>("فصل دراسي", "Classroom"),
+                new KeyValuePair<string, string>("المكتبة والمطالعة", "Library"),
+                new KeyValuePair<string, string>("معمل العلوم والحاسب", "Science & Computer Lab"),
+                new KeyValuePair<string, string>("الإدارة وشئون الطلاب", "Administration"),
+                new KeyValuePair<string, string>("غرفة المدرسين", "Teachers Room"),
+                new KeyValuePair<string, string>("دورات مياه الطلاب", "Students Restroom"),
+                new KeyValuePair<string, string>("غرفة العمليات الرئيسية", "Operating Theatre"),
+                new KeyValuePair<string, string>("غرفة عمليات", "Operating Room"),
+                new KeyValuePair<string, string>("العناية المركزة", "ICU"),
+                new KeyValuePair<string, string>("عنبر مرضى", "Patient Ward"),
+                new KeyValuePair<string, string>("حمام المرضى", "Patient Bathroom"),
+                new KeyValuePair<string, string>("محطة التمريض", "Nurse Station"),
+                new KeyValuePair<string, string>("قسم الطوارئ والإسعاف", "Emergency Dept"),
+                new KeyValuePair<string, string>("عيادة الكشف", "Outpatient Clinic"),
+                new KeyValuePair<string, string>("صيدلية ومعمل تحاليل", "Pharmacy & Lab"),
+                new KeyValuePair<string, string>("قسم الأشعة", "Radiology"),
+                new KeyValuePair<string, string>("حمام", "Bathroom"),
+                new KeyValuePair<string, string>("ممر", "Corridor"),
+                new KeyValuePair<string, string>("مدخل", "Entrance"),
+                new KeyValuePair<string, string>("م²", "m2")
+            };
+            for (int i = 0; i < map.Length; i++)
+                s = s.Replace(map[i].Key, map[i].Value);
+
+            s = s.Replace("²", "2").Replace("×", "x");
+            // Strip any remaining non-ASCII characters so single-byte DIALux STF parser never produces mojibake
+            StringBuilder ascii = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char ch = s[i];
+                if (ch >= 32 && ch <= 126) ascii.Append(ch);
+            }
+            string clean = Regex.Replace(ascii.ToString(), @"\s{2,}", " ").Trim();
+            return SanitizeStfValue(string.IsNullOrEmpty(clean) ? fallback : clean, fallback);
+        }
+
         private static string WriteDialuxStfFile(
             string stfPath,
             string projectName,
@@ -1160,7 +1219,7 @@ namespace AIEngineer.AutoCAD
                 List<double[]> lums = (luminairesPerRoomM != null && r < luminairesPerRoomM.Count) ? luminairesPerRoomM[r] : new List<double[]>();
 
                 sb.Append("[ROOM.R" + (r + 1).ToString(CultureInfo.InvariantCulture) + "]\r\n");
-                sb.Append("Name=" + SanitizeStfValue(rm.Name, "Room_" + (r + 1).ToString(CultureInfo.InvariantCulture)) + "\r\n");
+                sb.Append("Name=" + SanitizeStfRoomName(rm.Name, "Room_" + (r + 1).ToString(CultureInfo.InvariantCulture)) + "\r\n");
                 sb.Append("Height=" + roomHeightM.ToString("0.000", CultureInfo.InvariantCulture) + "\r\n");
                 sb.Append("WorkingPlane=" + workplaneM.ToString("0.000", CultureInfo.InvariantCulture) + "\r\n");
                 sb.Append("MF=" + mf.ToString("0.00", CultureInfo.InvariantCulture) + "\r\n");
@@ -2223,7 +2282,7 @@ namespace AIEngineer.AutoCAD
             sb.Append("Progvers=2.0\r\n\r\n");
 
             sb.Append("[PROJECT]\r\n");
-            sb.Append("Name=" + SanitizeStfValue(projectName, "AutoCAD_Lighting_Project") + "\r\n");
+            sb.Append("Name=" + SanitizeStfRoomName(projectName, "AutoCAD_Lighting_Project") + "\r\n");
             sb.Append("Date=" + DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "\r\n");
             sb.Append("Operator=AI-Engineer\r\n");
             sb.Append("NrRooms=" + rooms.Count.ToString(CultureInfo.InvariantCulture) + "\r\n");
@@ -2259,7 +2318,7 @@ namespace AIEngineer.AutoCAD
                               boxH.ToString("0.000", CultureInfo.InvariantCulture) + "\r\n");
                 sb.Append("Shape=" + stfShape.ToString(CultureInfo.InvariantCulture) + "\r\n");
                 sb.Append("NrLamps=1\r\n");
-                sb.Append("MountingType=0\r\n");
+                sb.Append("MountingType=1\r\n");
                 sb.Append("Load=" + def.Watt.ToString("0.##", CultureInfo.InvariantCulture) + "\r\n");
                 sb.Append("Flux=" + def.Lumens.ToString("0.##", CultureInfo.InvariantCulture) + "\r\n\r\n");
             }
@@ -2274,7 +2333,7 @@ namespace AIEngineer.AutoCAD
                     : new List<KeyValuePair<string, double[]>>();
 
                 sb.Append("[ROOM.R" + (r + 1).ToString(CultureInfo.InvariantCulture) + "]\r\n");
-                sb.Append("Name=" + SanitizeStfValue(!string.IsNullOrWhiteSpace(rRow.RoomName) ? rRow.RoomName : rm.Name, "Room_" + (r + 1).ToString(CultureInfo.InvariantCulture)) + "\r\n");
+                sb.Append("Name=" + SanitizeStfRoomName(!string.IsNullOrWhiteSpace(rRow.RoomName) ? rRow.RoomName : rm.Name, "Room_" + (r + 1).ToString(CultureInfo.InvariantCulture)) + "\r\n");
                 sb.Append("Height=" + rRow.CeilingHeightM.ToString("0.000", CultureInfo.InvariantCulture) + "\r\n");
                 sb.Append("WorkingPlane=" + rRow.WorkplaneM.ToString("0.000", CultureInfo.InvariantCulture) + "\r\n");
                 sb.Append("MF=" + mf.ToString("0.00", CultureInfo.InvariantCulture) + "\r\n");
@@ -2312,7 +2371,8 @@ namespace AIEngineer.AutoCAD
             string fullStf = Path.GetFullPath(stfPath);
             string dir = Path.GetDirectoryName(fullStf);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(fullStf, sb.ToString(), new UTF8Encoding(true));
+            // MUST write UTF-8 WITHOUT BOM (or pure ASCII) because DIALux evo's StfManager.IsStfFile rejects files starting with EF BB BF BOM!
+            File.WriteAllText(fullStf, sb.ToString(), new UTF8Encoding(false));
             return fullStf;
         }
 

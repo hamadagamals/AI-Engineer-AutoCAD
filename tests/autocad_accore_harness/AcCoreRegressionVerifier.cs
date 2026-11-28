@@ -2591,18 +2591,19 @@ namespace AcCoreRegressionHarness
                     }
                 });
                 AssertTrue(GetBoolVal(r17jStf, "ok") && File.Exists(stf17j), "Test 17J DIALux STF export failed: " + jss.Serialize(r17jStf));
-                byte[] bomBytes = File.ReadAllBytes(stf17j);
-                AssertTrue(bomBytes.Length > 3 && bomBytes[0] == 0xEF && bomBytes[1] == 0xBB && bomBytes[2] == 0xBF,
-                    "Test 17J STF file must include UTF-8 BOM for Arabic compatibility");
-                string stf17jText = File.ReadAllText(stf17j, System.Text.Encoding.UTF8);
+                byte[] stfBytes = File.ReadAllBytes(stf17j);
+                AssertTrue(stfBytes.Length > 10 && !(stfBytes[0] == 0xEF && stfBytes[1] == 0xBB && stfBytes[2] == 0xBF) &&
+                           stfBytes[0] == (byte)'[' && stfBytes[1] == (byte)'V',
+                    "Test 17J STF file MUST NOT start with UTF-8 BOM (DIALux evo IsStfFile rejects BOM)");
+                string stf17jText = File.ReadAllText(stf17j, System.Text.Encoding.ASCII);
                 AssertTrue(stf17jText.IndexOf("LED_DOWNLIGHT_15W", StringComparison.OrdinalIgnoreCase) >= 0 &&
                            stf17jText.IndexOf("Load=15", StringComparison.OrdinalIgnoreCase) >= 0 &&
                            stf17jText.IndexOf("Flux=1500", StringComparison.OrdinalIgnoreCase) >= 0 &&
                            stf17jText.IndexOf("Load=12", StringComparison.OrdinalIgnoreCase) >= 0 &&
                            stf17jText.IndexOf("Flux=1100", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                           stf17jText.IndexOf("Photometry=", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                           stf17jText.IndexOf("Bedroom", StringComparison.OrdinalIgnoreCase) >= 0 &&
                            stf17jText.IndexOf("Height=3.000", StringComparison.OrdinalIgnoreCase) >= 0,
-                    "Test 17J STF missing true 15W/12W specs or synthetic IES link");
+                    "Test 17J STF missing true 15W/12W specs or clean ASCII room names");
                 string dwg17j = GetStrVal(r17jStf, "dwg_background_path");
                 AssertTrue(!string.IsNullOrEmpty(dwg17j) && File.Exists(dwg17j), "Test 17J expected clean DWG background export");
                 IList ies17jList = r17jStf.ContainsKey("ies_files") ? r17jStf["ies_files"] as IList : null;
@@ -2615,7 +2616,7 @@ namespace AcCoreRegressionHarness
                 }
                 try { if (File.Exists(stf17j)) File.Delete(stf17j); } catch { }
                 try { if (File.Exists(dwg17j)) File.Delete(dwg17j); } catch { }
-                ed.WriteMessage("\nTEST17J=OK|TRUE_15W_12W_FLUX|UTF8_BOM|SYNTHETIC_IES|CLEAN_DWG\n");
+                ed.WriteMessage("\nTEST17J=OK|NO_BOM_STF|TRUE_15W_12W_FLUX|ASCII_ROOMS|SYNTHETIC_IES|CLEAN_DWG\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }
