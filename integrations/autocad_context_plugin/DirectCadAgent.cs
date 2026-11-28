@@ -956,6 +956,7 @@ namespace AIEngineer.AutoCAD
                    n == "export_to_excel" ||
                    n == "import_excel_table" ||
                    n == "lighting_design_engine" ||
+                   n == "rebalance_lighting_from_dialux" ||
                    n == "design_architectural_floorplan" ||
                    n == "design_electrical_floorplan" ||
                    n == "export_dialux_stf" ||
@@ -2494,7 +2495,7 @@ namespace AIEngineer.AutoCAD
                 "6g. ELECTRICAL LOAD SCHEDULES, NEIGHBOR TEXT ASSOCIATION & QUANTITY TAKEOFF (`extract_load_schedule`, `quantity_takeoff`): Whenever the engineer asks to extract a Panel / Breaker / Feeder Load Schedule from blocks + nearby labels (`63A`, `100A`, `SPARE`, `KW`, `4x16mm2`) OR trace sample feeder paths to measure circuit lengths (`استخراج جدول أحمال من مسارات عينة`, `حصر القواطع بالأمبير`): ALWAYS call `extract_load_schedule` (pass `export_excel: true` when they also want `.xlsx`)! Whenever asked to calculate total cable/route lengths by layer, closed room/polygon areas (including stamping area labels inside rooms via `label_areas: true`), or full material BOQ with waste % / vertical allowance: call `quantity_takeoff`!\n" +
                 "6h. ATTRIBUTES & BATCH TEXT TOOLS (`manage_attributes`, `text_tools`): Use `manage_attributes` to extract all BlockReference attributes to Excel (`action: 'extract'`), bulk-update attribute tags (`action: 'update'`), or sync edited attributes back from Excel (`action: 'sync_from_excel'`). Use `text_tools` for batch find & replace across text/mtext/attributes (`action: 'find_replace'`), directional auto-numbering `C1..Cn` (`action: 'auto_number'`), or height/Arial Unicode style standardization (`action: 'standardize'`).\n" +
                 "6i. ADVANCED GEOMETRY, QA/CLEANUP, DWG COMPARE, BLOCK LIBRARY & LAYOUTS/PDF (`advanced_geometry_ops`, `drawing_qa_cleanup`, `layout_and_plot_tools`, `manage_block_library`): Never manually loop single entity moves/deletes when an exact batch engineering tool exists! Use `advanced_geometry_ops` for `align`, `distribute`, `array_rect`, `array_polar`, `offset`, `revision_cloud`, or `explode`. Use `drawing_qa_cleanup` for `audit_duplicates` (detect/clean stacked duplicate blocks!), `overkill`, `purge`, `standardize_bylayer`, `compare_dwg` (revision clouds + Excel diff), or `check_env`. Use `layout_and_plot_tools` for scaled PaperSpace Layouts/Viewports and `batch_plot_pdf`. Use `manage_block_library` (`save`/`list`/`insert`) for reusable company blocks across projects!\n" +
-                "6j. LIGHTING DESIGN, IES/LDT PHOTOMETRY & DIALUX STF EXPORT (`lighting_design_engine`, `export_dialux_stf`): Whenever the engineer asks to design/distribute lighting automatically according to Egyptian Code (`ECP`) / `EN 12464-1` / `CIBSE`, calculate Lux/Uniformity from `.ies`/`.ldt` files, balance lighting on 3 phases, or export an AutoCAD lighting plan to DIALux evo (`.stf`): ALWAYS call `lighting_design_engine` and/or `export_dialux_stf`! Note honestly that DIALux evo imports `.stf` (`File -> Import -> STF`) cleanly to skip manual room/fixture modeling, while official DIALux evo has no external headless API for running DIALux's own internal raytracer or PDF export.\n" +
+                "6j. LIGHTING DESIGN, IES/LDT PHOTOMETRY, DIALUX STF EXPORT & REPORT REBALANCING (`lighting_design_engine`, `export_dialux_stf`, `rebalance_lighting_from_dialux`): Whenever the engineer asks to design/distribute lighting automatically according to Egyptian Code (`ECP`) / `EN 12464-1` / `CIBSE`, calculate Lux/Uniformity from `.ies`/`.ldt` files, balance lighting on 3 phases, export an AutoCAD lighting plan to DIALux evo (`.stf`), OR import a DIALux CSV/XML report (or pasted DIALux numbers / screenshot readings) to rebalance failing rooms in 1 step: ALWAYS call `lighting_design_engine`, `export_dialux_stf`, or `rebalance_lighting_from_dialux`! Note honestly that DIALux evo imports `.stf` (`File -> Import -> STF`) cleanly to skip manual room/fixture modeling, while official DIALux evo has no external headless API for running DIALux's own internal raytracer or PDF export.\n" +
                 "6k. LIGHTING/MEP CIRCUIT & BLOCK PATH TRACING (`find_blocks_along_path`, `trace_all_circuits`): Whenever the engineer asks to trace, complete, select, count, name (circuit tag e.g. `LP-B3.2/11`), measure total length, recall a named circuit, update/merge/prune a circuit, or separate ALL circuits into a master schedule ('كمل المسار لدائرة الانارة', 'حدد مسار اللينيا من أول لمبة لآخر لمبة والسهم', 'اسم اللينيا ورقمها', 'حدد الخطوط المتصلة كدائرة كهربائية بدون البلوكات', 'احصر كل اللينيات في جدول كل لينية لوحدها'):\n" +
                 "   - **NEVER use `quantity_takeoff`** (counts whole drawing), **NEVER guess bounding boxes in `select_entities`**, and **NEVER treat selected tables/frames on `_AI_*` layers as circuit wires**!\n" +
                 "   - **Strict Isolation, Crossing Bridges, Competing-Wire Arbitration, Auto-Scale & Guard (DEFAULT ON):** `find_blocks_along_path` detects `INSUNITS` mismatches (Meter drawings saved as Inches), enforces `strict_color: true`, bridges fixture gaps, collinear cuts, AND verified crossing jumps ('كباري التقاطع') across intersecting wires (`connect_gaps: true`), yields fixtures clearly closer to a competing electrical wire (`skipped_closer_other_wire_count`), stops at Home-Run `ARROW` / Panel blocks (`include_terminator_blocks: false`), parses multi-line feeder callouts (`4X10mm2+6MM2 UPVC 50mm class4 / under F.F.L 60cm DB-LCP6(14,16,18) V.D / 0.54%`), and guards against merging >`max_circuit_blocks` (35) fixtures. If `unit_scale_warning` or `warning` (`circuit_guard_triggered`) is returned, surface it clearly!\n" +
@@ -2666,11 +2667,11 @@ namespace AIEngineer.AutoCAD
 
             if (ContainsAnyKeyword(low,
                 "اضاءة", "إضاءة", "انارة", "إنارة", "كشاف", "كشافات", "لمبة", "لمبات", "لوكس",
-                "lux", "dialux", "stf", "ies", "ldt", "luminaire", "lighting", "photometr"))
+                "lux", "dialux", "ديالكس", "ديالوكس", "stf", "ies", "ldt", "csv", "xml", "موازنة", "luminaire", "lighting", "photometr"))
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
-                    "lighting_design_engine", "design_electrical_floorplan", "design_architectural_floorplan", "export_dialux_stf", "guided_circuit_inventory", "find_blocks_along_path", "manage_project_legend_db",
+                    "lighting_design_engine", "rebalance_lighting_from_dialux", "design_electrical_floorplan", "design_architectural_floorplan", "export_dialux_stf", "guided_circuit_inventory", "find_blocks_along_path", "manage_project_legend_db",
                     "trace_all_circuits", "draw_block_legend", "export_to_excel", "approve_or_rollback_preview");
             }
 
@@ -3590,6 +3591,33 @@ namespace AIEngineer.AutoCAD
                         }
                     },
                     { "export_clean_dwg", Prop("boolean", "Also save a clean DWG background copy + synthetic .ies luminaire files alongside the .stf file without altering the active document (default true).") }
+                })));
+
+            tools.Add(Tool("rebalance_lighting_from_dialux",
+                "Parse a real DIALux evo calculation report file (.csv, .xml, or .txt) or inline dialux_results[], match every room back to AutoCAD A-ROOMS (handling both Arabic and translated DIALux English names), detect rooms below ECP/EN12464 Lux or Uniformity U0 targets, automatically rebalance ONLY failing rooms with denser symmetric grids/luminaires inside AutoCAD + _AI_LIGHTING_TABLE, and re-export updated .stf + .ies + clean DWG.",
+                ObjSchema(new Dictionary<string, object>
+                {
+                    { "report_path", Prop("string", "Path to DIALux evo exported CSV, XML, or TXT report file.") },
+                    { "browse", Prop("boolean", "Open Windows File Picker for choosing a DIALux CSV/XML report (default false).") },
+                    { "standard", Prop("string", "'ECP' (default), 'EN12464', or 'CIBSE'.") },
+                    { "min_uniformity_u0", Prop("number", "Optional explicit minimum uniformity U0 threshold override.") },
+                    { "trim_overlit", Prop("boolean", "Also reduce fixtures in rooms exceeding 1.85x target Lux (default false).") },
+                    { "re_export_stf", Prop("boolean", "Automatically re-export updated .stf + .ies + clean .dwg after rebalancing (default true).") },
+                    { "stf_path", Prop("string", "Optional destination path for the updated .stf file.") },
+                    { "room_height_m", Prop("number", "Ceiling height in meters for re-exported .stf (default 3.0).") },
+                    { "dialux_results", new Dictionary<string, object>
+                        {
+                            { "type", "array" },
+                            { "description", "Optional inline list of DIALux measured results when user pasted numbers instead of a file." },
+                            { "items", ObjSchema(new Dictionary<string, object>
+                                {
+                                    { "room_name", Prop("string", "Room name from DIALux.") },
+                                    { "measured_lux", Prop("number", "Measured average Lux (Eav).") },
+                                    { "measured_u0", Prop("number", "Optional measured uniformity U0.") }
+                                }, new string[] { "room_name", "measured_lux" }) }
+                        }
+                    },
+                    { "zoom", Prop("boolean", "Zoom onto updated drawing/table after rebalancing (default true).") }
                 })));
 
             tools.Add(Tool("calculate_lv_electrical",

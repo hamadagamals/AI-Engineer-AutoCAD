@@ -168,7 +168,7 @@ namespace AcCoreRegressionHarness
                     }
                 }
                 ed.WriteMessage("\nAUTOCAD_TOOLS=" + specs.Count + "|SCHEMA_ERRORS=" + (coreSchemaErrors + newToolDescErrors) + "\n");
-                AssertTrue(specs.Count == 44, "Expected 44 tools, got " + specs.Count);
+                AssertTrue(specs.Count == 45, "Expected 45 tools, got " + specs.Count);
                 AssertTrue(coreSchemaErrors == 0 && newToolDescErrors == 0, "Schema errors found");
 
                 MethodInfo selectSpecs = agentType.GetMethod("SelectRelevantToolSpecs", flags);
@@ -2617,6 +2617,76 @@ namespace AcCoreRegressionHarness
                 try { if (File.Exists(stf17j)) File.Delete(stf17j); } catch { }
                 try { if (File.Exists(dwg17j)) File.Delete(dwg17j); } catch { }
                 ed.WriteMessage("\nTEST17J=OK|NO_BOM_STF|TRUE_15W_12W_FLUX|ASCII_ROOMS|SYNTHETIC_IES|CLEAN_DWG\n");
+
+                // 17K: Rebalance Lighting Automatically from DIALux CSV & XML Reports (Keep Passing Rooms, Upgrade Failing Bedrooms/Kitchen, Re-Export STF)
+                string csv17k = Path.Combine(Path.GetTempPath(), "ai_eng_dialux_17k_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".csv");
+                File.WriteAllText(csv17k,
+                    "Room;Eav (lx);U0\r\n" +
+                    "Apartment Entrance 2.10x4.18m (8.8 m2);235 lx;0.49\r\n" +
+                    "Bedroom 1 (Master) 3.89x4.15m (16.1 m2);81.9 lx;0.29\r\n" +
+                    "Bedroom 2 3.89x4.15m (16.1 m2);82.1 lx;0.28\r\n" +
+                    "Bedroom 3 3.89x4.15m (16.1 m2);82.0 lx;0.29\r\n" +
+                    "Distribution Corridor 14.66x1.40m (20.5 m2);205 lx;0.52\r\n" +
+                    "Family Living 10.86x3.21m (34.9 m2);282 lx;0.52\r\n" +
+                    "Kitchen 3.60x3.21m (11.6 m2);253 lx;0.50\r\n",
+                    System.Text.Encoding.UTF8);
+
+                string stf17kOut = Path.Combine(Path.GetTempPath(), "ai_eng_rebal_17k_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".stf");
+                Dictionary<string, object> r17k = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "rebalance_lighting_from_dialux",
+                    new Dictionary<string, object>
+                    {
+                        { "report_path", csv17k },
+                        { "standard", "ECP" },
+                        { "re_export_stf", true },
+                        { "stf_path", stf17kOut },
+                        { "zoom", false }
+                    }
+                });
+                try { if (File.Exists(csv17k)) File.Delete(csv17k); } catch { }
+
+                AssertTrue(GetBoolVal(r17k, "ok") &&
+                           GetIntVal(r17k, "rooms_checked") >= 7 &&
+                           GetIntVal(r17k, "rooms_rebalanced") == 4 &&
+                           GetIntVal(r17k, "rooms_passed") == 3 &&
+                           File.Exists(stf17kOut),
+                    "Test 17K DIALux CSV rebalance failed: " + jss.Serialize(r17k));
+                foreach (object detObj in (IList)r17k["details"])
+                {
+                    Dictionary<string, object> dt = (Dictionary<string, object>)detObj;
+                    string dn = GetStrVal(dt, "dialux_name");
+                    if (dn.IndexOf("Bedroom", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        AssertTrue(GetStrVal(dt, "status") == "REBALANCED" && GetIntVal(dt, "new_count") >= 6,
+                            "Test 17K Bedroom expected REBALANCED >= 6 fixtures: " + jss.Serialize(dt));
+                    }
+                    else if (dn.IndexOf("Entrance", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                             dn.IndexOf("Living", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                             dn.IndexOf("Corridor", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        AssertTrue(GetStrVal(dt, "status") == "PASS_KEPT",
+                            "Test 17K passing room should be kept untouched: " + jss.Serialize(dt));
+                    }
+                }
+                string dwg17k = GetStrVal(r17k, "dwg_background_path");
+                if (r17k.ContainsKey("ies_files") && r17k["ies_files"] is IList)
+                    foreach (object ipObj in (IList)r17k["ies_files"]) { try { File.Delete(Convert.ToString(ipObj)); } catch { } }
+                try { if (File.Exists(stf17kOut)) File.Delete(stf17kOut); } catch { }
+                try { if (!string.IsNullOrEmpty(dwg17k) && File.Exists(dwg17k)) File.Delete(dwg17k); } catch { }
+
+                // Also test XML parser path on inline XML report
+                string xml17k = Path.Combine(Path.GetTempPath(), "ai_eng_dialux_17k_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".xml");
+                File.WriteAllText(xml17k,
+                    "<DialuxResults><Room name=\"Kitchen\"><Eav>295</Eav><U0>0.62</U0></Room></DialuxResults>",
+                    System.Text.Encoding.UTF8);
+                Dictionary<string, object> r17kXml = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "rebalance_lighting_from_dialux",
+                    new Dictionary<string, object> { { "report_path", xml17k }, { "re_export_stf", false }, { "zoom", false } }
+                });
+                try { if (File.Exists(xml17k)) File.Delete(xml17k); } catch { }
+                AssertTrue(GetBoolVal(r17kXml, "ok") && GetStrVal(r17kXml, "report_format") == "xml" && GetIntVal(r17kXml, "rooms_checked") == 1,
+                    "Test 17K DIALux XML report parse failed: " + jss.Serialize(r17kXml));
+                ed.WriteMessage("\nTEST17K=OK|CSV_AND_XML_REBALANCE|REBAL=4|PASSED=3|STF_REEXPORTED\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

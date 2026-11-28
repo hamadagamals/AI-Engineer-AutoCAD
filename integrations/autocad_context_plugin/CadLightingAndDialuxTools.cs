@@ -2857,5 +2857,485 @@ namespace AIEngineer.AutoCAD
             }
             return Ok(result);
         }
+
+        private sealed class DialuxMeasuredRoomResult
+        {
+            public string RoomName = "";
+            public double MeasuredLux;
+            public double MeasuredU0;
+        }
+
+        private static double ParseDialuxNumber(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return -1.0;
+            string s = Regex.Replace(raw.Trim(), @"(?i)(lux|lx|w/m2|w|%|m2|m²)", "").Trim();
+            if (s.IndexOf(',') >= 0 && s.IndexOf('.') < 0)
+            {
+                // European decimal comma (e.g. "81,9")
+                if (Regex.IsMatch(s, @"^-?\d+,\d+$")) s = s.Replace(',', '.');
+            }
+            s = s.Replace(",", "");
+            double val;
+            return double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out val) ? val : -1.0;
+        }
+
+        private static List<string> SplitDelimitedRow(string line, char delim)
+        {
+            List<string> cols = new List<string>();
+            if (line == null) return cols;
+            StringBuilder cur = new StringBuilder();
+            bool inQuotes = false;
+            for (int i = 0; i < line.Length; i++)
+            {
+                char ch = line[i];
+                if (ch == '"')
+                {
+                    if (inQuotes && i + 1 < line.Length && line[i + 1] == '"') { cur.Append('"'); i++; }
+                    else inQuotes = !inQuotes;
+                }
+                else if (ch == delim && !inQuotes)
+                {
+                    cols.Add(cur.ToString().Trim());
+                    cur.Clear();
+                }
+                else
+                {
+                    cur.Append(ch);
+                }
+            }
+            cols.Add(cur.ToString().Trim());
+            return cols;
+        }
+
+        private static string NormalizeDialuxRoomCompareKey(string raw)
+        {
+            string s = SanitizeStfRoomName(raw ?? "", "").ToLowerInvariant();
+            s = Regex.Replace(s, @"\d+(?:\.\d+)?\s*x\s*\d+(?:\.\d+)?\s*m\b", " ");
+            s = Regex.Replace(s, @"\(\s*\d+(?:\.\d+)?\s*m2\s*\)", " ");
+            s = Regex.Replace(s, @"\bm2\b", " ");
+            s = Regex.Replace(s, @"[^a-z0-9]+", " ").Trim();
+            return s;
+        }
+
+        private static bool DialuxReportMatchesCadRoom(string reportName, RoomPolygonInfo cadRoom)
+        {
+            if (string.IsNullOrWhiteSpace(reportName) || cadRoom == null) return false;
+            if (string.Equals(reportName.Trim(), (cadRoom.Name ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+                return true;
+            string rKey = NormalizeDialuxRoomCompareKey(reportName);
+            string cKey = NormalizeDialuxRoomCompareKey(cadRoom.Name);
+            if (!string.IsNullOrEmpty(rKey) && !string.IsNullOrEmpty(cKey))
+            {
+                if (string.Equals(rKey, cKey, StringComparison.OrdinalIgnoreCase)) return true;
+                if (rKey.Contains(cKey) || cKey.Contains(rKey)) return true;
+            }
+            string rawR = NormalizeRoomMatchText(reportName);
+            string rawC = NormalizeRoomMatchText(cadRoom.Name);
+            return !string.IsNullOrEmpty(rawR) && !string.IsNullOrEmpty(rawC) &&
+                   (rawR.Contains(rawC) || rawC.Contains(rawR));
+        }
+
+        private static List<DialuxMeasuredRoomResult> ParseDialuxReportFile(string path, out string detectedFormat)
+        {
+            detectedFormat = "none";
+            List<DialuxMeasuredRoomResult> list = new List<DialuxMeasuredRoomResult>();
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return list;
+
+            string ext = (Path.GetExtension(path) ?? "").Trim().ToLowerInvariant();
+            string rawText = File.ReadAllText(path, Encoding.UTF8);
+            if (string.IsNullOrWhiteSpace(rawText)) return list;
+
+            if (ext == ".xml" || rawText.TrimStart().StartsWith("<", StringComparison.Ordinal))
+            {
+                detectedFormat = "xml";
+                System.Xml.XmlDocument xmlDoc = new System.Xml.XmlDocument();
+                xmlDoc.LoadXml(rawText);
+                System.Xml.XmlNodeList nodes = xmlDoc.SelectNodes("//*");
+                if (nodes != null)
+                {
+                    foreach (System.Xml.XmlNode node in nodes)
+                    {
+                        string localName = (node.LocalName ?? node.Name ?? "").ToLowerInvariant();
+                        if (!localName.Contains("room") && !localName.Contains("space") && !localName.Contains("result") && !localName.Contains("row") && !localName.Contains("plane"))
+                            continue;
+
+                        string rmName = "";
+                        double lux = -1.0;
+                        double u0 = -1.0;
+
+                        if (node.Attributes != null)
+                        {
+                            foreach (System.Xml.XmlAttribute attr in node.Attributes)
+                            {
+                                string an = (attr.Name ?? "").ToLowerInvariant();
+                                if (string.IsNullOrEmpty(rmName) && (an == "name" || an.Contains("room") || an.Contains("space")))
+                                    rmName = attr.Value;
+                                else if (lux < 0 && (an == "eav" || an == "em" || an == "e_m" || an.Contains("avg") || an.Contains("lux") || an.Contains("illum")))
+                                    lux = ParseDialuxNumber(attr.Value);
+                                else if (u0 < 0 && (an == "u0" || an == "uo" || an == "g1" || an.Contains("unif")))
+                                    u0 = ParseDialuxNumber(attr.Value);
+                            }
+                        }
+                        foreach (System.Xml.XmlNode ch in node.ChildNodes)
+                        {
+                            if (ch.NodeType != System.Xml.XmlNodeType.Element) continue;
+                            string cn = (ch.LocalName ?? ch.Name ?? "").ToLowerInvariant();
+                            string cv = (ch.InnerText ?? "").Trim();
+                            if (string.IsNullOrEmpty(rmName) && (cn == "name" || cn.Contains("room") || cn.Contains("space")))
+                                rmName = cv;
+                            else if (lux < 0 && (cn == "eav" || cn == "em" || cn == "e_m" || cn.Contains("avg") || cn.Contains("lux") || cn.Contains("illum")))
+                                lux = ParseDialuxNumber(cv);
+                            else if (u0 < 0 && (cn == "u0" || cn == "uo" || cn == "g1" || cn.Contains("unif")))
+                                u0 = ParseDialuxNumber(cv);
+                        }
+                        if (!string.IsNullOrWhiteSpace(rmName) && lux >= 0.0)
+                            list.Add(new DialuxMeasuredRoomResult { RoomName = rmName.Trim(), MeasuredLux = lux, MeasuredU0 = u0 });
+                    }
+                }
+                return list;
+            }
+
+            // Delimited CSV / TSV / Semicolon DIALux table
+            detectedFormat = "csv";
+            string[] lines = rawText.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            char delim = ',';
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string ln = lines[i].Trim();
+                if (string.IsNullOrEmpty(ln)) continue;
+                int semi = ln.Split(';').Length - 1;
+                int tab = ln.Split('\t').Length - 1;
+                int comma = ln.Split(',').Length - 1;
+                if (semi > comma && semi >= tab) delim = ';';
+                else if (tab > comma && tab >= semi) delim = '\t';
+                break;
+            }
+
+            int roomCol = -1, luxCol = -1, u0Col = -1;
+            int dataStartRow = 0;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string ln = lines[i].Trim();
+                if (string.IsNullOrEmpty(ln)) continue;
+                List<string> cols = SplitDelimitedRow(ln, delim);
+                if (cols.Count < 2) continue;
+
+                int rC = -1, lC = -1, uC = -1;
+                for (int c = 0; c < cols.Count; c++)
+                {
+                    string h = cols[c].ToLowerInvariant();
+                    if (rC < 0 && (h.Contains("room") || h.Contains("space") || h.Contains("zone") || h == "name" || h.Contains("غرف") || h.Contains("فراغ")))
+                        rC = c;
+                    else if (lC < 0 && (h.Contains("eav") || h.Contains("e_m") || h == "em" || h.Contains("avg") || h.Contains("illum") || h.Contains("lux") || h.Contains("متوسط") || h.Contains("إنارة") || h.Contains("انارة")))
+                        lC = c;
+                    else if (uC < 0 && (h == "u0" || h == "uo" || h == "g1" || h.Contains("unif") || h.Contains("تجانس")))
+                        uC = c;
+                }
+                if (rC >= 0 && lC >= 0)
+                {
+                    roomCol = rC; luxCol = lC; u0Col = uC;
+                    dataStartRow = i + 1;
+                    break;
+                }
+            }
+
+            if (roomCol < 0 || luxCol < 0)
+            {
+                roomCol = 0; luxCol = 1; u0Col = 2;
+                dataStartRow = 0;
+            }
+
+            for (int i = dataStartRow; i < lines.Length; i++)
+            {
+                string ln = lines[i].Trim();
+                if (string.IsNullOrEmpty(ln)) continue;
+                List<string> cols = SplitDelimitedRow(ln, delim);
+                if (roomCol >= cols.Count || luxCol >= cols.Count) continue;
+                string rName = cols[roomCol].Trim();
+                double mLux = ParseDialuxNumber(cols[luxCol]);
+                double mU0 = (u0Col >= 0 && u0Col < cols.Count) ? ParseDialuxNumber(cols[u0Col]) : -1.0;
+                if (!string.IsNullOrWhiteSpace(rName) && mLux >= 0.0)
+                    list.Add(new DialuxMeasuredRoomResult { RoomName = rName, MeasuredLux = mLux, MeasuredU0 = mU0 });
+            }
+            return list;
+        }
+
+        private static void ResolveSymmetricGridForCount(int reqCount, double aspect, out int nx, out int ny)
+        {
+            int c = Math.Max(1, reqCount);
+            double safeAsp = Math.Max(0.25, Math.Min(4.0, aspect));
+            if (c == 4 && safeAsp >= 0.55 && safeAsp <= 1.85)
+            {
+                nx = 2;
+                ny = 2;
+                return;
+            }
+            int bestNx = c, bestNy = 1;
+            double bestDiff = double.MaxValue;
+            for (int d = 1; d <= c; d++)
+            {
+                if (c % d != 0) continue;
+                int other = c / d;
+                double diff = Math.Abs(((double)d / other) - safeAsp);
+                if (diff < bestDiff) { bestDiff = diff; bestNx = d; bestNy = other; }
+            }
+            nx = bestNx;
+            ny = bestNy;
+        }
+
+        private static Dictionary<string, object> RebalanceLightingFromDialux(Document doc, Dictionary<string, object> args)
+        {
+            if (args == null) args = new Dictionary<string, object>();
+            Database db = doc.Database;
+            string reportPath = GetStr(args, "report_path") ?? GetStr(args, "file_path");
+            string standard = (GetStr(args, "standard") ?? "ECP").Trim().ToUpperInvariant();
+            bool browse = GetBool(args, "browse", false);
+            bool reExportStf = GetBool(args, "re_export_stf", true);
+            bool trimOverlit = GetBool(args, "trim_overlit", false);
+            double? overrideMinU0 = GetNullableDouble(args, "min_uniformity_u0");
+            bool zoom = GetBool(args, "zoom", true);
+
+            List<DialuxMeasuredRoomResult> parsedResults = new List<DialuxMeasuredRoomResult>();
+            string formatUsed = "inline";
+
+            List<object> inlineRows = ExtractDictObjectList(args, "dialux_results");
+            for (int i = 0; i < inlineRows.Count; i++)
+            {
+                Dictionary<string, object> rd = inlineRows[i] as Dictionary<string, object>;
+                if (rd == null) continue;
+                string rn = GetStr(rd, "room_name") ?? GetStr(rd, "name");
+                double? ml = GetNullableDouble(rd, "measured_lux") ?? GetNullableDouble(rd, "avg_lux") ?? GetNullableDouble(rd, "eav");
+                double? mu = GetNullableDouble(rd, "measured_u0") ?? GetNullableDouble(rd, "u0") ?? GetNullableDouble(rd, "uniformity");
+                if (!string.IsNullOrWhiteSpace(rn) && ml.HasValue && ml.Value >= 0.0)
+                    parsedResults.Add(new DialuxMeasuredRoomResult { RoomName = rn.Trim(), MeasuredLux = ml.Value, MeasuredU0 = mu ?? -1.0 });
+            }
+
+            if (parsedResults.Count == 0)
+            {
+                if (browse && string.IsNullOrWhiteSpace(reportPath))
+                {
+                    using (OpenFileDialog dlg = new OpenFileDialog())
+                    {
+                        dlg.Title = "اختر ملف تقرير نتائج DIALux (CSV / XML / TXT)";
+                        dlg.Filter = "DIALux Results (*.csv;*.xml;*.txt;*.tsv)|*.csv;*.xml;*.txt;*.tsv|All Files (*.*)|*.*";
+                        if (dlg.ShowDialog() != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.FileName))
+                            return Err("تم إلغاء اختيار ملف تقرير DIALux.");
+                        reportPath = dlg.FileName;
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(reportPath) || !File.Exists(reportPath))
+                    return Err("يجب تمرير مسار ملف تقرير DIALux (`report_path` بصيغة CSV أو XML) أو تمرير `dialux_results` مباشرة.");
+                parsedResults = ParseDialuxReportFile(reportPath, out formatUsed);
+            }
+
+            if (parsedResults.Count == 0)
+                return Err("لم يتم العثور على صفوف نتائج غرف صالحة (اسم الغرفة + قيمة Lux) داخل ملف تقرير DIALux.");
+
+            List<RoomPolygonInfo> rooms = null;
+            Dictionary<string, int> curCountByRoom = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> curBlockByRoom = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            double unitsPerM = 1.0;
+
+            using (DocumentLock docLock = doc.LockDocument())
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                Dictionary<string, bool> layerHiddenFlags = BuildLayerHiddenMap(db, tr);
+                BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                bool scInfTmp;
+                string scWarnTmp;
+                unitsPerM = ResolveLightingUnitsPerMeter(db, ms, tr, layerHiddenFlags, out scInfTmp, out scWarnTmp);
+                if (unitsPerM <= 1e-9) unitsPerM = 1.0;
+
+                rooms = ExtractClosedRoomsFromModelSpace(doc, db, ms, tr, layerHiddenFlags, unitsPerM, new Dictionary<string, object>());
+                for (int i = 0; i < rooms.Count; i++) curCountByRoom[rooms[i].Handle] = 0;
+
+                foreach (ObjectId id in ms)
+                {
+                    if (id.IsErased) continue;
+                    BlockReference br = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
+                    if (br == null) continue;
+                    string lyrUp = (br.Layer ?? "").ToUpperInvariant();
+                    string bn = ResolveBlockName(tr, br);
+                    if (!lyrUp.Contains("LTG") && !lyrUp.Contains("LIGHT") && bn.ToUpperInvariant().IndexOf("LED_", StringComparison.Ordinal) < 0)
+                        continue;
+                    double fx = br.Position.X / unitsPerM;
+                    double fy = br.Position.Y / unitsPerM;
+                    for (int r = 0; r < rooms.Count; r++)
+                    {
+                        if (IsPointInPolygon2D(rooms[r].VerticesM, fx, fy))
+                        {
+                            curCountByRoom[rooms[r].Handle] = curCountByRoom[rooms[r].Handle] + 1;
+                            if (!curBlockByRoom.ContainsKey(rooms[r].Handle)) curBlockByRoom[rooms[r].Handle] = bn;
+                            break;
+                        }
+                    }
+                }
+                tr.Commit();
+            }
+
+            if (rooms == null || rooms.Count == 0)
+                return Err("لم يتم العثور على غرف مغلقة (A-ROOMS) في الرسم لإعادة الموازنة.");
+
+            int roomsChecked = 0;
+            int roomsRebalanced = 0;
+            int roomsPassed = 0;
+            List<object> roomDetails = new List<object>();
+
+            for (int r = 0; r < rooms.Count; r++)
+            {
+                RoomPolygonInfo rm = rooms[r];
+                DialuxMeasuredRoomResult meas = null;
+                for (int pi = 0; pi < parsedResults.Count; pi++)
+                {
+                    if (DialuxReportMatchesCadRoom(parsedResults[pi].RoomName, rm))
+                    {
+                        meas = parsedResults[pi];
+                        break;
+                    }
+                }
+                if (meas == null) continue;
+
+                roomsChecked++;
+                LightingStandardRule rule = ResolveLightingStandard(rm.Name, standard, null);
+                double reqU0 = overrideMinU0 ?? rule.MinUniformity;
+                int oldCount = Math.Max(1, curCountByRoom.ContainsKey(rm.Handle) ? curCountByRoom[rm.Handle] : 1);
+                string curBlock = curBlockByRoom.ContainsKey(rm.Handle) ? curBlockByRoom[rm.Handle] : "auto";
+                PhotometricProfile blockDefaults = ResolveDialuxLuminaireDefaults(curBlock, 36.0, 3600.0);
+
+                bool failLux = meas.MeasuredLux < rule.TargetLux * 0.95;
+                bool failU0 = meas.MeasuredU0 > 0.0 && meas.MeasuredU0 < reqU0 - 0.02;
+                bool overLit = trimOverlit && meas.MeasuredLux > rule.TargetLux * 1.85 && oldCount > 2;
+
+                if (!failLux && !failU0 && !overLit)
+                {
+                    roomsPassed++;
+                    roomDetails.Add(new Dictionary<string, object>
+                    {
+                        { "room_name", rm.Name },
+                        { "dialux_name", meas.RoomName },
+                        { "dialux_lux", Math.Round(meas.MeasuredLux, 1) },
+                        { "dialux_u0", meas.MeasuredU0 >= 0 ? Math.Round(meas.MeasuredU0, 2) : (object)null },
+                        { "target_lux", rule.TargetLux },
+                        { "old_count", oldCount },
+                        { "new_count", oldCount },
+                        { "status", "PASS_KEPT" }
+                    });
+                    continue;
+                }
+
+                // Compute new fixture count & denser rectangular grid aligned with room aspect ratio
+                double safeMeasLux = Math.Max(10.0, meas.MeasuredLux);
+                double desiredMult = (rule.TargetLux * 1.12) / safeMeasLux;
+                int targetCount = Math.Max(1, (int)Math.Ceiling(oldCount * desiredMult));
+                if (failU0 && targetCount <= oldCount)
+                {
+                    targetCount = oldCount <= 4 ? 6 : (oldCount <= 6 ? 9 : oldCount + 2);
+                }
+                if (overLit)
+                {
+                    targetCount = Math.Max(1, (int)Math.Ceiling(oldCount * (rule.TargetLux * 1.10 / safeMeasLux)));
+                }
+                // Snap awkward 1D prime counts in 2D rooms (min side >= 2.1m) onto a balanced >=2x2 rectangular grid
+                double lenM = Math.Max(0.8, rm.MaxXm - rm.MinXm);
+                double widM = Math.Max(0.8, rm.MaxYm - rm.MinYm);
+                double aspect = lenM / widM;
+                int nx, ny;
+                if (lenM >= 2.05 && widM >= 2.05 && targetCount >= 3)
+                {
+                    if (targetCount < 4) targetCount = 4;
+                    nx = Math.Max(2, (int)Math.Round(Math.Sqrt(targetCount * aspect)));
+                    ny = Math.Max(2, (int)Math.Ceiling((double)targetCount / nx));
+                    while (nx * ny < targetCount)
+                    {
+                        if ((lenM / nx) >= (widM / ny)) nx++;
+                        else ny++;
+                    }
+                }
+                else
+                {
+                    ResolveSymmetricGridForCount(targetCount, aspect, out nx, out ny);
+                    if (nx * ny < targetCount && targetCount >= 4)
+                    {
+                        if (nx >= ny) ny++;
+                        else nx++;
+                    }
+                }
+                int finalCount = nx * ny;
+
+                // Estimate effective lumens per fixture observed in DIALux so table output reflects reality
+                double estCalibratedLm = Math.Max(400.0, Math.Round(blockDefaults.TotalLumens * (safeMeasLux / Math.Max(10.0, (oldCount * blockDefaults.TotalLumens * 0.50 / Math.Max(1.0, rm.AreaM2)))), 0));
+                if (estCalibratedLm > blockDefaults.TotalLumens * 1.15) estCalibratedLm = blockDefaults.TotalLumens;
+
+                Dictionary<string, object> ltgArgs = new Dictionary<string, object>
+                {
+                    { "room_name", rm.Name },
+                    { "standard", standard },
+                    { "block_name", curBlock },
+                    { "fixture_watts", blockDefaults.Watts },
+                    { "fixture_lumens", blockDefaults.TotalLumens },
+                    { "fixture_count", finalCount },
+                    { "grid_cols", nx },
+                    { "grid_rows", ny },
+                    { "balance_circuits", false },
+                    { "draw_table", true },
+                    { "replace_existing", true },
+                    { "zoom", false }
+                };
+                Dictionary<string, object> ltgRes = LightingDesignEngine(doc, ltgArgs);
+                if (ltgRes != null && ltgRes.ContainsKey("ok") && (ltgRes["ok"] is bool) && (bool)ltgRes["ok"])
+                {
+                    roomsRebalanced++;
+                    double estNewDialuxLux = Math.Round(meas.MeasuredLux * ((double)finalCount / Math.Max(1, oldCount)), 1);
+                    roomDetails.Add(new Dictionary<string, object>
+                    {
+                        { "room_name", rm.Name },
+                        { "dialux_name", meas.RoomName },
+                        { "dialux_lux", Math.Round(meas.MeasuredLux, 1) },
+                        { "dialux_u0", meas.MeasuredU0 >= 0 ? Math.Round(meas.MeasuredU0, 2) : (object)null },
+                        { "target_lux", rule.TargetLux },
+                        { "old_count", oldCount },
+                        { "new_count", finalCount },
+                        { "new_grid", nx + "x" + ny },
+                        { "estimated_new_dialux_lux", estNewDialuxLux },
+                        { "luminaire", curBlock },
+                        { "status", "REBALANCED" }
+                    });
+                }
+            }
+
+            Dictionary<string, object> res = new Dictionary<string, object>
+            {
+                { "report_format", formatUsed },
+                { "report_path", reportPath ?? "" },
+                { "standard", standard },
+                { "rooms_checked", roomsChecked },
+                { "rooms_rebalanced", roomsRebalanced },
+                { "rooms_passed", roomsPassed },
+                { "details", roomDetails }
+            };
+
+            if (reExportStf && roomsRebalanced > 0)
+            {
+                Dictionary<string, object> stfArgs = new Dictionary<string, object>
+                {
+                    { "room_height_m", GetDouble(args, "room_height_m", 3.0) },
+                    { "standard", standard },
+                    { "export_clean_dwg", true }
+                };
+                if (!string.IsNullOrWhiteSpace(GetStr(args, "stf_path")))
+                    stfArgs["file_path"] = GetStr(args, "stf_path");
+                Dictionary<string, object> stfRes = ExportDialuxStf(doc, stfArgs);
+                if (stfRes != null && stfRes.ContainsKey("stf_path")) res["stf_path"] = stfRes["stf_path"];
+                if (stfRes != null && stfRes.ContainsKey("dwg_background_path")) res["dwg_background_path"] = stfRes["dwg_background_path"];
+                if (stfRes != null && stfRes.ContainsKey("ies_files")) res["ies_files"] = stfRes["ies_files"];
+            }
+
+            if (zoom)
+            {
+                try { ZoomView(doc, new Dictionary<string, object> { { "mode", "extents" } }); } catch { }
+            }
+            return Ok(res);
+        }
     }
 }

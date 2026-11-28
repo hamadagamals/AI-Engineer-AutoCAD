@@ -684,6 +684,7 @@ namespace AIEngineer.AutoCAD
         private readonly CheckBox _voiceSpeakReply = new CheckBox();
         private readonly CheckBox _attachVisualSelection = new CheckBox();
         private readonly Button _attachSketchBtn = new Button();
+        private readonly Button _rebalanceDialuxBtn = new Button();
         private string _attachedSketchBase64 = null;
         private string _attachedSketchMime = null;
         private string _attachedSketchName = null;
@@ -965,6 +966,12 @@ namespace AIEngineer.AutoCAD
             _attachSketchBtn.FlatStyle = FlatStyle.Flat;
             _attachSketchBtn.Margin = new Padding(4, 2, 4, 2);
             _attachSketchBtn.Click += delegate { ToggleOrPickSketchImage(); };
+            _rebalanceDialuxBtn.AutoSize = true;
+            _rebalanceDialuxBtn.FlatStyle = FlatStyle.Flat;
+            _rebalanceDialuxBtn.Margin = new Padding(4, 2, 4, 2);
+            _rebalanceDialuxBtn.BackColor = Color.FromArgb(30, 58, 138);
+            _rebalanceDialuxBtn.ForeColor = Color.White;
+            _rebalanceDialuxBtn.Click += delegate { RunOneClickDialuxRebalance(); };
             _voiceTimer.Interval = 300;
             _voiceTimer.Tick += async delegate
             {
@@ -992,6 +999,7 @@ namespace AIEngineer.AutoCAD
             actionButtons.Controls.Add(_voiceMic);
             actionButtons.Controls.Add(_attachVisualSelection);
             actionButtons.Controls.Add(_attachSketchBtn);
+            actionButtons.Controls.Add(_rebalanceDialuxBtn);
             actionButtons.Controls.Add(_commitDrawing);
             actionButtons.Controls.Add(_rollbackDrawing);
             actionButtons.Controls.Add(_cancel);
@@ -1375,6 +1383,8 @@ namespace AIEngineer.AutoCAD
             _presetRow.Visible = IsDirectMode;
             _attachVisualSelection.Visible = IsDirectMode;
             _attachSketchBtn.Visible = IsDirectMode;
+            _rebalanceDialuxBtn.Visible = IsDirectMode;
+            _rebalanceDialuxBtn.Text = IsArabic ? "📊 موازنة DIALux" : "📊 DIALux Rebalance";
             UpdateAttachSketchButtonText();
             _start.Visible = !IsDirectMode;
             _includeDrawingContext.Visible = !IsDirectMode;
@@ -2483,6 +2493,80 @@ namespace AIEngineer.AutoCAD
             }
         }
 
+        private void RunOneClickDialuxRebalance()
+        {
+            Autodesk.AutoCAD.ApplicationServices.Document doc =
+                Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
+            if (doc == null)
+            {
+                SetStatus(IsArabic ? "افتح ملف رسم نشط في أوتوكاد أولاً." : "Open an active AutoCAD drawing first.");
+                return;
+            }
+            string reportPath = null;
+            using (System.Windows.Forms.OpenFileDialog dlg = new System.Windows.Forms.OpenFileDialog())
+            {
+                dlg.Title = IsArabic ? "اختر ملف تقرير نتائج DIALux (CSV / XML / TXT)" : "Select DIALux Report File (CSV / XML / TXT)";
+                dlg.Filter = "DIALux Reports (*.csv;*.xml;*.txt;*.tsv)|*.csv;*.xml;*.txt;*.tsv|All Files (*.*)|*.*";
+                if (dlg.ShowDialog() != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.FileName)) return;
+                reportPath = dlg.FileName;
+            }
+
+            SetStatus(IsArabic ? "جاري قراءة تقرير DIALux وإعادة موازنة الغرف..." : "Parsing DIALux report & rebalancing rooms...");
+            Dictionary<string, object> res = CadToolExecutor.ExecuteTool(doc, "rebalance_lighting_from_dialux", new Dictionary<string, object>
+            {
+                { "report_path", reportPath },
+                { "standard", "ECP" },
+                { "re_export_stf", true },
+                { "room_height_m", 3.0 },
+                { "zoom", true }
+            });
+            bool ok = res != null && res.ContainsKey("ok") && (res["ok"] is bool) && (bool)res["ok"];
+            if (!ok)
+            {
+                string err = (res != null && res.ContainsKey("error") && res["error"] != null) ? res["error"].ToString() : "Failed to parse DIALux report.";
+                _transcript.AppendText("⚠️ [DIALux Rebalance Error]: " + err + Environment.NewLine + Environment.NewLine);
+                _transcript.SelectionStart = _transcript.TextLength;
+                _transcript.ScrollToCaret();
+                SetStatus(err);
+                return;
+            }
+
+            int chk = res.ContainsKey("rooms_checked") ? Convert.ToInt32(res["rooms_checked"], CultureInfo.InvariantCulture) : 0;
+            int reb = res.ContainsKey("rooms_rebalanced") ? Convert.ToInt32(res["rooms_rebalanced"], CultureInfo.InvariantCulture) : 0;
+            int pas = res.ContainsKey("rooms_passed") ? Convert.ToInt32(res["rooms_passed"], CultureInfo.InvariantCulture) : 0;
+            string stfOut = res.ContainsKey("stf_path") && res["stf_path"] != null ? res["stf_path"].ToString() : "";
+
+            StringBuilder summary = new StringBuilder();
+            summary.AppendLine(IsArabic
+                ? string.Format(CultureInfo.InvariantCulture, "📊 [موازنة DIALux التلقائية]: فُحصت {0} غرف | مطابقة كما هي: {1} | أُعيد توزيعها: {2}", chk, pas, reb)
+                : string.Format(CultureInfo.InvariantCulture, "📊 [Auto DIALux Rebalance]: Checked {0} rooms | Passed: {1} | Rebalanced: {2}", chk, pas, reb));
+            if (res.ContainsKey("details") && res["details"] is System.Collections.IList)
+            {
+                foreach (object dObj in (System.Collections.IList)res["details"])
+                {
+                    Dictionary<string, object> dt = dObj as Dictionary<string, object>;
+                    if (dt == null) continue;
+                    string rNm = dt.ContainsKey("room_name") ? Convert.ToString(dt["room_name"]) : "";
+                    string st = dt.ContainsKey("status") ? Convert.ToString(dt["status"]) : "";
+                    string dlx = dt.ContainsKey("dialux_lux") ? Convert.ToString(dt["dialux_lux"]) : "";
+                    string oc = dt.ContainsKey("old_count") ? Convert.ToString(dt["old_count"]) : "";
+                    string nc = dt.ContainsKey("new_count") ? Convert.ToString(dt["new_count"]) : "";
+                    string gr = dt.ContainsKey("new_grid") ? Convert.ToString(dt["new_grid"]) : "";
+                    if (st == "REBALANCED")
+                        summary.AppendLine("  • " + rNm + ": DIALux=" + dlx + " lx -> " + oc + " إلى " + nc + " كشاف (" + gr + ")");
+                    else
+                        summary.AppendLine("  ✓ " + rNm + ": DIALux=" + dlx + " lx (" + oc + " كشاف - مطابق)");
+                }
+            }
+            if (!string.IsNullOrEmpty(stfOut))
+                summary.AppendLine((IsArabic ? "📁 تم إعادة تصدير ملف DIALux الجديد: " : "📁 Re-exported STF: ") + stfOut);
+
+            _transcript.AppendText(summary.ToString() + Environment.NewLine);
+            _transcript.SelectionStart = _transcript.TextLength;
+            _transcript.ScrollToCaret();
+            SetStatus(IsArabic ? ("اكتملت موازنة DIALux (" + reb + " غرفة معدلة).") : ("DIALux rebalance finished (" + reb + " rooms updated)."));
+        }
+
         private void UpdateActionState()
         {
             bool active = !String.IsNullOrEmpty(_sessionId) && !String.IsNullOrEmpty(_ownerKey);
@@ -2492,6 +2576,7 @@ namespace AIEngineer.AutoCAD
             _voiceSpeakReply.Enabled = true;
             _attachVisualSelection.Enabled = !voiceBlocked;
             _attachSketchBtn.Enabled = !voiceBlocked;
+            _rebalanceDialuxBtn.Enabled = !voiceBlocked;
 
             bool hasReview = false;
             try

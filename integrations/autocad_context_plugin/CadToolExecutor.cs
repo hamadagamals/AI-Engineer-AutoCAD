@@ -376,6 +376,8 @@ namespace AIEngineer.AutoCAD
                         return ManageBlockLibrary(doc, args);
                     case "lighting_design_engine":
                         return LightingDesignEngine(doc, args);
+                    case "rebalance_lighting_from_dialux":
+                        return RebalanceLightingFromDialux(doc, args);
                     case "design_architectural_floorplan":
                         return DesignArchitecturalFloorplan(doc, args);
                     case "design_electrical_floorplan":
@@ -455,7 +457,7 @@ namespace AIEngineer.AutoCAD
                 "convert_matching_shapes_to_block", "annotate_block_coordinates", "convert_arrows_to_leaders", "export_to_excel", "import_excel_table",
                 "extract_load_schedule", "quantity_takeoff", "find_blocks_along_path", "manage_attributes", "text_tools",
                 "advanced_geometry_ops", "drawing_qa_cleanup", "layout_and_plot_tools", "manage_block_library",
-                "lighting_design_engine", "export_dialux_stf", "calculate_lv_electrical", "build_distribution_network_and_sld",
+                "lighting_design_engine", "rebalance_lighting_from_dialux", "export_dialux_stf", "calculate_lv_electrical", "build_distribution_network_and_sld",
                 "manage_layers", "measure_and_compare", "duplicate_drawing", "zoom_view", "execute_template",
                 "approve_or_rollback_preview", "get_plugin_diagnostics"
             };
