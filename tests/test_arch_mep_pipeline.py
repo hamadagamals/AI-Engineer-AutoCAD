@@ -50,6 +50,9 @@ def test_lighting_engine_supports_room_filter_and_scale_inference() -> None:
 def test_arch_engine_has_auto_layout_and_agent_has_lighting_guard() -> None:
     arch_cs = (PLUGIN_DIR / "CadArchitecturalLayoutTools.cs").read_text(encoding="utf-8")
     assert "BuildOptimalEgyptianCodeBands" in arch_cs
+    assert "InsetRectilinearPolygon" in arch_cs
+    assert "sketch_mode" in arch_cs
     agent_cs = (PLUGIN_DIR / "DirectCadAgent.cs").read_text(encoding="utf-8")
     assert "ReplyClaimsLightingExecution" in agent_cs
     assert '"auto_layout"' in agent_cs
+    assert "STRICT VERBATIM TRACE MODE" in agent_cs

@@ -2712,6 +2712,97 @@ namespace AcCoreRegressionHarness
                     "Test 17K DIALux PDF report parse failed: " + jss.Serialize(r17kPdf));
                 ed.WriteMessage("\nTEST17K=OK|CSV_XML_PDF_REBALANCE|REBAL=4|PASSED=3|STF_REEXPORTED\n");
 
+                // TEST17L: Faithful L-Shaped Hand Sketch (كروكي) with touching centerline coords, vertices_m polygon & 1.0m doors
+                Dictionary<string, object> sketch17lArgs = new Dictionary<string, object>
+                {
+                    { "action", "build" },
+                    { "sketch_mode", true },
+                    { "wall_thickness_m", 0.20 },
+                    { "door_width_m", 1.00 },
+                    { "zoom", false },
+                    { "rooms", new object[]
+                        {
+                            new Dictionary<string, object>
+                            {
+                                { "name", "الممر والمدخل" },
+                                { "category", "corridor" },
+                                { "x_m", 0.0 },
+                                { "y_m", 0.0 },
+                                { "width_m", 2.0 },
+                                { "depth_m", 10.0 }
+                            },
+                            new Dictionary<string, object>
+                            {
+                                { "name", "غرفة 1" },
+                                { "category", "bedroom" },
+                                { "x_m", 2.0 },
+                                { "y_m", 0.0 },
+                                { "width_m", 3.0 },
+                                { "depth_m", 5.0 }
+                            },
+                            new Dictionary<string, object>
+                            {
+                                { "name", "غرفة 2" },
+                                { "category", "bedroom" },
+                                { "x_m", 2.0 },
+                                { "y_m", 5.0 },
+                                { "width_m", 3.0 },
+                                { "depth_m", 5.0 }
+                            },
+                            new Dictionary<string, object>
+                            {
+                                { "name", "الجناح العلوي" },
+                                { "category", "reception" },
+                                { "vertices_m", new object[]
+                                    {
+                                        new double[] { 0.0, 10.0 },
+                                        new double[] { 2.0, 10.0 },
+                                        new double[] { 2.0, 12.0 },
+                                        new double[] { 3.0, 12.0 },
+                                        new double[] { 3.0, 14.0 },
+                                        new double[] { 0.0, 14.0 }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    { "explicit_doors", new object[]
+                        {
+                            new Dictionary<string, object> { { "from", "EXTERIOR" }, { "to", "الجناح العلوي" }, { "side", "east" }, { "width_m", 1.0 } },
+                            new Dictionary<string, object> { { "from", "الجناح العلوي" }, { "to", "الممر والمدخل" }, { "width_m", 1.0 } },
+                            new Dictionary<string, object> { { "from", "الممر والمدخل" }, { "to", "غرفة 1" }, { "width_m", 1.0 } },
+                            new Dictionary<string, object> { { "from", "الممر والمدخل" }, { "to", "غرفة 2" }, { "width_m", 1.0 } }
+                        }
+                    }
+                };
+                Dictionary<string, object> r17lSketch = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_architectural_floorplan", sketch17lArgs
+                });
+                AssertTrue(GetBoolVal(r17lSketch, "ok") &&
+                           GetIntVal(r17lSketch, "doors_count") >= 4 &&
+                           Math.Abs(GetDblVal(r17lSketch, "total_width_m") - 5.20) < 0.05 &&
+                           Math.Abs(GetDblVal(r17lSketch, "total_depth_m") - 14.20) < 0.05,
+                    "Test 17L L-shaped hand sketch failed: " + jss.Serialize(r17lSketch));
+
+                int lPolyVerts = 0;
+                int roomPolyCount17l = 0;
+                using (Transaction tr17l = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt17l = (BlockTable)tr17l.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms17l = (BlockTableRecord)tr17l.GetObject(bt17l[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in ms17l)
+                    {
+                        Polyline pl = tr17l.GetObject(oid, OpenMode.ForRead) as Polyline;
+                        if (pl == null || !string.Equals(pl.Layer, "A-ROOMS", StringComparison.OrdinalIgnoreCase)) continue;
+                        roomPolyCount17l++;
+                        if (pl.NumberOfVertices == 6) lPolyVerts = pl.NumberOfVertices;
+                    }
+                    tr17l.Commit();
+                }
+                AssertTrue(roomPolyCount17l == 4 && lPolyVerts == 6,
+                    "Test 17L expected 4 A-ROOMS polylines including one 6-vertex L-shape, got count=" + roomPolyCount17l + ", lVerts=" + lPolyVerts);
+                ed.WriteMessage("\nTEST17L=OK|L_SHAPE_SKETCH|ROOMS=4|POLY6=TRUE|W=5.20|D=14.20\n");
+
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }
             catch (System.Exception ex)

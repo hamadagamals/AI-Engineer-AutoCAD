@@ -533,6 +533,8 @@ namespace AIEngineer.AutoCAD
         private const int MaxToolIterations = 14;
         private readonly List<DirectTurnRecord> _history = new List<DirectTurnRecord>();
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
+        private string _lastSketchBase64 = null;
+        private string _lastSketchMime = null;
         private static readonly HttpClient _http = CreateSharedHttpClient();
 
         private static HttpClient CreateSharedHttpClient()
@@ -553,6 +555,8 @@ namespace AIEngineer.AutoCAD
         public void ClearHistory()
         {
             _history.Clear();
+            _lastSketchBase64 = null;
+            _lastSketchMime = null;
         }
 
         public int TurnCount { get { return _history.Count; } }
@@ -619,14 +623,35 @@ namespace AIEngineer.AutoCAD
             int initialCmdActive = 0;
             string initialImageB64 = !string.IsNullOrWhiteSpace(attachedSketchBase64) ? attachedSketchBase64.Trim() : null;
             string initialImageMime = !string.IsNullOrWhiteSpace(attachedSketchMime) ? attachedSketchMime.Trim() : null;
+            string lowUserMsg = (userMessage ?? "").ToLowerInvariant();
+            bool userMentionsSketch = lowUserMsg.Contains("كروكي") || lowUserMsg.Contains("الكروكي") ||
+                                      lowUserMsg.Contains("sketch") || lowUserMsg.Contains("نفس الرسم") ||
+                                      lowUserMsg.Contains("اللي بعته") || lowUserMsg.Contains("اللى بعته");
+            if (!string.IsNullOrEmpty(initialImageB64))
+            {
+                _lastSketchBase64 = initialImageB64;
+                _lastSketchMime = string.IsNullOrEmpty(initialImageMime) ? "image/png" : initialImageMime;
+            }
+            else if (userMentionsSketch && !string.IsNullOrEmpty(_lastSketchBase64))
+            {
+                initialImageB64 = _lastSketchBase64;
+                initialImageMime = _lastSketchMime ?? "image/png";
+            }
+            bool sketchTurnActive = !string.IsNullOrEmpty(initialImageB64) || userMentionsSketch;
+            bool userWantsLightingOrMep = ContainsAnyKeyword(lowUserMsg,
+                "اضاءة", "إضاءة", "انارة", "إنارة", "كشاف", "كشافات", "لمبة", "لمبات", "لوكس",
+                "كهرباء", "افياش", "أفياش", "فيش", "مفاتيح", "مفتاح", "سوكيت", "توصيلات", "لوحة",
+                "lux", "dialux", "lighting", "luminaire", "electrical", "socket", "switch", "circuit", "mep");
             string initialVisualInfo = !string.IsNullOrEmpty(initialImageB64) ? "uploaded_sketch" : null;
             string effectiveUserMessage = userMessage;
             if (!string.IsNullOrEmpty(initialImageB64))
             {
                 effectiveUserMessage = (userMessage ?? "") +
-                    "\n\n[ATTACHED ARCHITECTURAL SKETCH IMAGE ('كروكي'): Read EVERY written dimension, room name, door/entrance symbol, and wall thickness carefully! " +
-                    "FIRST call `design_architectural_floorplan(action: \"validate_only\", ...)` to verify mathematical dimension closure & room connectivity. " +
-                    "If any written dimension on the sketch is ambiguous or missing, ask the engineer before building; once verified, call `design_architectural_floorplan(action: \"build\", ...)` and visually verify with `capture_visual_view`!]";
+                    "\n\n[ATTACHED ARCHITECTURAL SKETCH IMAGE ('كروكي') — STRICT VERBATIM TRACE MODE]:\n" +
+                    "1. Read EVERY written dimension in meters, outer wing/step/L-shape, wall lines, room divisions, and door arc/symbol carefully from the image.\n" +
+                    "2. Call `design_architectural_floorplan` with `sketch_mode: true`, exact `wall_thickness_m` (e.g. 0.20), `door_width_m` (e.g. 1.0 if requested), `coordinate_mode: \"centerline\"` (if dimensions are center-to-center/touching like 2m+3m=5m and 5m+5m=10m), explicit `rooms` (use `vertices_m: [[x,y],...]` for any L-shaped/stepped space, or `x_m, y_m, width_m, depth_m` for rectangles), and `explicit_doors` (`from`, `to`, `side`, `width_m`).\n" +
+                    "3. STRICTLY FORBIDDEN: NEVER set `auto_layout: true`, NEVER invent extra rooms (`المطبخ/الاستقبال/الحديقة`) or square templates not visible in the sketch, and NEVER run `lighting_design_engine` or `design_electrical_floorplan` unless the engineer explicitly asked for lighting or electrical in this message!\n" +
+                    "4. After `design_architectural_floorplan` succeeds, call `capture_visual_view(scope: \"extents\")` to compare your CAD drawing side-by-side against the attached sketch!";
             }
             bool shouldPreCapture = string.IsNullOrEmpty(initialImageB64) && (attachVisualCapture || UserRequestsVisualInspection(userMessage));
 
@@ -747,6 +772,40 @@ namespace AIEngineer.AutoCAD
                                 toolArgs["sort_order"] = msgInferredSort;
                             else if (!isTableOnly && preferredSortOrder != DirectAiConfig.SortOrderAsk)
                                 toolArgs["sort_order"] = preferredSortOrder;
+                        }
+                    }
+
+                    if (sketchTurnActive)
+                    {
+                        if (lowerTool == "design_architectural_floorplan")
+                        {
+                            bool reqAuto = toolArgs != null && toolArgs.ContainsKey("auto_layout") && (toolArgs["auto_layout"] is bool) && (bool)toolArgs["auto_layout"];
+                            bool hasExplicitRooms = toolArgs != null && toolArgs.ContainsKey("rooms") && toolArgs["rooms"] != null;
+                            bool hasExplicitBands = toolArgs != null && toolArgs.ContainsKey("bands") && toolArgs["bands"] != null;
+                            if (reqAuto || (!hasExplicitRooms && !hasExplicitBands))
+                            {
+                                Dictionary<string, object> blocked = new Dictionary<string, object>
+                                {
+                                    { "ok", false },
+                                    { "error", "BLOCKED: A hand sketch ('كروكي') is active! NEVER call `auto_layout: true` or generate a generic square apartment template. Pass `sketch_mode: true` with explicit `rooms` (including `vertices_m` for L-shapes and `x_m, y_m, width_m, depth_m` for rectangles) and `explicit_doors` matching ONLY the attached sketch!" }
+                                };
+                                executedTools.Add(SummarizeToolCall(toolName, blocked));
+                                return blocked;
+                            }
+                            if (toolArgs == null) toolArgs = new Dictionary<string, object>();
+                            if (!toolArgs.ContainsKey("sketch_mode") && hasExplicitRooms)
+                                toolArgs["sketch_mode"] = true;
+                        }
+                        else if (!userWantsLightingOrMep &&
+                                 (lowerTool == "lighting_design_engine" || lowerTool == "design_electrical_floorplan"))
+                        {
+                            Dictionary<string, object> blocked = new Dictionary<string, object>
+                            {
+                                { "ok", false },
+                                { "error", "BLOCKED: The engineer asked ONLY to convert/draw the architectural sketch ('كروكي') — they did NOT ask for lighting or electrical distribution! Draw ONLY the architectural floorplan via `design_architectural_floorplan(sketch_mode: true, ...)`." }
+                            };
+                            executedTools.Add(SummarizeToolCall(toolName, blocked));
+                            return blocked;
                         }
                     }
 
@@ -1539,7 +1598,9 @@ namespace AIEngineer.AutoCAD
                                                 ? "[SYSTEM EXECUTION VERIFICATION ERROR]: You claimed you placed or replaced lighting fixtures (`Downlight`/`LED_PANEL`/etc.) WITHOUT calling `lighting_design_engine` or `design_electrical_floorplan`! NEVER pretend `drawing_qa_cleanup` placed lighting. Call `lighting_design_engine` NOW with `block_name: 'auto'` (or explicit `LED_DOWNLIGHT_15W`) and `room_name` / `room_names`!"
                                                 : "[SYSTEM EXECUTION VERIFICATION ERROR]: You did NOT execute any mutating CAD tool in AutoCAD yet (only read-only inspection or plain text occurred). " +
                                                   "CRITICAL: NEVER write fake bracketed text like '[Executed tools in AutoCAD: ...]' or pretend drawings/tables/callouts/arrows happened! " +
-                                                  "Immediately call the actual JSON CAD tool NOW — use `design_architectural_floorplan(auto_layout: true, total_area_m2: ..., bedrooms: ..., bathrooms: ...)` for floorplans, `lighting_design_engine` for lighting, `design_electrical_floorplan` for switches/sockets/wiring, `annotate_block_coordinates`, `undo_last_action`, `convert_matching_shapes_to_block`, `create_block`, `modify_entities`, `draw_block_legend`, `delete_entities`, `select_entities`, `copy_entities`, or `draw_entities`.") }
+                                                  (!string.IsNullOrEmpty(initialImageB64)
+                                                      ? "An architectural sketch ('كروكي') is attached: call `design_architectural_floorplan(sketch_mode: true, wall_thickness_m: ..., door_width_m: ..., rooms: [...], explicit_doors: [...])` matching the sketch EXACTLY (NEVER `auto_layout: true`!)."
+                                                      : "Immediately call the actual JSON CAD tool NOW — use `design_architectural_floorplan` for floorplans, `lighting_design_engine` for lighting, `design_electrical_floorplan` for switches/sockets/wiring, `annotate_block_coordinates`, `undo_last_action`, `convert_matching_shapes_to_block`, `create_block`, `modify_entities`, `draw_block_legend`, `delete_entities`, `select_entities`, `copy_entities`, or `draw_entities`.")) }
                                     } } }
                                 });
                                 continue;
@@ -2540,7 +2601,7 @@ namespace AIEngineer.AutoCAD
                 "   - **NEVER hand-draw a multi-room floor plan using raw `draw_entities` coordinates, and NEVER call `execute_template` for residential floor plans!** (`execute_template` is legacy and lacks `A-ROOMS` polygons, causing lighting tools to fail).\n" +
                 "   - **Stage 0 & 1 (Auto-Solved Egyptian-Code Architectural Build):**\n" +
                 "     * For ANY residential house/apartment, **school**, or **hospital/clinic** request, you can call `design_architectural_floorplan(auto_layout: true, building_type: 'residential'|'school'|'hospital', total_area_m2: ..., ...)` directly — it deterministically solves exact zoned bands (Egyptian Code residential, double-loaded classroom/lab wings for schools, OR/ICU/ward/emergency/radiology/pharmacy wings for hospitals), cuts 20cm wall doors with zero collision, guarantees BFS corridor connectivity, adds >=10% exterior daylight windows, cleans legacy clutter, and emits `A-ROOMS`!\n" +
-                "     * For custom layouts or attached **sketches (`كروكي`)**, pass explicit `bands` or `rooms`, run `action: 'validate_only'` first, ask if any sketch dimension is missing/ambiguous, then run `action: 'build'`. Immediately inspect via `capture_visual_view(scope: 'extents')`.\n" +
+                "     * For attached **sketches (`كروكي`)**, ALWAYS pass `sketch_mode: true` with explicit `rooms` (supporting both `[x_m, y_m, width_m, depth_m]` AND rectilinear L-shaped `vertices_m: [[x,y],...]`) plus `explicit_doors` (`from`, `to`, `side`, `width_m`), `wall_thickness_m`, and `door_width_m`. NEVER call `auto_layout: true`, NEVER copy square templates or add unrequested `front_garden`, and NEVER call `lighting_design_engine`/`design_electrical_floorplan` unless explicitly requested. Verify visually with `capture_visual_view(scope: 'extents')`.\n" +
                 "   - **Stage 2 (Space-Aware Targeted Lighting — Fixtures First):**\n" +
                 "     * When lighting specific rooms (e.g. `'غرفة نوم 5'` or `'غرف النوم الثلاثة'` or `'الغرفة اللي أنا مختارها'`), pass `room_name` / `room_names` OR `selected_only: true` (selecting a lamp, text, or room polygon works automatically!) to `lighting_design_engine`! Updating a single room automatically preserves all other rooms' fixtures AND updates ONLY that room's row inside `_AI_LIGHTING_TABLE`.\n" +
                 "     * If the engineer specifies a lamp wattage or grid arrangement (e.g. `'6 لمبات × 5 وات'` or `'3 × 2 بقدرة 5 وات'`), ALWAYS pass `fixture_watts: 5, fixture_lumens: 500, fixture_count: 6, grid_cols: 3, grid_rows: 2` (or exact requested counts) so the engine places that exact grid and wattage!\n" +
@@ -2682,9 +2743,15 @@ namespace AIEngineer.AutoCAD
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
-                    "design_architectural_floorplan", "design_electrical_floorplan", "lighting_design_engine",
-                    "audit_electrical_drawing", "generate_panel_schedule_and_sld", "quantity_takeoff",
-                    "manage_layers", "measure_and_compare", "export_to_excel", "approve_or_rollback_preview");
+                    "design_architectural_floorplan", "manage_layers", "measure_and_compare", "approve_or_rollback_preview");
+                if (ContainsAnyKeyword(low,
+                    "كهرباء", "كهربا", "توصيلات", "افياش", "أفياش", "فيش", "مفاتيح", "مفتاح", "سوكيت", "لوحة", "متكامل",
+                    "electrical", "socket", "switch", "circuit", "mep", "panel"))
+                {
+                    AddToolNames(allowed,
+                        "design_electrical_floorplan", "audit_electrical_drawing", "generate_panel_schedule_and_sld",
+                        "quantity_takeoff", "export_to_excel");
+                }
             }
 
             if (ContainsAnyKeyword(low,
@@ -3992,6 +4059,10 @@ namespace AIEngineer.AutoCAD
                     { "total_width_m", Prop("number", "Total building footprint width X in meters (e.g. 16.0).") },
                     { "total_depth_m", Prop("number", "Total building footprint depth Y in meters (e.g. 16.25).") },
                     { "wall_thickness_m", Prop("number", "Wall thickness in meters (default 0.20 = 20cm).") },
+                    { "door_width_m", Prop("number", "Default door opening width in meters for all doors in this sketch/plan (e.g. 1.0).") },
+                    { "sketch_mode", Prop("boolean", "Set true when tracing a hand sketch ('كروكي') verbatim: supports L-shaped vertices_m polygons, touching centerline coordinates, explicit_doors placement, and relaxes Egyptian-Code privacy blocks into advisory warnings.") },
+                    { "coordinate_mode", Prop("string", "'auto' (default, detects touching wall-centerline vs clear-gap coords), 'centerline', or 'clear'.") },
+                    { "draw_windows", Prop("boolean", "Draw exterior windows (default true; set false if sketch explicitly wants walls & doors only).") },
                     { "entrance_side", Prop("string", "Main entrance exterior side: 'south' (front, default), 'north', 'east', or 'west'.") },
                     { "auto_balance", Prop("boolean", "Proportionally balance flexible bands/cells to close total dimensions cleanly (default true).") },
                     { "origin_m", ArrProp("number", "Optional [x, y] origin in meters (default [0, 0]).") },
@@ -4040,16 +4111,17 @@ namespace AIEngineer.AutoCAD
                     { "rooms", new Dictionary<string, object>
                         {
                             { "type", "array" },
-                            { "description", "Alternative explicit clear room rectangles [x_m, y_m, width_m, depth_m] for irregular/L-shaped sketches." },
+                            { "description", "Explicit rooms for custom/irregular/L-shaped sketches: either [x_m, y_m, width_m, depth_m] OR rectilinear polygon vertices_m: [[x,y], ...]." },
                             { "items", ObjSchema(new Dictionary<string, object>
                                 {
                                     { "name", Prop("string", "Room name.") },
                                     { "category", Prop("string", "Room category.") },
-                                    { "x_m", Prop("number", "Clear min X in meters.") },
-                                    { "y_m", Prop("number", "Clear min Y in meters.") },
-                                    { "width_m", Prop("number", "Clear width in meters.") },
-                                    { "depth_m", Prop("number", "Clear depth in meters.") }
-                                }, new string[] { "name", "x_m", "y_m", "width_m", "depth_m" }) }
+                                    { "x_m", Prop("number", "Min X in meters (rectangle mode).") },
+                                    { "y_m", Prop("number", "Min Y in meters (rectangle mode).") },
+                                    { "width_m", Prop("number", "Width in meters (rectangle mode).") },
+                                    { "depth_m", Prop("number", "Depth in meters (rectangle mode).") },
+                                    { "vertices_m", new Dictionary<string, object> { { "type", "array" }, { "description", "Optional closed rectilinear polygon points [[x,y],...] in meters for L-shaped/stepped wings." }, { "items", ArrProp("number", "[x_m, y_m] vertex.") } } }
+                                }, new string[] { "name" }) }
                         }
                     },
                     { "explicit_doors", new Dictionary<string, object>
@@ -4060,6 +4132,7 @@ namespace AIEngineer.AutoCAD
                                 {
                                     { "from", Prop("string", "Source room name/id or 'EXTERIOR'.") },
                                     { "to", Prop("string", "Target room name/id.") },
+                                    { "side", Prop("string", "Preferred wall side when 'from' is 'EXTERIOR': 'north', 'south', 'east', or 'west'.") },
                                     { "width_m", Prop("number", "Door opening width in meters.") },
                                     { "open_passage", Prop("boolean", "True for open cased arch without door leaf.") }
                                 }, new string[] { "from", "to" }) }

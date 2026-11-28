@@ -21,11 +21,16 @@ namespace AIEngineer.AutoCAD
             public double Y0; // interior clear min Y (meters)
             public double X1; // interior clear max X (meters)
             public double Y1; // interior clear max Y (meters)
+            public List<Point2d> PolygonVertsM = null;
+            public bool IsPrimaryPart = true;
+            public double? CustomAreaM2 = null;
+            public double? LabelXm = null;
+            public double? LabelYm = null;
             public double WidthM { get { return Math.Max(0.0, X1 - X0); } }
             public double DepthM { get { return Math.Max(0.0, Y1 - Y0); } }
-            public double AreaM2 { get { return WidthM * DepthM; } }
-            public double Cx { get { return (X0 + X1) * 0.5; } }
-            public double Cy { get { return (Y0 + Y1) * 0.5; } }
+            public double AreaM2 { get { return CustomAreaM2.HasValue ? CustomAreaM2.Value : (WidthM * DepthM); } }
+            public double Cx { get { return LabelXm.HasValue ? LabelXm.Value : ((X0 + X1) * 0.5); } }
+            public double Cy { get { return LabelYm.HasValue ? LabelYm.Value : ((Y0 + Y1) * 0.5); } }
             public string Handle = "";
             public bool HasExteriorWindow;
             public double WindowAreaM2;
@@ -222,7 +227,13 @@ namespace AIEngineer.AutoCAD
             bool autoBalance = GetBool(args, "auto_balance", true);
             bool replaceExisting = GetBool(args, "replace_existing", true);
             bool drawDims = GetBool(args, "draw_dimensions", true);
+            bool drawWindows = GetBool(args, "draw_windows", true);
             bool zoom = GetBool(args, "zoom", true);
+            bool sketchMode = GetBool(args, "sketch_mode", false);
+            double? defaultDoorW = GetNullableDouble(args, "door_width_m");
+            if (defaultDoorW.HasValue && (defaultDoorW.Value < 0.60 || defaultDoorW.Value > 2.50))
+                defaultDoorW = null;
+            string coordinateMode = (GetStr(args, "coordinate_mode") ?? "auto").Trim().ToLowerInvariant();
 
             List<object> bandsRaw = AsList(GetObj(args, "bands"));
             List<object> explicitRoomsRaw = AsList(GetObj(args, "rooms"));
@@ -230,6 +241,7 @@ namespace AIEngineer.AutoCAD
             bool autoLayout = GetBool(args, "auto_layout", false);
             double? reqTotalAreaM2 = GetNullableDouble(args, "total_area_m2") ?? GetNullableDouble(args, "area_m2");
             int? reqBedrooms = GetNullableInt(args, "bedrooms") ?? GetNullableInt(args, "bedrooms_count");
+            if (sketchMode && explicitRoomsRaw.Count > 0) autoLayout = false;
             if (autoLayout || (bandsRaw.Count == 0 && explicitRoomsRaw.Count == 0 &&
                 (reqTotalAreaM2.HasValue || reqBedrooms.HasValue || buildingType != "residential")))
             {
@@ -497,40 +509,179 @@ namespace AIEngineer.AutoCAD
             }
             else
             {
-                // Explicit rooms mode (e.g. L-shaped or custom sketch coordinates in meters)
-                double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+                // Explicit rooms mode (supports rectangular rooms AND rectilinear vertices_m polygons for L-shaped/custom sketches)
+                if (!GetBool(args, "sketch_mode_explicit_set", false) && args.ContainsKey("explicit_doors"))
+                    sketchMode = GetBool(args, "sketch_mode", true);
+
+                List<List<Point2d>> polyRawList = new List<List<Point2d>>();
+                List<Dictionary<string, object>> rectMetaList = new List<Dictionary<string, object>>();
                 for (int i = 0; i < explicitRoomsRaw.Count; i++)
                 {
                     Dictionary<string, object> rd = AsDict(explicitRoomsRaw[i]);
                     if (rd == null) continue;
-                    double rx = originX + GetDouble(rd, "x_m", 0.0);
-                    double ry = originY + GetDouble(rd, "y_m", 0.0);
-                    double rw = GetDouble(rd, "width_m", 0.0);
-                    double rdp = GetDouble(rd, "depth_m", 0.0);
-                    if (rw <= 0.3 || rdp <= 0.3)
-                    {
-                        closureErrors.Add("الغرفة #" + (i + 1) + " لها أبعاد غير صالحة (" + rw + "x" + rdp + ").");
-                        continue;
-                    }
                     string rName = GetStr(rd, "name") ?? ("Room " + (i + 1));
                     string rCat = NormalizeArchCategory(GetStr(rd, "category"), rName);
-                    ArchRoomSpec rm = new ArchRoomSpec
+                    string rId = "R" + (i + 1);
+                    string ensuiteFor = GetStr(rd, "ensuite_for") ?? "";
+
+                    List<Point2d> poly = ParseArchVerticesArray(GetObj(rd, "vertices_m") ?? GetObj(rd, "polygon_m"), originX, originY);
+                    if (poly != null && poly.Count >= 4)
                     {
-                        Id = "R" + (i + 1),
-                        Name = rName,
-                        Category = rCat,
-                        EnsuiteFor = GetStr(rd, "ensuite_for") ?? "",
-                        X0 = rx,
-                        Y0 = ry,
-                        X1 = rx + rw,
-                        Y1 = ry + rdp
-                    };
-                    solvedRooms.Add(rm);
-                    if (rm.X0 < minX) minX = rm.X0;
-                    if (rm.Y0 < minY) minY = rm.Y0;
-                    if (rm.X1 > maxX) maxX = rm.X1;
-                    if (rm.Y1 > maxY) maxY = rm.Y1;
+                        polyRawList.Add(poly);
+                        rectMetaList.Add(new Dictionary<string, object>
+                        {
+                            { "kind", "poly" }, { "poly_idx", polyRawList.Count - 1 },
+                            { "id", rId }, { "name", rName }, { "cat", rCat }, { "ensuite_for", ensuiteFor }
+                        });
+                    }
+                    else
+                    {
+                        double rx = originX + GetDouble(rd, "x_m", 0.0);
+                        double ry = originY + GetDouble(rd, "y_m", 0.0);
+                        double rw = GetDouble(rd, "width_m", 0.0);
+                        double rdp = GetDouble(rd, "depth_m", 0.0);
+                        if (rw <= 0.3 || rdp <= 0.3)
+                        {
+                            closureErrors.Add("الغرفة #" + (i + 1) + " لها أبعاد غير صالحة (" + rw + "x" + rdp + ").");
+                            continue;
+                        }
+                        rectMetaList.Add(new Dictionary<string, object>
+                        {
+                            { "kind", "rect" }, { "id", rId }, { "name", rName }, { "cat", rCat }, { "ensuite_for", ensuiteFor },
+                            { "x0", rx }, { "y0", ry }, { "x1", rx + rw }, { "y1", ry + rdp }
+                        });
+                    }
                 }
+
+                // Expand raw shapes temporarily to detect centerline touching edges vs clear-gap coords
+                List<double[]> tempBoxes = new List<double[]>();
+                for (int i = 0; i < rectMetaList.Count; i++)
+                {
+                    Dictionary<string, object> m = rectMetaList[i];
+                    if ((string)m["kind"] == "poly")
+                    {
+                        List<double[]> parts = DecomposeRectilinearPolygonToRects(polyRawList[(int)m["poly_idx"]]);
+                        for (int p = 0; p < parts.Count; p++) tempBoxes.Add(parts[p]);
+                    }
+                    else
+                    {
+                        tempBoxes.Add(new double[] { (double)m["x0"], (double)m["y0"], (double)m["x1"], (double)m["y1"] });
+                    }
+                }
+
+                int touchingEdges = 0;
+                int clearWallGaps = 0;
+                for (int i = 0; i < tempBoxes.Count; i++)
+                {
+                    for (int j = i + 1; j < tempBoxes.Count; j++)
+                    {
+                        double[] a = tempBoxes[i], b = tempBoxes[j];
+                        double ovX = Math.Min(a[2], b[2]) - Math.Max(a[0], b[0]);
+                        double ovY = Math.Min(a[3], b[3]) - Math.Max(a[1], b[1]);
+                        if (ovY > 0.25)
+                        {
+                            double gx = Math.Max(a[0], b[0]) - Math.Min(a[2], b[2]);
+                            if (Math.Abs(gx) < 0.04) touchingEdges++;
+                            else if (gx >= tWall * 0.5 && gx <= tWall * 1.5) clearWallGaps++;
+                        }
+                        if (ovX > 0.25)
+                        {
+                            double gy = Math.Max(a[1], b[1]) - Math.Min(a[3], b[3]);
+                            if (Math.Abs(gy) < 0.04) touchingEdges++;
+                            else if (gy >= tWall * 0.5 && gy <= tWall * 1.5) clearWallGaps++;
+                        }
+                    }
+                }
+
+                bool useCenterlineInset = (coordinateMode == "centerline") ||
+                    (coordinateMode != "clear" && touchingEdges > 0 && clearWallGaps == 0);
+                double insetM = useCenterlineInset ? (tWall * 0.5) : 0.0;
+
+                double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+                for (int i = 0; i < rectMetaList.Count; i++)
+                {
+                    Dictionary<string, object> m = rectMetaList[i];
+                    string rId = (string)m["id"];
+                    string rName = (string)m["name"];
+                    string rCat = (string)m["cat"];
+                    string ensuiteFor = (string)m["ensuite_for"];
+
+                    if ((string)m["kind"] == "poly")
+                    {
+                        List<Point2d> rawPoly = polyRawList[(int)m["poly_idx"]];
+                        List<Point2d> finalPoly = useCenterlineInset ? (InsetRectilinearPolygon(rawPoly, insetM) ?? rawPoly) : rawPoly;
+                        List<double[]> parts = DecomposeRectilinearPolygonToRects(finalPoly);
+                        if (parts.Count == 0)
+                        {
+                            closureErrors.Add("الغرفة '" + rName + "' لها مضلع غير متعامد أو منهار.");
+                            continue;
+                        }
+                        double polyArea = Math.Abs(ComputePolygonAreaSigned(finalPoly));
+                        int bestIdx = 0;
+                        double bestArea = -1.0;
+                        for (int p = 0; p < parts.Count; p++)
+                        {
+                            double pa = (parts[p][2] - parts[p][0]) * (parts[p][3] - parts[p][1]);
+                            if (pa > bestArea) { bestArea = pa; bestIdx = p; }
+                        }
+                        double lblX = (parts[bestIdx][0] + parts[bestIdx][2]) * 0.5;
+                        double lblY = (parts[bestIdx][1] + parts[bestIdx][3]) * 0.5;
+                        for (int p = 0; p < parts.Count; p++)
+                        {
+                            ArchRoomSpec rm = new ArchRoomSpec
+                            {
+                                Id = rId,
+                                Name = rName,
+                                Category = rCat,
+                                EnsuiteFor = ensuiteFor,
+                                X0 = parts[p][0],
+                                Y0 = parts[p][1],
+                                X1 = parts[p][2],
+                                Y1 = parts[p][3],
+                                PolygonVertsM = (p == 0) ? finalPoly : null,
+                                IsPrimaryPart = (p == 0),
+                                CustomAreaM2 = polyArea,
+                                LabelXm = lblX,
+                                LabelYm = lblY
+                            };
+                            solvedRooms.Add(rm);
+                            if (rm.X0 < minX) minX = rm.X0;
+                            if (rm.Y0 < minY) minY = rm.Y0;
+                            if (rm.X1 > maxX) maxX = rm.X1;
+                            if (rm.Y1 > maxY) maxY = rm.Y1;
+                        }
+                    }
+                    else
+                    {
+                        double x0 = (double)m["x0"] + insetM;
+                        double y0 = (double)m["y0"] + insetM;
+                        double x1 = (double)m["x1"] - insetM;
+                        double y1 = (double)m["y1"] - insetM;
+                        if (x1 - x0 <= 0.25 || y1 - y0 <= 0.25)
+                        {
+                            closureErrors.Add("الغرفة '" + rName + "' صغيرة جداً بعد طرح سماكة الجدار.");
+                            continue;
+                        }
+                        ArchRoomSpec rm = new ArchRoomSpec
+                        {
+                            Id = rId,
+                            Name = rName,
+                            Category = rCat,
+                            EnsuiteFor = ensuiteFor,
+                            X0 = x0,
+                            Y0 = y0,
+                            X1 = x1,
+                            Y1 = y1,
+                            IsPrimaryPart = true
+                        };
+                        solvedRooms.Add(rm);
+                        if (rm.X0 < minX) minX = rm.X0;
+                        if (rm.Y0 < minY) minY = rm.Y0;
+                        if (rm.X1 > maxX) maxX = rm.X1;
+                        if (rm.Y1 > maxY) maxY = rm.Y1;
+                    }
+                }
+
                 if (solvedRooms.Count > 0)
                 {
                     totalW = (maxX - minX) + 2.0 * tWall;
@@ -539,11 +690,12 @@ namespace AIEngineer.AutoCAD
                     originY = minY - tWall;
                 }
 
-                // Check room overlap in explicit mode
+                // Check genuine room overlap (different room IDs only; auto-trim sliver overlaps <= tWall in sketchMode)
                 for (int i = 0; i < solvedRooms.Count; i++)
                 {
                     for (int j = i + 1; j < solvedRooms.Count; j++)
                     {
+                        if (string.Equals(solvedRooms[i].Id, solvedRooms[j].Id, StringComparison.OrdinalIgnoreCase)) continue;
                         double ox = Math.Min(solvedRooms[i].X1, solvedRooms[j].X1) - Math.Max(solvedRooms[i].X0, solvedRooms[j].X0);
                         double oy = Math.Min(solvedRooms[i].Y1, solvedRooms[j].Y1) - Math.Max(solvedRooms[i].Y0, solvedRooms[j].Y0);
                         if (ox > 0.01 && oy > 0.01)
@@ -567,6 +719,7 @@ namespace AIEngineer.AutoCAD
             for (int i = 0; i < solvedRooms.Count; i++)
             {
                 ArchRoomSpec rm = solvedRooms[i];
+                if (!rm.IsPrimaryPart) continue;
                 double minDim = Math.Min(rm.WidthM, rm.DepthM);
                 if ((rm.Category == "bedroom" || rm.Category == "master_bedroom" || rm.Category == "living" || rm.Category == "reception") &&
                     (minDim < 2.50 - 0.02 || rm.AreaM2 < 7.5 - 0.05))
@@ -587,6 +740,7 @@ namespace AIEngineer.AutoCAD
             SolveArchWallsDoorsWindowsAndConnectivity(
                 solvedRooms, originX, originY, totalW, totalD, tWall, entranceSide,
                 AsList(GetObj(args, "explicit_doors")),
+                sketchMode, defaultDoorW, drawWindows,
                 out wallSegments, out doors, out windows, out connectivityErrors, codeWarnings);
 
             if (connectivityErrors.Count > 0)
@@ -605,6 +759,7 @@ namespace AIEngineer.AutoCAD
             for (int i = 0; i < solvedRooms.Count; i++)
             {
                 ArchRoomSpec rm = solvedRooms[i];
+                if (!rm.IsPrimaryPart) continue;
                 roomPayload.Add(new Dictionary<string, object>
                 {
                     { "id", rm.Id },
@@ -710,13 +865,22 @@ namespace AIEngineer.AutoCAD
                     for (int i = 0; i < solvedRooms.Count; i++)
                     {
                         ArchRoomSpec rm = solvedRooms[i];
+                        if (!rm.IsPrimaryPart) continue;
                         Polyline pl = new Polyline();
                         pl.Layer = lRooms;
                         pl.ColorIndex = 256;
-                        pl.AddVertexAt(0, new Point2d(rm.X0 * unitsPerM, rm.Y0 * unitsPerM), 0, 0, 0);
-                        pl.AddVertexAt(1, new Point2d(rm.X1 * unitsPerM, rm.Y0 * unitsPerM), 0, 0, 0);
-                        pl.AddVertexAt(2, new Point2d(rm.X1 * unitsPerM, rm.Y1 * unitsPerM), 0, 0, 0);
-                        pl.AddVertexAt(3, new Point2d(rm.X0 * unitsPerM, rm.Y1 * unitsPerM), 0, 0, 0);
+                        if (rm.PolygonVertsM != null && rm.PolygonVertsM.Count >= 3)
+                        {
+                            for (int vi = 0; vi < rm.PolygonVertsM.Count; vi++)
+                                pl.AddVertexAt(vi, new Point2d(rm.PolygonVertsM[vi].X * unitsPerM, rm.PolygonVertsM[vi].Y * unitsPerM), 0, 0, 0);
+                        }
+                        else
+                        {
+                            pl.AddVertexAt(0, new Point2d(rm.X0 * unitsPerM, rm.Y0 * unitsPerM), 0, 0, 0);
+                            pl.AddVertexAt(1, new Point2d(rm.X1 * unitsPerM, rm.Y0 * unitsPerM), 0, 0, 0);
+                            pl.AddVertexAt(2, new Point2d(rm.X1 * unitsPerM, rm.Y1 * unitsPerM), 0, 0, 0);
+                            pl.AddVertexAt(3, new Point2d(rm.X0 * unitsPerM, rm.Y1 * unitsPerM), 0, 0, 0);
+                        }
                         pl.Closed = true;
                         ms.AppendEntity(pl);
                         tr.AddNewlyCreatedDBObject(pl, true);
@@ -744,9 +908,11 @@ namespace AIEngineer.AutoCAD
                         mt.Attachment = AttachmentPoint.MiddleCenter;
                         mt.Location = new Point3d(rm.Cx * unitsPerM, rm.Cy * unitsPerM, 0.0);
                         mt.Contents = rm.Name + "\\P" +
-                                      rm.WidthM.ToString("0.00", CultureInfo.InvariantCulture) + "x" +
-                                      rm.DepthM.ToString("0.00", CultureInfo.InvariantCulture) + "m (" +
-                                      rm.AreaM2.ToString("0.0", CultureInfo.InvariantCulture) + " m²)";
+                                      (rm.PolygonVertsM != null && rm.PolygonVertsM.Count > 4
+                                          ? (rm.AreaM2.ToString("0.0", CultureInfo.InvariantCulture) + " m²")
+                                          : (rm.WidthM.ToString("0.00", CultureInfo.InvariantCulture) + "x" +
+                                             rm.DepthM.ToString("0.00", CultureInfo.InvariantCulture) + "m (" +
+                                             rm.AreaM2.ToString("0.0", CultureInfo.InvariantCulture) + " m²)"));
                         ms.AppendEntity(mt);
                         tr.AddNewlyCreatedDBObject(mt, true);
                         createdIds.Add(mt.ObjectId);
@@ -1179,6 +1345,176 @@ namespace AIEngineer.AutoCAD
             return bands;
         }
 
+        private static List<Point2d> ParseArchVerticesArray(object rawVerts, double originX, double originY)
+        {
+            List<object> items = AsList(rawVerts);
+            if (items == null || items.Count < 3) return null;
+            List<Point2d> pts = new List<Point2d>();
+            for (int i = 0; i < items.Count; i++)
+            {
+                double[] pair = items[i] as double[];
+                if (pair != null && pair.Length >= 2)
+                {
+                    pts.Add(new Point2d(originX + pair[0], originY + pair[1]));
+                    continue;
+                }
+                List<object> sub = AsList(items[i]);
+                if (sub != null && sub.Count >= 2)
+                {
+                    double x, y;
+                    if (double.TryParse(Convert.ToString(sub[0], CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out x) &&
+                        double.TryParse(Convert.ToString(sub[1], CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out y))
+                        pts.Add(new Point2d(originX + x, originY + y));
+                    continue;
+                }
+                Dictionary<string, object> pd = AsDict(items[i]);
+                if (pd != null)
+                {
+                    double? x = GetNullableDouble(pd, "x") ?? GetNullableDouble(pd, "x_m");
+                    double? y = GetNullableDouble(pd, "y") ?? GetNullableDouble(pd, "y_m");
+                    if (x.HasValue && y.HasValue)
+                        pts.Add(new Point2d(originX + x.Value, originY + y.Value));
+                }
+            }
+            if (pts.Count > 1)
+            {
+                Point2d first = pts[0];
+                Point2d last = pts[pts.Count - 1];
+                if (Math.Abs(first.X - last.X) < 1e-4 && Math.Abs(first.Y - last.Y) < 1e-4)
+                    pts.RemoveAt(pts.Count - 1);
+            }
+            return pts.Count >= 4 ? pts : null;
+        }
+
+        private static double ComputePolygonAreaSigned(List<Point2d> pts)
+        {
+            if (pts == null || pts.Count < 3) return 0.0;
+            double s = 0.0;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                Point2d a = pts[i];
+                Point2d b = pts[(i + 1) % pts.Count];
+                s += (a.X * b.Y - b.X * a.Y);
+            }
+            return s * 0.5;
+        }
+
+        private static List<Point2d> InsetRectilinearPolygon(List<Point2d> rawPts, double insetM)
+        {
+            if (rawPts == null || rawPts.Count < 4 || insetM <= 1e-6) return rawPts;
+            List<Point2d> pts = new List<Point2d>(rawPts);
+            if (ComputePolygonAreaSigned(pts) < 0.0) pts.Reverse();
+
+            // Remove redundant collinear vertices first
+            List<Point2d> clean = new List<Point2d>();
+            int n0 = pts.Count;
+            for (int i = 0; i < n0; i++)
+            {
+                Point2d prev = pts[(i - 1 + n0) % n0];
+                Point2d cur = pts[i];
+                Point2d next = pts[(i + 1) % n0];
+                bool colH = Math.Abs(prev.Y - cur.Y) < 1e-4 && Math.Abs(cur.Y - next.Y) < 1e-4;
+                bool colV = Math.Abs(prev.X - cur.X) < 1e-4 && Math.Abs(cur.X - next.X) < 1e-4;
+                if (!colH && !colV) clean.Add(cur);
+            }
+            if (clean.Count < 4) return null;
+
+            int n = clean.Count;
+            List<Point2d> insetPts = new List<Point2d>(n);
+            for (int i = 0; i < n; i++)
+            {
+                Point2d pPrev = clean[(i - 1 + n) % n];
+                Point2d pCur = clean[i];
+                Point2d pNext = clean[(i + 1) % n];
+
+                double dx1 = pCur.X - pPrev.X, dy1 = pCur.Y - pPrev.Y;
+                double l1 = Math.Sqrt(dx1 * dx1 + dy1 * dy1);
+                double dx2 = pNext.X - pCur.X, dy2 = pNext.Y - pCur.Y;
+                double l2 = Math.Sqrt(dx2 * dx2 + dy2 * dy2);
+                if (l1 < 1e-5 || l2 < 1e-5) return null;
+
+                // CCW inward normals: (-dy/l, dx/l)
+                double nx1 = -dy1 / l1, ny1 = dx1 / l1;
+                double nx2 = -dy2 / l2, ny2 = dx2 / l2;
+
+                double a1 = pPrev.Y - pCur.Y, b1 = pCur.X - pPrev.X;
+                double ax1 = pCur.X + nx1 * insetM, ay1 = pCur.Y + ny1 * insetM;
+                double c1 = a1 * ax1 + b1 * ay1;
+
+                double a2 = pCur.Y - pNext.Y, b2 = pNext.X - pCur.X;
+                double ax2 = pCur.X + nx2 * insetM, ay2 = pCur.Y + ny2 * insetM;
+                double c2 = a2 * ax2 + b2 * ay2;
+
+                double det = a1 * b2 - a2 * b1;
+                if (Math.Abs(det) < 1e-6)
+                    insetPts.Add(new Point2d(ax1, ay1));
+                else
+                    insetPts.Add(new Point2d((b2 * c1 - b1 * c2) / det, (a1 * c2 - a2 * c1) / det));
+            }
+            return Math.Abs(ComputePolygonAreaSigned(insetPts)) > 0.05 ? insetPts : null;
+        }
+
+        private static List<double[]> DecomposeRectilinearPolygonToRects(List<Point2d> poly)
+        {
+            List<double[]> res = new List<double[]>();
+            if (poly == null || poly.Count < 4) return res;
+            List<double> xs = new List<double>();
+            List<double> ys = new List<double>();
+            Action<List<double>, double> addUniq = delegate(List<double> lst, double v)
+            {
+                for (int k = 0; k < lst.Count; k++)
+                    if (Math.Abs(lst[k] - v) < 0.005) return;
+                lst.Add(v);
+            };
+            for (int i = 0; i < poly.Count; i++)
+            {
+                addUniq(xs, poly[i].X);
+                addUniq(ys, poly[i].Y);
+            }
+            xs.Sort();
+            ys.Sort();
+            if (xs.Count < 2 || ys.Count < 2) return res;
+
+            Func<double, double, bool> ptInPoly = delegate(double px, double py)
+            {
+                bool inside = false;
+                for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++)
+                {
+                    double xi = poly[i].X, yi = poly[i].Y;
+                    double xj = poly[j].X, yj = poly[j].Y;
+                    bool intersect = ((yi > py) != (yj > py)) &&
+                                     (px < (xj - xi) * (py - yi) / ((yj - yi) + 1e-18) + xi);
+                    if (intersect) inside = !inside;
+                }
+                return inside;
+            };
+
+            for (int r = 0; r < ys.Count - 1; r++)
+            {
+                double y0 = ys[r], y1 = ys[r + 1];
+                if (y1 - y0 < 0.05) continue;
+                double cy = (y0 + y1) * 0.5;
+                bool inRun = false;
+                double runX0 = 0.0;
+                for (int c = 0; c < xs.Count - 1; c++)
+                {
+                    double x0 = xs[c], x1 = xs[c + 1];
+                    bool occ = (x1 - x0 >= 0.05) && ptInPoly((x0 + x1) * 0.5, cy);
+                    if (occ)
+                    {
+                        if (!inRun) { inRun = true; runX0 = x0; }
+                    }
+                    else if (inRun)
+                    {
+                        res.Add(new double[] { runX0, y0, xs[c], y1 });
+                        inRun = false;
+                    }
+                }
+                if (inRun) res.Add(new double[] { runX0, y0, xs[xs.Count - 1], y1 });
+            }
+            return res;
+        }
+
         private static void SolveArchWallsDoorsWindowsAndConnectivity(
             List<ArchRoomSpec> rooms,
             double originX,
@@ -1188,6 +1524,9 @@ namespace AIEngineer.AutoCAD
             double tWall,
             string entranceSide,
             List<object> explicitDoorsRaw,
+            bool sketchMode,
+            double? defaultDoorW,
+            bool drawWindows,
             out List<ArchWallSegment> segments,
             out List<ArchDoorOpening> doors,
             out List<ArchWindowOpening> windows,
@@ -1308,7 +1647,15 @@ namespace AIEngineer.AutoCAD
             }
 
             Dictionary<string, ArchRoomSpec> roomById = new Dictionary<string, ArchRoomSpec>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < rooms.Count; i++) roomById[rooms[i].Id] = rooms[i];
+            List<ArchRoomSpec> uniqueRooms = new List<ArchRoomSpec>();
+            for (int i = 0; i < rooms.Count; i++)
+            {
+                if (rooms[i].IsPrimaryPart || !roomById.ContainsKey(rooms[i].Id))
+                {
+                    roomById[rooms[i].Id] = rooms[i];
+                    uniqueRooms.Add(rooms[i]);
+                }
+            }
 
             Func<string, string, string> edgeKey = delegate(string a, string b)
             {
@@ -1438,56 +1785,77 @@ namespace AIEngineer.AutoCAD
             };
 
             // 1. Place explicit doors if provided
+            bool hasExplicitExteriorDoor = false;
             for (int i = 0; i < explicitDoorsRaw.Count; i++)
             {
                 Dictionary<string, object> ed = AsDict(explicitDoorsRaw[i]);
                 if (ed == null) continue;
                 string fName = GetStr(ed, "from") ?? "EXTERIOR";
                 string tName = GetStr(ed, "to") ?? "";
-                double dw = GetDouble(ed, "width_m", 0.90);
+                double dw = GetNullableDouble(ed, "width_m") ?? defaultDoorW ?? 0.90;
                 bool openPass = GetBool(ed, "open_passage", false);
-                ArchRoomSpec rA = FindRoomByNameOrId(rooms, fName);
-                ArchRoomSpec rB = FindRoomByNameOrId(rooms, tName);
+                string doorSide = (GetStr(ed, "side") ?? GetStr(ed, "wall_side") ?? entranceSide).Trim().ToLowerInvariant();
+                ArchRoomSpec rA = FindRoomByNameOrId(uniqueRooms, fName);
+                ArchRoomSpec rB = FindRoomByNameOrId(uniqueRooms, tName);
                 string idA = (fName.Equals("EXTERIOR", StringComparison.OrdinalIgnoreCase)) ? "EXTERIOR" : (rA != null ? rA.Id : "");
                 string idB = (rB != null) ? rB.Id : "";
                 if (string.IsNullOrEmpty(idB) && idA != "EXTERIOR" && rA != null) { idB = idA; idA = "EXTERIOR"; }
-                if (string.IsNullOrEmpty(idA) || string.IsNullOrEmpty(idB)) continue;
-                ArchWallSegment bestSeg = FindLongestSharedWall(segments, idA == "EXTERIOR" ? "" : idA, idB, idA == "EXTERIOR", entranceSide);
-                tryAddDoorOnSegment(bestSeg, idA, idB, dw, openPass);
+                if (string.IsNullOrEmpty(idA) || string.IsNullOrEmpty(idB) || string.Equals(idA, idB, StringComparison.OrdinalIgnoreCase)) continue;
+                ArchWallSegment bestSeg = (idA == "EXTERIOR" && !string.IsNullOrEmpty(doorSide))
+                    ? (FindLongestExteriorWallOnSide(segments, idB, doorSide) ?? FindLongestSharedWall(segments, "", idB, true, doorSide))
+                    : FindLongestSharedWall(segments, idA == "EXTERIOR" ? "" : idA, idB, idA == "EXTERIOR", doorSide);
+                if (tryAddDoorOnSegment(bestSeg, idA, idB, dw, openPass) && idA == "EXTERIOR")
+                    hasExplicitExteriorDoor = true;
             }
 
-            // 2. Place Main Entrance on entranceSide into Reception / Lobby / Living
+            // 2. Place Main Entrance on entranceSide into Reception / Lobby / Living (unless explicit_doors already provided EXTERIOR entry)
             ArchRoomSpec entryRoom = null;
-            for (int i = 0; i < rooms.Count; i++)
+            if (hasExplicitExteriorDoor)
             {
-                if (rooms[i].Category == "reception" || rooms[i].Category == "lobby")
+                for (int di = 0; di < doorList.Count; di++)
                 {
-                    if (FindLongestExteriorWallOnSide(segments, rooms[i].Id, entranceSide) != null)
+                    if (doorList[di].RoomA == "EXTERIOR" && roomById.ContainsKey(doorList[di].RoomB))
                     {
-                        entryRoom = rooms[i];
+                        entryRoom = roomById[doorList[di].RoomB];
+                        break;
+                    }
+                }
+            }
+            for (int i = 0; entryRoom == null && i < uniqueRooms.Count; i++)
+            {
+                if (uniqueRooms[i].Category == "reception" || uniqueRooms[i].Category == "lobby")
+                {
+                    if (FindLongestExteriorWallOnSide(segments, uniqueRooms[i].Id, entranceSide) != null)
+                    {
+                        entryRoom = uniqueRooms[i];
                         break;
                     }
                 }
             }
             if (entryRoom == null)
             {
-                for (int i = 0; i < rooms.Count; i++)
+                for (int i = 0; i < uniqueRooms.Count; i++)
                 {
-                    if (FindLongestExteriorWallOnSide(segments, rooms[i].Id, entranceSide) != null && !IsPrivateTerminalCategory(rooms[i].Category))
+                    if (FindLongestExteriorWallOnSide(segments, uniqueRooms[i].Id, entranceSide) != null && !IsPrivateTerminalCategory(uniqueRooms[i].Category))
                     {
-                        entryRoom = rooms[i];
+                        entryRoom = uniqueRooms[i];
                         break;
                     }
                 }
             }
-            if (entryRoom == null && rooms.Count > 0) entryRoom = rooms[0];
+            if (entryRoom == null && uniqueRooms.Count > 0) entryRoom = uniqueRooms[0];
 
-            if (entryRoom != null && !linkedPairs.Contains(edgeKey("EXTERIOR", entryRoom.Id)))
+            if (!hasExplicitExteriorDoor && entryRoom != null && !linkedPairs.Contains(edgeKey("EXTERIOR", entryRoom.Id)))
             {
                 ArchWallSegment entSeg = FindLongestExteriorWallOnSide(segments, entryRoom.Id, entranceSide)
                                       ?? FindLongestSharedWall(segments, "", entryRoom.Id, true, entranceSide);
-                if (!tryAddDoorOnSegment(entSeg, "EXTERIOR", entryRoom.Id, 1.20, false))
-                    connectivityErrors.Add("تعذر إيجاد جدار خارجي مناسب لفتح المدخل الرئيسي في '" + entryRoom.Name + "'.");
+                double entW = defaultDoorW ?? 1.20;
+                if (!tryAddDoorOnSegment(entSeg, "EXTERIOR", entryRoom.Id, entW, false))
+                {
+                    string errTxt = "تعذر إيجاد جدار خارجي مناسب لفتح المدخل الرئيسي في '" + entryRoom.Name + "'.";
+                    if (sketchMode) codeWarnings.Add(errTxt);
+                    else connectivityErrors.Add(errTxt);
+                }
             }
 
             // 3. Connect all circulation spaces (reception, living, corridor, lobby) into one backbone graph
@@ -1502,26 +1870,28 @@ namespace AIEngineer.AutoCAD
                 {
                     if (!linkedPairs.Contains(edgeKey(rNeg.Id, rPos.Id)))
                     {
-                        double passW = Math.Min(2.00, Math.Max(1.20, (seg.EndCoord - seg.StartCoord) - tWall - 0.40));
-                        tryAddDoorOnSegment(seg, rNeg.Id, rPos.Id, passW, true);
+                        double passW = (sketchMode && defaultDoorW.HasValue)
+                            ? defaultDoorW.Value
+                            : Math.Min(2.00, Math.Max(1.20, (seg.EndCoord - seg.StartCoord) - tWall - 0.40));
+                        tryAddDoorOnSegment(seg, rNeg.Id, rPos.Id, passW, !sketchMode);
                     }
                 }
             }
 
             bool hasCorridorOrLiving = false;
-            for (int i = 0; i < rooms.Count; i++)
+            for (int i = 0; i < uniqueRooms.Count; i++)
             {
-                if (rooms[i].Category == "corridor" || rooms[i].Category == "living")
+                if (uniqueRooms[i].Category == "corridor" || uniqueRooms[i].Category == "living")
                 {
                     hasCorridorOrLiving = true;
                     break;
                 }
             }
 
-            // 4. Connect non-circulation rooms STRICTLY to circulation spaces (or master bedroom for ensuite/dressing)
-            for (int i = 0; i < rooms.Count; i++)
+            // 4. Connect non-circulation rooms STRICTLY to circulation spaces (or relaxed adjacent wall in sketchMode)
+            for (int i = 0; i < uniqueRooms.Count; i++)
             {
-                ArchRoomSpec rm = rooms[i];
+                ArchRoomSpec rm = uniqueRooms[i];
                 if (IsCirculationCategory(rm.Category)) continue;
                 if (rm.ConnectedTo.Count > 0) continue;
 
@@ -1544,6 +1914,7 @@ namespace AIEngineer.AutoCAD
                 });
 
                 bool connected = false;
+                double dw = defaultDoorW ?? DefaultDoorWidthForCategory(rm.Category);
                 for (int s = 0; s < adjSegs.Count; s++)
                 {
                     ArchWallSegment seg = adjSegs[s];
@@ -1551,15 +1922,33 @@ namespace AIEngineer.AutoCAD
                     ArchRoomSpec other = roomById.ContainsKey(otherId) ? roomById[otherId] : null;
                     if (other == null) continue;
                     if (ScoreDoorNeighbor(rm, other, hasCorridorOrLiving) < 0) continue;
-                    if (tryAddDoorOnSegment(seg, other.Id, rm.Id, DefaultDoorWidthForCategory(rm.Category), false))
+                    if (tryAddDoorOnSegment(seg, other.Id, rm.Id, dw, false))
                     {
                         connected = true;
                         break;
                     }
                 }
+                if (!connected && sketchMode)
+                {
+                    for (int s = 0; s < adjSegs.Count; s++)
+                    {
+                        ArchWallSegment seg = adjSegs[s];
+                        string otherId = (seg.RoomNeg == rm.Id) ? seg.RoomPos : seg.RoomNeg;
+                        ArchRoomSpec other = roomById.ContainsKey(otherId) ? roomById[otherId] : null;
+                        if (other == null) continue;
+                        if (tryAddDoorOnSegment(seg, other.Id, rm.Id, dw, false))
+                        {
+                            connected = true;
+                            codeWarnings.Add("ملاحظة كروكي: تم فتح باب '" + rm.Name + "' عبر '" + other.Name + "' حسب تقسيم الكروكي المرفق.");
+                            break;
+                        }
+                    }
+                }
                 if (!connected)
                 {
-                    connectivityErrors.Add("الغرفة/الفراغ '" + rm.Name + "' معزولة تماماً عن الصالة المشتركة أو الممر (تحتاج لممر توزيع مجاور حتى لا يتم الدخول إليها من داخل غرفة أخرى).");
+                    string errTxt = "الغرفة/الفراغ '" + rm.Name + "' معزولة تماماً عن الصالة المشتركة أو الممر (تحتاج لممر توزيع مجاور حتى لا يتم الدخول إليها من داخل غرفة أخرى).";
+                    if (sketchMode) codeWarnings.Add(errTxt);
+                    else connectivityErrors.Add(errTxt);
                 }
             }
 
@@ -1583,7 +1972,7 @@ namespace AIEngineer.AutoCAD
                     if (nxtId == "EXTERIOR" || visited.Contains(nxtId)) continue;
                     ArchRoomSpec nxtRm = roomById.ContainsKey(nxtId) ? roomById[nxtId] : null;
                     if (nxtRm == null) continue;
-                    if (IsPrivateTerminalCategory(curRm.Category))
+                    if (!sketchMode && IsPrivateTerminalCategory(curRm.Category))
                     {
                         bool allowedMasterChild = (curRm.Category == "master_bedroom") &&
                                                   (nxtRm.Category == "ensuite" || nxtRm.Category == "dressing");
@@ -1593,18 +1982,20 @@ namespace AIEngineer.AutoCAD
                     q.Enqueue(nxtId);
                 }
             }
-            for (int i = 0; i < rooms.Count; i++)
+            for (int i = 0; i < uniqueRooms.Count; i++)
             {
-                if (!visited.Contains(rooms[i].Id))
+                if (!visited.Contains(uniqueRooms[i].Id))
                 {
-                    connectivityErrors.Add("لا يوجد مسار وصول قانوني من المدخل الرئيسي إلى '" + rooms[i].Name + "' عبر الصالة/الممر.");
+                    string errTxt = "لا يوجد مسار وصول قانوني من المدخل الرئيسي إلى '" + uniqueRooms[i].Name + "' عبر الصالة/الممر.";
+                    if (sketchMode) codeWarnings.Add(errTxt);
+                    else connectivityErrors.Add(errTxt);
                 }
             }
 
             // 6. Exterior Windows & Egyptian Code 10% Ventilation Audit (sealed OR/Radiology/Nurse spaces rely on sterile HVAC)
-            for (int i = 0; i < rooms.Count; i++)
+            for (int i = 0; drawWindows && i < uniqueRooms.Count; i++)
             {
-                ArchRoomSpec rm = rooms[i];
+                ArchRoomSpec rm = uniqueRooms[i];
                 if (rm.Category == "corridor" || rm.Category == "lobby" || rm.Category == "dressing" || rm.Category == "storage" ||
                     rm.Category == "operating_room" || rm.Category == "radiology" || rm.Category == "nurse_station")
                     continue;
