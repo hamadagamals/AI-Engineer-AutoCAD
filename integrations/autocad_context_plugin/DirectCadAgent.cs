@@ -159,7 +159,6 @@ namespace AIEngineer.AutoCAD
                 cfg.Provider = envProvider.ToLowerInvariant();
 
             if (string.IsNullOrWhiteSpace(cfg.GeminiModel) ||
-                string.Equals(cfg.GeminiModel, "gemini-2.5-flash", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(cfg.GeminiModel, "gemini-2.5-flash-lite", StringComparison.OrdinalIgnoreCase))
             {
                 cfg.GeminiModel = "gemini-3.5-flash";
@@ -286,11 +285,11 @@ namespace AIEngineer.AutoCAD
                 return new string[]
                 {
                     "gemini-3.5-flash",
-                    "gemini-3.8-flash",
+                    "gemini-2.5-flash",
+                    "gemini-3.1-pro-preview",
                     "gemini-3.5-flash-lite",
                     "gemini-3.1-flash-lite-preview",
-                    "gemini-flash-lite-latest",
-                    "gemini-3.1-pro-preview"
+                    "gemini-flash-lite-latest"
                 };
             }
             if (provider == ProviderClaude)
@@ -648,10 +647,10 @@ namespace AIEngineer.AutoCAD
             {
                 effectiveUserMessage = (userMessage ?? "") +
                     "\n\n[ATTACHED ARCHITECTURAL SKETCH IMAGE ('كروكي') — STRICT VERBATIM TRACE MODE]:\n" +
-                    "1. Read EVERY written dimension in meters, outer wing/step/L-shape, wall lines, room divisions, and door arc/symbol carefully from the image.\n" +
-                    "2. Call `design_architectural_floorplan` with `sketch_mode: true`, exact `wall_thickness_m` (e.g. 0.20), `door_width_m` (e.g. 1.0 if requested), `coordinate_mode: \"centerline\"` (if dimensions are center-to-center/touching like 2m+3m=5m and 5m+5m=10m), explicit `rooms` (use `vertices_m: [[x,y],...]` for any L-shaped/stepped space, or `x_m, y_m, width_m, depth_m` for rectangles), and `explicit_doors` (`from`, `to`, `side`, `width_m`).\n" +
-                    "3. STRICTLY FORBIDDEN: NEVER set `auto_layout: true`, NEVER invent extra rooms (`المطبخ/الاستقبال/الحديقة`) or square templates not visible in the sketch, and NEVER run `lighting_design_engine` or `design_electrical_floorplan` unless the engineer explicitly asked for lighting or electrical in this message!\n" +
-                    "4. After `design_architectural_floorplan` succeeds, call `capture_visual_view(scope: \"extents\")` to compare your CAD drawing side-by-side against the attached sketch!";
+                    "STEP 1 — READ & CLOSE PERIMETER MATH FIRST: Trace the outer boundary clockwise starting from bottom-left (0, 0). Sum the West total height vs East stacked heights + horizontal steps (e.g., if left wall shows 10m lower + 4m upper = 14m total depth, keep total depth ~14m; if lower right has two 3m x 5m rooms beside a 2m x 10m left corridor, bottom width = 2+3 = 5m!). Read EVERY step/notch/L-shape, door arc (`width_m`), and wall thickness carefully.\n" +
+                    "STEP 2 — BUILD WITH EXACT SHAPE & COORDS: Call `design_architectural_floorplan` with `sketch_mode: true`, exact `wall_thickness_m` (e.g. 0.20), `door_width_m` (e.g. 1.0), `coordinate_mode: \"centerline\"`, explicit `rooms` (use `vertices_m: [[x,y],...]` for any L-shaped/stepped wing so its stepped recess matches verbatim, and `[x_m, y_m, width_m, depth_m]` for rectangular rooms), and `explicit_doors` (`from`, `to`, `side`, `width_m`).\n" +
+                    "STEP 3 — FORBIDDEN: NEVER set `auto_layout: true`, NEVER invent extra rooms (`المطبخ/الاستقبال/الحديقة`) or square boxes not visible in the sketch, and NEVER run `lighting_design_engine` or `design_electrical_floorplan` unless explicitly requested!\n" +
+                    "STEP 4 — MANDATORY GEOMETRIC + VISUAL SELF-AUDIT: After `design_architectural_floorplan`, call `capture_visual_view(scope: \"extents\")` and compare `total_width_m`, `total_depth_m`, every exterior wing step, and every room `net_width_m x net_depth_m` against the handwritten sketch. If ANY dimension, L-step, or room shape differs from the sketch (e.g. drawing a square instead of a tall L-shaped wing, or 5m width instead of 3m!), DO NOT say it matches — immediately fix `rooms[]` and rebuild (`replace_existing: true`)!";
             }
             bool shouldPreCapture = string.IsNullOrEmpty(initialImageB64) && (attachVisualCapture || UserRequestsVisualInspection(userMessage));
 
@@ -1386,16 +1385,26 @@ namespace AIEngineer.AutoCAD
 
         // ==================== Gemini Native Loop (generateContent + Failover) ====================
 
-        private static List<string> BuildGeminiCandidates(string primaryModel)
+        private static List<string> BuildGeminiCandidates(string primaryModel, bool prioritizeVisionAccuracy)
         {
             List<string> list = new List<string>();
             if (!string.IsNullOrWhiteSpace(primaryModel)) list.Add(primaryModel.Trim());
-            string[] fallbacks = new string[]
-            {
-                "gemini-3.5-flash-lite",
-                "gemini-3.1-flash-lite-preview",
-                "gemini-flash-lite-latest"
-            };
+            string[] fallbacks = prioritizeVisionAccuracy
+                ? new string[]
+                {
+                    "gemini-2.5-flash",
+                    "gemini-3.1-pro-preview",
+                    "gemini-3.5-flash-lite",
+                    "gemini-3.1-flash-lite-preview",
+                    "gemini-flash-lite-latest"
+                }
+                : new string[]
+                {
+                    "gemini-2.5-flash",
+                    "gemini-3.5-flash-lite",
+                    "gemini-3.1-flash-lite-preview",
+                    "gemini-flash-lite-latest"
+                };
             foreach (string fb in fallbacks)
             {
                 bool exists = false;
@@ -1426,7 +1435,7 @@ namespace AIEngineer.AutoCAD
         {
             actualModelUsed = primaryModel;
             fallbackNotice = null;
-            List<string> modelCandidates = BuildGeminiCandidates(primaryModel);
+            List<string> modelCandidates = BuildGeminiCandidates(primaryModel, !string.IsNullOrEmpty(initialImageB64));
 
             List<object> toolDecls = new List<object>();
             foreach (Dictionary<string, object> spec in SelectRelevantToolSpecs(userMessage))

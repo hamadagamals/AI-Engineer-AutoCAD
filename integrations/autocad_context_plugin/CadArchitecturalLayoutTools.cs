@@ -961,19 +961,51 @@ namespace AIEngineer.AutoCAD
                         createdIds.Add(gMt.ObjectId);
                     }
 
-                    // 5. Outer Overall Dimensions on A-DIM
+                    // 5. Outer Overall + Sketch Per-Segment Dimensions on A-DIM
                     if (drawDims)
                     {
+                        double overallOff = sketchMode ? 1.15 : 0.90;
                         AddArchDimension(db, ms, tr, lDim, unitsPerM,
                             new Point3d(originX * unitsPerM, (originY + totalD) * unitsPerM, 0),
                             new Point3d((originX + totalW) * unitsPerM, (originY + totalD) * unitsPerM, 0),
-                            new Point3d((originX + totalW * 0.5) * unitsPerM, (originY + totalD + 0.90) * unitsPerM, 0),
+                            new Point3d((originX + totalW * 0.5) * unitsPerM, (originY + totalD + overallOff) * unitsPerM, 0),
                             totalW.ToString("0.00", CultureInfo.InvariantCulture) + " m", createdIds);
                         AddArchDimension(db, ms, tr, lDim, unitsPerM,
                             new Point3d((originX + totalW) * unitsPerM, originY * unitsPerM, 0),
                             new Point3d((originX + totalW) * unitsPerM, (originY + totalD) * unitsPerM, 0),
-                            new Point3d((originX + totalW + 0.90) * unitsPerM, (originY + totalD * 0.5) * unitsPerM, 0),
+                            new Point3d((originX + totalW + overallOff) * unitsPerM, (originY + totalD * 0.5) * unitsPerM, 0),
                             totalD.ToString("0.00", CultureInfo.InvariantCulture) + " m", createdIds);
+
+                        if (sketchMode)
+                        {
+                            double segOff = 0.50;
+                            for (int si = 0; si < wallSegments.Count; si++)
+                            {
+                                ArchWallSegment ws = wallSegments[si];
+                                if (!ws.IsExterior) continue;
+                                double segLen = ws.EndCoord - ws.StartCoord;
+                                if (segLen < 0.85) continue;
+                                string lbl = segLen.ToString("0.00", CultureInfo.InvariantCulture) + " m";
+                                if (ws.IsHorizontal)
+                                {
+                                    double dir = string.IsNullOrEmpty(ws.RoomNeg) ? -1.0 : 1.0;
+                                    AddArchDimension(db, ms, tr, lDim, unitsPerM,
+                                        new Point3d(ws.StartCoord * unitsPerM, ws.CenterCoord * unitsPerM, 0),
+                                        new Point3d(ws.EndCoord * unitsPerM, ws.CenterCoord * unitsPerM, 0),
+                                        new Point3d(((ws.StartCoord + ws.EndCoord) * 0.5) * unitsPerM, (ws.CenterCoord + dir * segOff) * unitsPerM, 0),
+                                        lbl, createdIds);
+                                }
+                                else
+                                {
+                                    double dir = string.IsNullOrEmpty(ws.RoomNeg) ? -1.0 : 1.0;
+                                    AddArchDimension(db, ms, tr, lDim, unitsPerM,
+                                        new Point3d(ws.CenterCoord * unitsPerM, ws.StartCoord * unitsPerM, 0),
+                                        new Point3d(ws.CenterCoord * unitsPerM, ws.EndCoord * unitsPerM, 0),
+                                        new Point3d((ws.CenterCoord + dir * segOff) * unitsPerM, ((ws.StartCoord + ws.EndCoord) * 0.5) * unitsPerM, 0),
+                                        lbl, createdIds);
+                                }
+                            }
+                        }
                     }
 
                     foreach (ObjectId cid in createdIds)
