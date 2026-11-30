@@ -2935,14 +2935,76 @@ namespace AIEngineer.AutoCAD
                    (rawR.Contains(rawC) || rawC.Contains(rawR));
         }
 
+        private static byte[] ReadStreamBounded(Stream src, int maxBytes)
+        {
+            if (src == null) return new byte[0];
+            byte[] buf = new byte[8192];
+            int n;
+            if (maxBytes <= 0)
+            {
+                while ((n = src.Read(buf, 0, buf.Length)) > 0) { }
+                return new byte[0];
+            }
+            using (MemoryStream ms = new MemoryStream())
+            {
+                int total = 0;
+                while ((n = src.Read(buf, 0, buf.Length)) > 0)
+                {
+                    if (total < maxBytes)
+                    {
+                        int take = Math.Min(n, maxBytes - total);
+                        ms.Write(buf, 0, take);
+                        total += take;
+                    }
+                }
+                return ms.ToArray();
+            }
+        }
+
+        private static int ParseHexNibble(char ch)
+        {
+            if (ch >= '0' && ch <= '9') return ch - '0';
+            if (ch >= 'a' && ch <= 'f') return 10 + (ch - 'a');
+            if (ch >= 'A' && ch <= 'F') return 10 + (ch - 'A');
+            return -1;
+        }
+
+        private static string DecodePdfHexString(string hex)
+        {
+            if (string.IsNullOrEmpty(hex)) return "";
+            List<int> nibbles = new List<int>(hex.Length);
+            for (int i = 0; i < hex.Length; i++)
+            {
+                int v = ParseHexNibble(hex[i]);
+                if (v >= 0) nibbles.Add(v);
+            }
+            if (nibbles.Count == 0) return "";
+            if ((nibbles.Count % 2) != 0) nibbles.Add(0);
+            byte[] bytes = new byte[nibbles.Count / 2];
+            for (int i = 0; i < bytes.Length; i++)
+                bytes[i] = (byte)((nibbles[i * 2] << 4) | nibbles[i * 2 + 1]);
+            if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+                return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+            return Encoding.GetEncoding(28591).GetString(bytes);
+        }
+
         private static string ExtractPdfTextManaged(string pdfPath)
         {
+            if (string.IsNullOrWhiteSpace(pdfPath) || !File.Exists(pdfPath)) return "";
+            const long MaxPdfFileBytes = 32L * 1024L * 1024L;
+            const int MaxInflatedStreamBytes = 8 * 1024 * 1024;
+            try
+            {
+                if (new FileInfo(pdfPath).Length > MaxPdfFileBytes) return "";
+            }
+            catch { return ""; }
+
             byte[] bytes = File.ReadAllBytes(pdfPath);
             string latin1 = Encoding.GetEncoding(28591).GetString(bytes);
             StringBuilder outText = new StringBuilder();
             Regex rxStream = new Regex(@"stream\r?\n(.*?)\r?\nendstream", RegexOptions.Singleline);
-            Regex rxTj = new Regex(@"\(([^\(\)\\]*(?:\\.[^\(\)\\]*)*)\)\s*Tj|\[(.*?)\]\s*TJ", RegexOptions.Singleline);
-            Regex rxPart = new Regex(@"\(([^\(\)\\]*(?:\\.[^\(\)\\]*)*)\)");
+            Regex rxTj = new Regex(@"\(([^\(\)\\]*(?:\\.[^\(\)\\]*)*)\)\s*Tj|<([0-9A-Fa-f\s]+)>\s*Tj|\[(.*?)\]\s*TJ", RegexOptions.Singleline);
+            Regex rxPart = new Regex(@"\(([^\(\)\\]*(?:\\.[^\(\)\\]*)*)\)|<([0-9A-Fa-f\s]+)>", RegexOptions.Singleline);
 
             MatchCollection streams = rxStream.Matches(latin1);
             for (int si = 0; si < streams.Count; si++)
@@ -2957,10 +3019,9 @@ namespace AIEngineer.AutoCAD
                     {
                         using (MemoryStream msIn = new MemoryStream(rawChunk, 2, rawChunk.Length - 2))
                         using (System.IO.Compression.DeflateStream ds = new System.IO.Compression.DeflateStream(msIn, System.IO.Compression.CompressionMode.Decompress))
-                        using (MemoryStream msOut = new MemoryStream())
                         {
-                            ds.CopyTo(msOut);
-                            decoded = Encoding.GetEncoding(28591).GetString(msOut.ToArray());
+                            byte[] inflated = ReadStreamBounded(ds, MaxInflatedStreamBytes);
+                            decoded = Encoding.GetEncoding(28591).GetString(inflated);
                         }
                     }
                 }
@@ -2975,10 +3036,20 @@ namespace AIEngineer.AutoCAD
                     }
                     else if (tjs[ti].Groups[2].Success)
                     {
+                        string hexDecoded = DecodePdfHexString(tjs[ti].Groups[2].Value);
+                        if (!string.IsNullOrEmpty(hexDecoded)) outText.AppendLine(hexDecoded);
+                    }
+                    else if (tjs[ti].Groups[3].Success)
+                    {
                         StringBuilder line = new StringBuilder();
-                        MatchCollection parts = rxPart.Matches(tjs[ti].Groups[2].Value);
+                        MatchCollection parts = rxPart.Matches(tjs[ti].Groups[3].Value);
                         for (int pi = 0; pi < parts.Count; pi++)
-                            line.Append(parts[pi].Groups[1].Value.Replace("\\(", "(").Replace("\\)", ")").Replace("\\\\", "\\"));
+                        {
+                            if (parts[pi].Groups[1].Success)
+                                line.Append(parts[pi].Groups[1].Value.Replace("\\(", "(").Replace("\\)", ")").Replace("\\\\", "\\"));
+                            else if (parts[pi].Groups[2].Success)
+                                line.Append(DecodePdfHexString(parts[pi].Groups[2].Value));
+                        }
                         if (line.Length > 0) outText.AppendLine(line.ToString());
                     }
                 }
@@ -2988,16 +3059,56 @@ namespace AIEngineer.AutoCAD
 
         private static string ExtractPdfTextFromFile(string pdfPath)
         {
-            // Try Python pdfplumber / PyPDF2 first (supports CID ToUnicode tables exported by DIALux evo PDF reports)
+            if (string.IsNullOrWhiteSpace(pdfPath) || !File.Exists(pdfPath)) return "";
+            const long MaxPdfFileBytes = 32L * 1024L * 1024L;
+            const int MaxPythonOutBytes = 8 * 1024 * 1024;
             try
             {
+                if (new FileInfo(pdfPath).Length > MaxPdfFileBytes) return "";
+            }
+            catch { return ""; }
+
+            // Try Python pdfplumber / pypdf / PyPDF2 / PyMuPDF (fitz) first (supports CID ToUnicode tables exported by DIALux evo PDF reports)
+            try
+            {
+                string pyCode =
+                    "import os,sys\n" +
+                    "p=os.environ['AIENG_PDF_PATH']\n" +
+                    "txt=''\n" +
+                    "def _try():\n" +
+                    " global txt\n" +
+                    " try:\n" +
+                    "  import pdfplumber\n" +
+                    "  with pdfplumber.open(p) as pdf:\n" +
+                    "   txt='\\n'.join([(pg.extract_text() or '') for pg in pdf.pages])\n" +
+                    "  return True\n" +
+                    " except Exception:\n" +
+                    "  pass\n" +
+                    " for mod in ('pypdf','PyPDF2'):\n" +
+                    "  try:\n" +
+                    "   m=__import__(mod)\n" +
+                    "   r=m.PdfReader(p)\n" +
+                    "   txt='\\n'.join([(pg.extract_text() or '') for pg in r.pages])\n" +
+                    "   return True\n" +
+                    "  except Exception:\n" +
+                    "   pass\n" +
+                    " try:\n" +
+                    "  import fitz\n" +
+                    "  with fitz.open(p) as doc:\n" +
+                    "   txt='\\n'.join([(pg.get_text() or '') for pg in doc])\n" +
+                    "  return True\n" +
+                    " except Exception:\n" +
+                    "  pass\n" +
+                    " return False\n" +
+                    "if _try() and txt:\n" +
+                    " sys.stdout.buffer.write(txt.encode('utf-8'))\n" +
+                    "else:\n" +
+                    " sys.exit(1)\n";
+
                 System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo
                 {
                     FileName = "python",
-                    Arguments = "-c \"import os,sys; p=os.environ['AIENG_PDF_PATH']; txt='';\n" +
-                                "try:\n import pdfplumber\n with pdfplumber.open(p) as pdf: txt='\\n'.join([(pg.extract_text() or '') for pg in pdf.pages])\n" +
-                                "except Exception:\n import PyPDF2\n r=PyPDF2.PdfReader(p); txt='\\n'.join([(pg.extract_text() or '') for pg in r.pages])\n" +
-                                "sys.stdout.buffer.write(txt.encode('utf-8'))\"",
+                    Arguments = "-c \"" + pyCode + "\"",
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -3008,13 +3119,37 @@ namespace AIEngineer.AutoCAD
                 {
                     if (proc != null)
                     {
-                        using (MemoryStream ms = new MemoryStream())
+                        byte[] outBytes = null;
+                        System.Threading.Thread tOut = new System.Threading.Thread(delegate()
                         {
-                            proc.StandardOutput.BaseStream.CopyTo(ms);
-                            proc.WaitForExit(15000);
-                            if (proc.ExitCode == 0 && ms.Length > 0)
+                            try { outBytes = ReadStreamBounded(proc.StandardOutput.BaseStream, MaxPythonOutBytes); }
+                            catch { }
+                        });
+                        tOut.IsBackground = true;
+                        System.Threading.Thread tErr = new System.Threading.Thread(delegate()
+                        {
+                            try { ReadStreamBounded(proc.StandardError.BaseStream, 0); }
+                            catch { }
+                        });
+                        tErr.IsBackground = true;
+                        tOut.Start();
+                        tErr.Start();
+
+                        bool exited = proc.WaitForExit(15000);
+                        if (!exited)
+                        {
+                            try { proc.Kill(); } catch { }
+                            try { proc.WaitForExit(2000); } catch { }
+                            try { tOut.Join(1000); } catch { }
+                            try { tErr.Join(1000); } catch { }
+                        }
+                        else
+                        {
+                            try { tOut.Join(2000); } catch { }
+                            try { tErr.Join(1000); } catch { }
+                            if (proc.ExitCode == 0 && outBytes != null && outBytes.Length > 0)
                             {
-                                string pyTxt = Encoding.UTF8.GetString(ms.ToArray());
+                                string pyTxt = Encoding.UTF8.GetString(outBytes);
                                 if (!string.IsNullOrWhiteSpace(pyTxt)) return pyTxt;
                             }
                         }
@@ -3130,6 +3265,12 @@ namespace AIEngineer.AutoCAD
             detectedFormat = "none";
             List<DialuxMeasuredRoomResult> list = new List<DialuxMeasuredRoomResult>();
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return list;
+            const long MaxReportFileBytes = 32L * 1024L * 1024L;
+            try
+            {
+                if (new FileInfo(path).Length > MaxReportFileBytes) return list;
+            }
+            catch { return list; }
 
             string ext = (Path.GetExtension(path) ?? "").Trim().ToLowerInvariant();
             if (ext == ".pdf")
@@ -3147,7 +3288,24 @@ namespace AIEngineer.AutoCAD
             {
                 detectedFormat = "xml";
                 System.Xml.XmlDocument xmlDoc = new System.Xml.XmlDocument();
-                xmlDoc.LoadXml(rawText);
+                xmlDoc.XmlResolver = null;
+                System.Xml.XmlReaderSettings xSettings = new System.Xml.XmlReaderSettings();
+                xSettings.DtdProcessing = System.Xml.DtdProcessing.Prohibit;
+                xSettings.XmlResolver = null;
+                xSettings.MaxCharactersFromEntities = 1024;
+                xSettings.MaxCharactersInDocument = 16 * 1024 * 1024;
+                try
+                {
+                    using (StringReader sr = new StringReader(rawText))
+                    using (System.Xml.XmlReader xr = System.Xml.XmlReader.Create(sr, xSettings))
+                    {
+                        xmlDoc.Load(xr);
+                    }
+                }
+                catch (System.Xml.XmlException)
+                {
+                    return list;
+                }
                 System.Xml.XmlNodeList nodes = xmlDoc.SelectNodes("//*");
                 if (nodes != null)
                 {
@@ -3281,6 +3439,20 @@ namespace AIEngineer.AutoCAD
             ny = bestNy;
         }
 
+        private sealed class PendingDialuxRebalance
+        {
+            public RoomPolygonInfo Room;
+            public DialuxMeasuredRoomResult Measured;
+            public LightingStandardRule Rule;
+            public int OldCount;
+            public string CurBlock;
+            public PhotometricProfile BlockDefaults;
+            public int FinalCount;
+            public int Nx;
+            public int Ny;
+            public double EstCalibratedLm;
+        }
+
         private static Dictionary<string, object> RebalanceLightingFromDialux(Document doc, Dictionary<string, object> args)
         {
             if (args == null) args = new Dictionary<string, object>();
@@ -3379,6 +3551,7 @@ namespace AIEngineer.AutoCAD
             int roomsRebalanced = 0;
             int roomsPassed = 0;
             List<object> roomDetails = new List<object>();
+            List<PendingDialuxRebalance> pendingRebalance = new List<PendingDialuxRebalance>();
 
             for (int r = 0; r < rooms.Count; r++)
             {
@@ -3462,21 +3635,43 @@ namespace AIEngineer.AutoCAD
                 int finalCount = nx * ny;
 
                 // Estimate effective lumens per fixture observed in DIALux so table output reflects reality
-                double estCalibratedLm = Math.Max(400.0, Math.Round(blockDefaults.TotalLumens * (safeMeasLux / Math.Max(10.0, (oldCount * blockDefaults.TotalLumens * 0.50 / Math.Max(1.0, rm.AreaM2)))), 0));
-                if (estCalibratedLm > blockDefaults.TotalLumens * 1.15) estCalibratedLm = blockDefaults.TotalLumens;
+                double rawCalibratedLm = Math.Round(blockDefaults.TotalLumens * (safeMeasLux / Math.Max(10.0, (oldCount * blockDefaults.TotalLumens * 0.50 / Math.Max(1.0, rm.AreaM2)))), 0);
+                double minCalibratedLm = Math.Max(250.0, Math.Round(blockDefaults.TotalLumens * 0.35, 0));
+                double maxCalibratedLm = Math.Round(blockDefaults.TotalLumens * 1.15, 0);
+                double estCalibratedLm = Math.Max(minCalibratedLm, Math.Min(maxCalibratedLm, rawCalibratedLm));
 
+                pendingRebalance.Add(new PendingDialuxRebalance
+                {
+                    Room = rm,
+                    Measured = meas,
+                    Rule = rule,
+                    OldCount = oldCount,
+                    CurBlock = curBlock,
+                    BlockDefaults = blockDefaults,
+                    FinalCount = finalCount,
+                    Nx = nx,
+                    Ny = ny,
+                    EstCalibratedLm = estCalibratedLm
+                });
+            }
+
+            string priorUndoActionId = GetLastUndoActionId(doc);
+            for (int fi = 0; fi < pendingRebalance.Count; fi++)
+            {
+                PendingDialuxRebalance item = pendingRebalance[fi];
+                bool isLastRoom = (fi == pendingRebalance.Count - 1);
                 Dictionary<string, object> ltgArgs = new Dictionary<string, object>
                 {
-                    { "room_name", rm.Name },
+                    { "room_name", item.Room.Name },
                     { "standard", standard },
-                    { "block_name", curBlock },
-                    { "fixture_watts", blockDefaults.Watts },
-                    { "fixture_lumens", blockDefaults.TotalLumens },
-                    { "fixture_count", finalCount },
-                    { "grid_cols", nx },
-                    { "grid_rows", ny },
+                    { "block_name", item.CurBlock },
+                    { "fixture_watts", item.BlockDefaults.Watts },
+                    { "fixture_lumens", item.EstCalibratedLm },
+                    { "fixture_count", item.FinalCount },
+                    { "grid_cols", item.Nx },
+                    { "grid_rows", item.Ny },
                     { "balance_circuits", false },
-                    { "draw_table", true },
+                    { "draw_table", isLastRoom },
                     { "replace_existing", true },
                     { "zoom", false }
                 };
@@ -3484,22 +3679,32 @@ namespace AIEngineer.AutoCAD
                 if (ltgRes != null && ltgRes.ContainsKey("ok") && (ltgRes["ok"] is bool) && (bool)ltgRes["ok"])
                 {
                     roomsRebalanced++;
-                    double estNewDialuxLux = Math.Round(meas.MeasuredLux * ((double)finalCount / Math.Max(1, oldCount)), 1);
+                    double estNewDialuxLux = Math.Round(item.Measured.MeasuredLux * ((double)item.FinalCount / Math.Max(1, item.OldCount)), 1);
                     roomDetails.Add(new Dictionary<string, object>
                     {
-                        { "room_name", rm.Name },
-                        { "dialux_name", meas.RoomName },
-                        { "dialux_lux", Math.Round(meas.MeasuredLux, 1) },
-                        { "dialux_u0", meas.MeasuredU0 >= 0 ? Math.Round(meas.MeasuredU0, 2) : (object)null },
-                        { "target_lux", rule.TargetLux },
-                        { "old_count", oldCount },
-                        { "new_count", finalCount },
-                        { "new_grid", nx + "x" + ny },
+                        { "room_name", item.Room.Name },
+                        { "dialux_name", item.Measured.RoomName },
+                        { "dialux_lux", Math.Round(item.Measured.MeasuredLux, 1) },
+                        { "dialux_u0", item.Measured.MeasuredU0 >= 0 ? Math.Round(item.Measured.MeasuredU0, 2) : (object)null },
+                        { "target_lux", item.Rule.TargetLux },
+                        { "old_count", item.OldCount },
+                        { "new_count", item.FinalCount },
+                        { "new_grid", item.Nx + "x" + item.Ny },
+                        { "calibrated_fixture_lumens", item.EstCalibratedLm },
                         { "estimated_new_dialux_lux", estNewDialuxLux },
-                        { "luminaire", curBlock },
+                        { "luminaire", item.CurBlock },
                         { "status", "REBALANCED" }
                     });
                 }
+            }
+
+            if (roomsRebalanced > 0)
+            {
+                CoalesceRecentUndoEntries(
+                    doc,
+                    priorUndoActionId,
+                    "rebalance_lighting_from_dialux",
+                    "Rebalance Lighting from DIALux (" + roomsRebalanced.ToString(CultureInfo.InvariantCulture) + " rooms updated)");
             }
 
             Dictionary<string, object> res = new Dictionary<string, object>

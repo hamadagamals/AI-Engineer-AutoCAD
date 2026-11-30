@@ -1043,6 +1043,7 @@ namespace AIEngineer.AutoCAD
                 };
                 lock (s_lastCoordLock)
                 {
+                    EnsureDocDestroyedHook();
                     s_archPlanByDb[db.UnmanagedObject] = state;
                 }
 

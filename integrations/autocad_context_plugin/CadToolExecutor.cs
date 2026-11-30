@@ -156,9 +156,12 @@ namespace AIEngineer.AutoCAD
                     s_loadedSidecarForDb.Remove(key);
                     s_legendCatalogByDb.Remove(key);
                     s_legendLoadedForDb.Remove(key);
+                    s_legendAutoExtractedByDb.Remove(key);
+                    s_legendSuppressAutoExtractByDb.Remove(key);
                     s_legendLoadedMtimeByDb.Remove(key);
                     s_dialuxRoomPrefsByDb.Remove(key);
                     s_guidedInventoryByDb.Remove(key);
+                    s_archPlanByDb.Remove(key);
                 }
             }
             catch { }
@@ -187,6 +190,103 @@ namespace AIEngineer.AutoCAD
                 stack.Add(entry);
                 if (stack.Count > MaxUndoStepsPerDocument)
                     stack.RemoveRange(0, stack.Count - MaxUndoStepsPerDocument);
+            }
+        }
+
+        private static string GetLastUndoActionId(Document doc)
+        {
+            if (doc == null || doc.Database == null) return null;
+            IntPtr dbPtr = doc.Database.UnmanagedObject;
+            if (dbPtr == IntPtr.Zero) return null;
+            lock (_undoLock)
+            {
+                List<CadUndoEntry> stack;
+                if (!_undoStacks.TryGetValue(dbPtr, out stack) || stack == null || stack.Count == 0)
+                    return null;
+                return stack[stack.Count - 1].ActionId;
+            }
+        }
+
+        private static void CoalesceRecentUndoEntries(Document doc, string priorLastActionId, string toolName, string summary)
+        {
+            if (doc == null || doc.Database == null) return;
+            IntPtr dbPtr = doc.Database.UnmanagedObject;
+            if (dbPtr == IntPtr.Zero) return;
+            lock (_undoLock)
+            {
+                List<CadUndoEntry> stack;
+                if (!_undoStacks.TryGetValue(dbPtr, out stack) || stack == null || stack.Count == 0)
+                    return;
+
+                int startIdx = 0;
+                if (!string.IsNullOrEmpty(priorLastActionId))
+                {
+                    for (int i = stack.Count - 1; i >= 0; i--)
+                    {
+                        if (string.Equals(stack[i].ActionId, priorLastActionId, StringComparison.Ordinal))
+                        {
+                            startIdx = i + 1;
+                            break;
+                        }
+                    }
+                }
+                if (startIdx >= stack.Count) return;
+
+                if (startIdx == stack.Count - 1)
+                {
+                    stack[startIdx].ToolName = toolName;
+                    stack[startIdx].Summary = summary;
+                    return;
+                }
+
+                HashSet<ObjectId> createdInBatch = new HashSet<ObjectId>();
+                HashSet<ObjectId> transientIds = new HashSet<ObjectId>();
+                for (int i = startIdx; i < stack.Count; i++)
+                {
+                    CadUndoEntry sub = stack[i];
+                    if (sub == null) continue;
+                    for (int k = 0; k < sub.CreatedIds.Count; k++)
+                        createdInBatch.Add(sub.CreatedIds[k]);
+                    for (int k = 0; k < sub.ErasedIds.Count; k++)
+                    {
+                        ObjectId eid = sub.ErasedIds[k];
+                        if (createdInBatch.Contains(eid))
+                            transientIds.Add(eid);
+                    }
+                }
+
+                CadUndoEntry merged = new CadUndoEntry();
+                merged.ActionId = stack[stack.Count - 1].ActionId;
+                merged.ToolName = toolName;
+                merged.Summary = summary;
+                merged.TimestampUtc = DateTime.UtcNow;
+
+                for (int i = startIdx; i < stack.Count; i++)
+                {
+                    CadUndoEntry sub = stack[i];
+                    if (sub == null) continue;
+                    for (int k = 0; k < sub.CreatedIds.Count; k++)
+                    {
+                        if (!transientIds.Contains(sub.CreatedIds[k]))
+                            merged.CreatedIds.Add(sub.CreatedIds[k]);
+                    }
+                    for (int k = 0; k < sub.ErasedIds.Count; k++)
+                    {
+                        if (!transientIds.Contains(sub.ErasedIds[k]))
+                            merged.ErasedIds.Add(sub.ErasedIds[k]);
+                    }
+                    merged.ModifiedSnapshots.AddRange(sub.ModifiedSnapshots);
+                    merged.BlockRecordRenames.AddRange(sub.BlockRecordRenames);
+                    merged.CreatedBlockRecordIds.AddRange(sub.CreatedBlockRecordIds);
+                }
+
+                stack.RemoveRange(startIdx, stack.Count - startIdx);
+                if (merged.CreatedIds.Count > 0 || merged.ErasedIds.Count > 0 ||
+                    merged.ModifiedSnapshots.Count > 0 || merged.BlockRecordRenames.Count > 0 ||
+                    merged.CreatedBlockRecordIds.Count > 0)
+                {
+                    stack.Add(merged);
+                }
             }
         }
 

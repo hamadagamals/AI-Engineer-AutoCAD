@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-11-29 - Phase 8.1: Security, Subprocess Stability, Cache Lifecycle & Repo Integrity Audit Fixes
+
+- **PDF Subprocess Deadlock & Timeout Hardening (`integrations/autocad_context_plugin/CadLightingAndDialuxTools.cs`):**
+  - Updated `ExtractPdfTextFromFile` to drain `StandardOutput` and `StandardError` concurrently on background threads using `ReadStreamBounded` (8 MB stdout cap, continuous stderr discard), eliminating pipe-buffer deadlocks on verbose Python stderr output.
+  - Checked `proc.WaitForExit(15000)` return status explicitly, calling `proc.Kill()` on timeout before touching `ExitCode`, and expanded the Python library cascade to `pdfplumber -> pypdf -> PyPDF2 -> fitz` (PyMuPDF).
+  - Hardened `ExtractPdfTextManaged` with a 32 MB input cap, bounded 8 MB FlateDecode decompression, and `<HEX>` / UTF-16BE (`DecodePdfHexString`) PDF string support alongside `(literal)` text operators.
+- **XML XXE Prohibition in DIALux Report Parser (`integrations/autocad_context_plugin/CadLightingAndDialuxTools.cs`):**
+  - Secured `ParseDialuxReportFile` against XML External Entity (XXE) injection and entity-expansion attacks via `XmlDocument.XmlResolver = null` and `XmlReader.Create(..., XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null })`, failing closed on DTD payloads.
+- **Multi-Room DIALux Rebalance Efficiency, Calibration & Atomic Undo (`integrations/autocad_context_plugin/CadLightingAndDialuxTools.cs`, `CadToolExecutor.cs`):**
+  - Applied `estCalibratedLm` (bounded to `0.35x..1.15x` nominal luminaire flux) to `LightingDesignEngine` calls during `RebalanceLightingFromDialux`, batched `_AI_LIGHTING_TABLE` drawing so the CAD schedule table is rendered only once on the final updated room, and coalesced multi-room Undo entries into a single atomic `rebalance_lighting_from_dialux` step via `GetLastUndoActionId` / `CoalesceRecentUndoEntries`.
+- **Full Per-Database Cache Eviction (`CadToolExecutor.cs`, `CadArchitecturalLayoutTools.cs`, `CadProjectLegendDb.cs`, `CadGuidedInventoryTools.cs`):**
+  - Evicted `s_archPlanByDb`, `s_legendAutoExtractedByDb`, and `s_legendSuppressAutoExtractByDb` in `OnDocumentToBeDestroyed` (`24/24` static `IntPtr` DB caches covered) and ensured `EnsureDocDestroyedHook()` registration before writes.
+- **Regression Coverage & Manifest Sync (`package_manifest.json`, `tests/test_arch_mep_pipeline.py`, `tests/autocad_accore_harness/AcCoreRegressionVerifier.cs`):**
+  - Regenerated `package_manifest.json` per `core/package_manager.py` source rules (`data/switchgear_3d_catalog.json` kept, obsolete runtime `data/*.json` excluded, all current source files hashed).
+  - Extended `TEST17K` (`AcCoreRegressionVerifier.cs`) and `tests/test_arch_mep_pipeline.py` to verify XXE rejection, Undo coalescing, cache cleanup hooks, and manifest integrity.
+
+## 2026-11-28 - Phase 8: Anti-Hallucination Arch & MEP Floorplan Pipeline, School/Hospital Codes, DIALux 14.1 Rebalance & Hand-Sketch Geometry
+
+- **Parametric Architectural & MEP Pipeline (`CadArchitecturalLayoutTools.cs`, `CadMepDistributionTools.cs`, `CadLvCalculationsTools.cs`, `CadDistributionNetworkTools.cs`, `CadLightingAndDialuxTools.cs`, `PaletteCommands.cs`):**
+  - Added architectural space programming (`design_architectural_floorplan`), `sketch_mode` faithful rectilinear & L-shaped hand-sketch tracing (`vertices_m`), connected door/corridor gates, Egypt/IEC School (`300–500 lx`) & Hospital (`1000 lx` OR / IPS circuits) engineering rules, and automated lighting/power/LV MEP placement (`design_electrical_floorplan`).
+  - Added DIALux evo 14.1 UTF-8 No-BOM `.stf` / synthetic `.ies` / clean background `.dwg` export (`export_dialux_stf`) and automated CSV/XML/PDF DIALux report feedback rebalancing (`rebalance_lighting_from_dialux`), verified by `TEST17A`–`TEST17L` in `AcCoreRegressionVerifier.cs` (`45` direct CAD tools).
+
 ## 2026-11-25 - Phase 7.1.2: Exploded-Icon Legend Resolution & One-Time Auto-Legend Hydration
 
 - **Exploded-Icon Pass-2 Matching by Block Layer Signature (`integrations/autocad_context_plugin/CadProjectLegendDb.cs`, `tests/autocad_accore_harness/AcCoreRegressionVerifier.cs`):**

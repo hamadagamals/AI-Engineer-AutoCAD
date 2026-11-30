@@ -1492,6 +1492,7 @@ namespace AIEngineer.AutoCAD
 
                 lock (s_lastCoordLock)
                 {
+                    EnsureDocDestroyedHook();
                     s_guidedInventoryByDb[dbPtr] = session;
                 }
 
@@ -2225,6 +2226,7 @@ namespace AIEngineer.AutoCAD
                         MedianFixtureSpan = medSpan,
                         DrawingSpan = dwgSpan
                     };
+                    EnsureDocDestroyedHook();
                     s_guidedInventoryByDb[dbPtr] = curSession;
                 }
             }

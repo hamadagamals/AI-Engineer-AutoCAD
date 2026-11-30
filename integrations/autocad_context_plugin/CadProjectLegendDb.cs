@@ -3074,6 +3074,7 @@ namespace AIEngineer.AutoCAD
                     }
                     if (allFound) return;
                 }
+                EnsureDocDestroyedHook();
                 s_legendAutoExtractedByDb.Add(dbPtr);
             }
 
@@ -3148,6 +3149,7 @@ namespace AIEngineer.AutoCAD
                 {
                     lock (s_lastCoordLock)
                     {
+                        EnsureDocDestroyedHook();
                         EnsureProjectLegendDbLoadedLocked(doc, db);
                         s_legendCatalogByDb[dbPtr] = new Dictionary<string, ProjectLegendSpecItem>(StringComparer.OrdinalIgnoreCase);
                         s_legendSuppressAutoExtractByDb.Add(dbPtr);
@@ -3160,6 +3162,7 @@ namespace AIEngineer.AutoCAD
                     bool fromSel = (action == "extract_from_selection");
                     lock (s_lastCoordLock)
                     {
+                        EnsureDocDestroyedHook();
                         s_legendSuppressAutoExtractByDb.Remove(dbPtr);
                         s_legendAutoExtractedByDb.Add(dbPtr);
                     }

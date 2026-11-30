@@ -2631,6 +2631,14 @@ namespace AcCoreRegressionHarness
                     "Kitchen 3.60x3.21m (11.6 m2);253 lx;0.50\r\n",
                     System.Text.Encoding.UTF8);
 
+                Dictionary<string, object> histBefore17k = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "undo_last_action",
+                    new Dictionary<string, object> { { "action", "list_history" } }
+                });
+                string beforeTopId17k = "";
+                if (histBefore17k.ContainsKey("history") && histBefore17k["history"] is IList && ((IList)histBefore17k["history"]).Count > 0)
+                    beforeTopId17k = GetStrVal(((IList)histBefore17k["history"])[0] as Dictionary<string, object>, "action_id");
+
                 string stf17kOut = Path.Combine(Path.GetTempPath(), "ai_eng_rebal_17k_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".stf");
                 Dictionary<string, object> r17k = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
                     doc, "rebalance_lighting_from_dialux",
@@ -2668,6 +2676,16 @@ namespace AcCoreRegressionHarness
                             "Test 17K passing room should be kept untouched: " + jss.Serialize(dt));
                     }
                 }
+                Dictionary<string, object> histAfter17k = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "undo_last_action",
+                    new Dictionary<string, object> { { "action", "list_history" } }
+                });
+                IList histList17k = histAfter17k.ContainsKey("history") ? (histAfter17k["history"] as IList) : null;
+                AssertTrue(GetBoolVal(histAfter17k, "ok") && histList17k != null && histList17k.Count >= 1 &&
+                           GetStrVal(histList17k[0] as Dictionary<string, object>, "tool_name") == "rebalance_lighting_from_dialux" &&
+                           (string.IsNullOrEmpty(beforeTopId17k) || (histList17k.Count >= 2 && GetStrVal(histList17k[1] as Dictionary<string, object>, "action_id") == beforeTopId17k)),
+                    "Test 17K expected coalesced rebalance Undo entry: " + jss.Serialize(histAfter17k));
+
                 string dwg17k = GetStrVal(r17k, "dwg_background_path");
                 if (r17k.ContainsKey("ies_files") && r17k["ies_files"] is IList)
                     foreach (object ipObj in (IList)r17k["ies_files"]) { try { File.Delete(Convert.ToString(ipObj)); } catch { } }
@@ -2686,6 +2704,19 @@ namespace AcCoreRegressionHarness
                 try { if (File.Exists(xml17k)) File.Delete(xml17k); } catch { }
                 AssertTrue(GetBoolVal(r17kXml, "ok") && GetStrVal(r17kXml, "report_format") == "xml" && GetIntVal(r17kXml, "rooms_checked") == 1,
                     "Test 17K DIALux XML report parse failed: " + jss.Serialize(r17kXml));
+
+                // Verify XML XXE/DTD payload is rejected cleanly without erroring or reading local files
+                string xxe17k = Path.Combine(Path.GetTempPath(), "ai_eng_dialux_xxe_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".xml");
+                File.WriteAllText(xxe17k,
+                    "<!DOCTYPE foo [ <!ENTITY xxe SYSTEM \"file:///C:/Windows/win.ini\"> ]><DialuxResults><Room name=\"Kitchen\"><Eav>&xxe;</Eav></Room></DialuxResults>",
+                    System.Text.Encoding.UTF8);
+                Dictionary<string, object> r17kXxe = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "rebalance_lighting_from_dialux",
+                    new Dictionary<string, object> { { "report_path", xxe17k }, { "re_export_stf", false }, { "zoom", false } }
+                });
+                try { if (File.Exists(xxe17k)) File.Delete(xxe17k); } catch { }
+                AssertTrue(!GetBoolVal(r17kXxe, "ok"),
+                    "Test 17K expected XXE/DTD XML payload to be rejected: " + jss.Serialize(r17kXxe));
 
                 // Also test PDF report parser path end-to-end
                 string pdf17k = Path.Combine(Path.GetTempPath(), "ai_eng_dialux_17k_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".pdf");
@@ -2710,7 +2741,7 @@ namespace AcCoreRegressionHarness
                 try { if (File.Exists(pdf17k)) File.Delete(pdf17k); } catch { }
                 AssertTrue(GetBoolVal(r17kPdf, "ok") && GetStrVal(r17kPdf, "report_format") == "pdf" && GetIntVal(r17kPdf, "rooms_checked") >= 3,
                     "Test 17K DIALux PDF report parse failed: " + jss.Serialize(r17kPdf));
-                ed.WriteMessage("\nTEST17K=OK|CSV_XML_PDF_REBALANCE|REBAL=4|PASSED=3|STF_REEXPORTED\n");
+                ed.WriteMessage("\nTEST17K=OK|CSV_XML_PDF_REBALANCE|REBAL=4|PASSED=3|STF_REEXPORTED|XXE_BLOCKED|UNDO_COALESCED\n");
 
                 // TEST17L: Faithful L-Shaped Hand Sketch (كروكي) with touching centerline coords, vertices_m polygon & 1.0m doors
                 Dictionary<string, object> sketch17lArgs = new Dictionary<string, object>

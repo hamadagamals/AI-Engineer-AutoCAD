@@ -56,3 +56,62 @@ def test_arch_engine_has_auto_layout_and_agent_has_lighting_guard() -> None:
     assert "ReplyClaimsLightingExecution" in agent_cs
     assert '"auto_layout"' in agent_cs
     assert "STRICT VERBATIM TRACE MODE" in agent_cs
+
+
+def test_phase8_1_dialux_security_and_cache_eviction_guards() -> None:
+    import hashlib
+    import json
+
+    ltg_cs = (PLUGIN_DIR / "CadLightingAndDialuxTools.cs").read_text(encoding="utf-8")
+    for token in (
+        "DtdProcessing.Prohibit",
+        "XmlResolver = null",
+        "proc.Kill()",
+        "pypdf",
+        "fitz",
+        "ReadStreamBounded",
+        "CoalesceRecentUndoEntries",
+    ):
+        assert token in ltg_cs, f"Missing Phase 8.1 guard in CadLightingAndDialuxTools.cs: {token}"
+
+    executor_cs = (PLUGIN_DIR / "CadToolExecutor.cs").read_text(encoding="utf-8")
+    for token in (
+        "s_archPlanByDb.Remove(key)",
+        "s_legendAutoExtractedByDb.Remove(key)",
+        "s_legendSuppressAutoExtractByDb.Remove(key)",
+        "CoalesceRecentUndoEntries",
+    ):
+        assert token in executor_cs, f"Missing Phase 8.1 cache/undo guard in CadToolExecutor.cs: {token}"
+
+    for fname in (
+        "CadArchitecturalLayoutTools.cs",
+        "CadProjectLegendDb.cs",
+        "CadGuidedInventoryTools.cs",
+    ):
+        src = (PLUGIN_DIR / fname).read_text(encoding="utf-8")
+        assert "EnsureDocDestroyedHook()" in src, f"Missing EnsureDocDestroyedHook() in {fname}"
+
+    manifest = json.loads((ROOT / "package_manifest.json").read_text(encoding="utf-8"))
+    files = manifest["files"]
+    assert "SETUP-AI-ENGINEER.ps1" not in files
+    for runtime_name in (
+        "data/agent_state.json",
+        "data/approvals.json",
+        "data/developer_runs.json",
+        "data/drafting_runs.json",
+        "data/history.json",
+        "data/mission.json",
+        "data/settings.json",
+    ):
+        assert runtime_name not in files
+    assert "data/switchgear_3d_catalog.json" in files
+    assert "integrations/autocad_context_plugin/CadArchitecturalLayoutTools.cs" in files
+    for rel, expected_sha in files.items():
+        target = ROOT / rel
+        assert target.is_file(), f"Manifest file missing on disk: {rel}"
+        raw = target.read_bytes()
+        actual_sha = hashlib.sha256(raw).hexdigest()
+        lf_sha = hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
+        assert actual_sha == expected_sha or lf_sha == expected_sha, (
+            f"Manifest SHA-256 mismatch for {rel}"
+        )
