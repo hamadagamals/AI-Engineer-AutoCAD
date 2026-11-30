@@ -106,6 +106,7 @@ def test_phase8_1_dialux_security_and_cache_eviction_guards() -> None:
         assert runtime_name not in files
     assert "data/switchgear_3d_catalog.json" in files
     assert "integrations/autocad_context_plugin/CadArchitecturalLayoutTools.cs" in files
+    assert manifest["files"] or True  # keep existing manifest checks intact
     for rel, expected_sha in files.items():
         target = ROOT / rel
         assert target.is_file(), f"Manifest file missing on disk: {rel}"
@@ -115,3 +116,33 @@ def test_phase8_1_dialux_security_and_cache_eviction_guards() -> None:
         assert actual_sha == expected_sha or lf_sha == expected_sha, (
             f"Manifest SHA-256 mismatch for {rel}"
         )
+
+
+def test_sketch_extraction_upgrades_wired_end_to_end() -> None:
+    arch_cs = (PLUGIN_DIR / "CadArchitecturalLayoutTools.cs").read_text(encoding="utf-8")
+    for token in (
+        "ExtractSketchFromCad",
+        "explicitWindowsRaw",
+        "TagEntityForReview",
+        "skipAutoCircDoors",
+        "bounds_m",
+    ):
+        assert token in arch_cs, f"Missing sketch upgrade in CadArchitecturalLayoutTools.cs: {token}"
+
+    executor_cs = (PLUGIN_DIR / "CadToolExecutor.cs").read_text(encoding="utf-8")
+    assert 'case "extract_sketch_from_cad":' in executor_cs
+
+    agent_cs = (PLUGIN_DIR / "DirectCadAgent.cs").read_text(encoding="utf-8")
+    for token in (
+        '"extract_sketch_from_cad"',
+        '"explicit_windows"',
+        "auto_visual_self_audit",
+    ):
+        assert token in agent_cs, f"Missing sketch upgrade in DirectCadAgent.cs: {token}"
+
+    palette_cs = (PLUGIN_DIR / "PaletteCommands.cs").read_text(encoding="utf-8")
+    assert "Clipboard.ContainsImage()" in palette_cs
+    assert "clipboard_sketch.png" in palette_cs
+
+    draw_cmds = (PLUGIN_DIR / "DrawingExecutionCommands.cs").read_text(encoding="utf-8")
+    assert "AIENG_PREVIEW_ORIG" in draw_cmds

@@ -12,6 +12,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Events;
 using Autodesk.Revit.UI;
 
 namespace AIEngineer.Revit.Direct
@@ -524,8 +525,8 @@ namespace AIEngineer.Revit.Direct
 
         internal void ShutdownCleanup()
         {
-            try { _voiceTimer.Stop(); } catch { }
-            try { _voiceRecorder.Dispose(); } catch { }
+            try { _voiceTimer.Stop(); } catch (System.Exception __swallowed1) { RevitDiagnosticLog.Warn("RevitDockablePaneAndApp:L528", __swallowed1); }
+            try { _voiceRecorder.Dispose(); } catch (System.Exception __swallowed2) { RevitDiagnosticLog.Warn("RevitDockablePaneAndApp:L529", __swallowed2); }
         }
 
         private void OpenApiSettingsDialog()
@@ -565,7 +566,7 @@ namespace AIEngineer.Revit.Direct
                 if (revitHwnd != IntPtr.Zero)
                     new WindowInteropHelper(win).Owner = revitHwnd;
             }
-            catch { }
+            catch (System.Exception __swallowed3) { RevitDiagnosticLog.Warn("RevitDockablePaneAndApp:L569", __swallowed3); }
             win.ShowDialog();
         }
 
@@ -591,7 +592,7 @@ namespace AIEngineer.Revit.Direct
                 application.RegisterDockablePane(RevitCopilotDockablePage.PaneId, "AI-Engineer Copilot", _panePage);
 
                 const string tabName = "AI-Engineer";
-                try { application.CreateRibbonTab(tabName); } catch { }
+                try { application.CreateRibbonTab(tabName); } catch (System.Exception __swallowed4) { RevitDiagnosticLog.Warn("RevitDockablePaneAndApp:L595", __swallowed4); }
                 RibbonPanel panel = application.CreateRibbonPanel(tabName, "AI Copilot");
                 string asmPath = Assembly.GetExecutingAssembly().Location;
                 PushButtonData btnData = new PushButtonData(
@@ -601,18 +602,31 @@ namespace AIEngineer.Revit.Direct
                     typeof(ShowRevitCopilotCommand).FullName);
                 btnData.ToolTip = "Open AI-Engineer Direct BIM/MEP Copilot chat panel inside Revit.";
                 panel.AddItem(btnData);
+                application.ControlledApplication.DocumentClosing += OnDocumentClosing;
                 return Result.Succeeded;
             }
             catch (Exception ex)
             {
+                RevitDiagnosticLog.Warn("RevitDirectApplication.OnStartup", ex);
                 TaskDialog.Show("AI-Engineer", "Failed to initialize AI-Engineer Revit Direct Copilot: " + ex.Message);
                 return Result.Failed;
             }
         }
 
+        private static void OnDocumentClosing(object sender, DocumentClosingEventArgs e)
+        {
+            try
+            {
+                if (e != null && e.Document != null)
+                    RevitToolExecutor.OnDocumentClosing(e.Document);
+            }
+            catch (Exception ex) { RevitDiagnosticLog.Warn("RevitDirectApplication.OnDocumentClosing", ex); }
+        }
+
         public Result OnShutdown(UIControlledApplication application)
         {
-            try { if (_panePage != null) _panePage.ShutdownCleanup(); } catch { }
+            try { if (application != null) application.ControlledApplication.DocumentClosing -= OnDocumentClosing; } catch (System.Exception __swallowed5) { RevitDiagnosticLog.Warn("RevitDockablePaneAndApp:L628", __swallowed5); }
+            try { if (_panePage != null) _panePage.ShutdownCleanup(); } catch (System.Exception __swallowed6) { RevitDiagnosticLog.Warn("RevitDockablePaneAndApp:L629", __swallowed6); }
             return Result.Succeeded;
         }
     }

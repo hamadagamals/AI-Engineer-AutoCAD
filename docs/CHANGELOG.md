@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-11-30 - Phase 8.2: Commercial Security, .NET 8 AutoCAD Support, Installer DPAPI & LV Short-Circuit Hardening
+
+- **Installer & DPAPI Security Hardening (`SETUP-AI-ENGINEER.ps1`, `SETUP-AI-ENGINEER.bat`):**
+  - Replaced missing `workspace - Copy` bundle copy with deterministic staging of `AIEngineer.bundle` (`PackageContents.xml` supporting AutoCAD 2015–2024 `.NET 4.x` and 2025–2026+ `.NET 8`, plus `Contents\Windows\net4x` / `net8`).
+  - Replaced plaintext `User` environment-variable key storage with masked `Read-Host -AsSecureString` input and Win32 DPAPI (`CryptProtectData` with `AI-Engineer.AutoCAD.DirectAiConfig.v1` entropy) written atomically to `%APPDATA%\AI-Engineer\direct_ai_config.json`.
+  - Activated `-Unattended`, `-ProviderMode`, `-GeminiKey`, `-ClaudeKey`, `-OpenAIKey`, `-LocalBaseUrl`, `-SkipBridge`, and Option `4) Local / Custom Endpoint`, and forwarded `%*` in `SETUP-AI-ENGINEER.bat`.
+- **AutoCAD `.NET 8` Compatibility & Zero-Dependency JSON (`integrations/autocad_context_plugin/SimpleJson.cs`, `build.ps1`, `DirectCadAgent.cs`):**
+  - Replaced `System.Web.Script.Serialization.JavaScriptSerializer` (`System.Web.Extensions.dll`) and `ProtectedData` (`System.Security.dll`) across all AutoCAD plugin files with zero-dependency RFC-8259 `SimpleJson` + `crypt32.dll` P/Invoke DPAPI, enabling `build.ps1` to compile both `net4x` (2015–2024) and `net8.0-windows` (2025–2026+).
+- **Programmatic Safety, Cloud Egress Consent & Audit Logging (`DirectCadAgent.cs`, `DrawingExecutionCommands.cs`, `DirectRevitAgent.cs`, `RevitDirectConfigAndVoice.cs`, `RevitToolExecutor.cs`, `RevitDockablePaneAndApp.cs`):**
+  - Added HTTPS validation (`ValidateOpenAIBaseUrl`, permitting `http://` only for loopback), per-session cloud egress consent dialogs (`EnsureCloudEgressConsent`), default `preview_only: true` on AI `draw_entities`, explicit confirmation dialogs for `delete_entities`, `delete_elements`, and bulk `modify_entities`, persistent `%APPDATA%\AI-Engineer\audit_log.jsonl`, Revit `DocumentClosing` undo cache cleanup, and throttled `plugin_diagnostics.log` across 469 previously empty `catch` blocks.
+  - Normalized 2,593 decompiled tab-indented lines and collapsed redundant array aliasing in `CadToolExecutor.cs`.
+- **LV Short-Circuit & Switchgear Catalog Enrichment (`CadLvCalculationsTools.cs`, `RevitLvCalculationsTools.cs`, `data/switchgear_3d_catalog.json`):**
+  - Added IEC 60909 / IEC 60364-4-41 minimum fault current ($I_{k,\min}$ at $c_{\min}=0.95$ with hot conductor loop resistance) and magnetic trip verification (`magnetic_trip_verified`, `WARN_IK_MIN`), plus IEC 60364-4-43 breaker $I^2 t$ / MCB energy-limiting (`0.015s` default for $\le 63\text{ A}$) adiabatic basis (`adiabatic_basis`).
+  - Added `catalog_source`, `verification_status`, and `last_verified` metadata to all 54 components in `data/switchgear_3d_catalog.json`.
+- **Hand-Sketch Extraction Completion (`CadArchitecturalLayoutTools.cs`, `CadToolExecutor.cs`, `DrawingExecutionCommands.cs`, `DirectCadAgent.cs`, `PaletteCommands.cs`, `AcCoreRegressionVerifier.cs`):**
+  - Added `extract_sketch_from_cad` (46th direct CAD tool) to deterministically extract rough `LINE`/`LWPOLYLINE` walls + `TEXT`/`MTEXT` room labels from ModelSpace or selection into structured `rooms[]` and build `sketch_mode` floorplans.
+  - Fixed `FindLongestSharedWall` `preferSide` handling, added `explicit_doors` (`offset_m`, `position`, `hinge_end`, `swing_into`) and `explicit_windows`, suppressed unsolicited circulation doors when `explicit_doors` is supplied in `sketch_mode`, added `preview_only` + `AIENG_PREVIEW_ORIG` XData layer restoration on `ApproveReview` (`تمام`), enabled `Ctrl+V` clipboard sketch pasting in `PaletteCommands.cs`, and added automatic post-build `capture_visual_view` self-audit injection in `DirectCadAgent.cs` (`TEST17M`).
+- **CI/CD & Hardening Regression Tests (`.github/workflows/ci.yml`, `tests/test_security_and_packaging_hardening.py`):**
+  - Added Windows GitHub Actions CI running `compileall`, `launcher.py check`, and `pytest`.
+
 ## 2026-11-29 - Phase 8.1: Security, Subprocess Stability, Cache Lifecycle & Repo Integrity Audit Fixes
 
 - **PDF Subprocess Deadlock & Timeout Hardening (`integrations/autocad_context_plugin/CadLightingAndDialuxTools.cs`):**

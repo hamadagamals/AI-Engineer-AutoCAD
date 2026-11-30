@@ -6,7 +6,6 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
@@ -184,7 +183,7 @@ namespace AIEngineer.AutoCAD
                 if (!string.IsNullOrEmpty(dwgDir) && !IsProjectTempOrProtectedDir(dwgDir))
                     portableDwgMirrorPath = Path.Combine(dwgDir, ".ai-engineer-project-db.json");
             }
-            catch { }
+            catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadProjectLegendDb:L186", __swallowed1); }
         }
 
         private static void EnsureProjectLegendDbLoadedLocked(Document doc, Database db)
@@ -214,7 +213,7 @@ namespace AIEngineer.AutoCAD
             DateTime diskMtime = DateTime.MinValue;
             if (!string.IsNullOrEmpty(readPath))
             {
-                try { diskMtime = File.GetLastWriteTimeUtc(readPath); } catch { }
+                try { diskMtime = File.GetLastWriteTimeUtc(readPath); } catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadProjectLegendDb:L216", __swallowed2); }
             }
 
             if (s_legendLoadedForDb.Contains(dbPtr))
@@ -307,7 +306,7 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("CadProjectLegendDb:L309", __swallowed3); }
         }
 
         private static void SaveProjectDatabaseToDiskLocked(Document doc, Database db)
@@ -358,7 +357,7 @@ namespace AIEngineer.AutoCAD
                             }
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadProjectLegendDb:L360", __swallowed4); }
                 }
 
                 Dictionary<string, SavedCircuitRecord> circBucket;
@@ -406,7 +405,7 @@ namespace AIEngineer.AutoCAD
                         if (dr2 != null && dr2.ContainsKey("dialux_rooms"))
                             existingDiskDialuxRooms = dr2["dialux_rooms"] as Dictionary<string, object>;
                     }
-                    catch { }
+                    catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadProjectLegendDb:L408", __swallowed5); }
                 }
                 Dictionary<string, object> dialuxRoomsSerialized = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                 if (existingDiskDialuxRooms != null)
@@ -453,7 +452,7 @@ namespace AIEngineer.AutoCAD
                 }
                 if (!string.IsNullOrEmpty(mirrorPath))
                 {
-                    try { File.WriteAllText(mirrorPath, json, Encoding.UTF8); } catch { }
+                    try { File.WriteAllText(mirrorPath, json, Encoding.UTF8); } catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("CadProjectLegendDb:L455", __swallowed6); }
                 }
 
                 string mtimeTarget = (!string.IsNullOrEmpty(primaryPath) && File.Exists(primaryPath))
@@ -461,7 +460,7 @@ namespace AIEngineer.AutoCAD
                     : ((!string.IsNullOrEmpty(mirrorPath) && File.Exists(mirrorPath)) ? mirrorPath : null);
                 if (!string.IsNullOrEmpty(mtimeTarget))
                 {
-                    try { s_legendLoadedMtimeByDb[dbPtr] = File.GetLastWriteTimeUtc(mtimeTarget); } catch { }
+                    try { s_legendLoadedMtimeByDb[dbPtr] = File.GetLastWriteTimeUtc(mtimeTarget); } catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("CadProjectLegendDb:L463", __swallowed7); }
                 }
 
                 if (!string.IsNullOrEmpty(indexPath) && !string.IsNullOrEmpty(primaryPath))
@@ -474,7 +473,7 @@ namespace AIEngineer.AutoCAD
                         if (File.Exists(indexPath))
                         {
                             try { idxRoot = ser.DeserializeObject(File.ReadAllText(indexPath, Encoding.UTF8)) as Dictionary<string, object>; }
-                            catch { }
+                            catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("CadProjectLegendDb:L476", __swallowed8); }
                         }
                         if (idxRoot == null) idxRoot = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                         string idxKey = !string.IsNullOrEmpty(dwgDir) ? dwgDir : docPath;
@@ -489,10 +488,10 @@ namespace AIEngineer.AutoCAD
                         };
                         File.WriteAllText(indexPath, ser.Serialize(idxRoot), Encoding.UTF8);
                     }
-                    catch { }
+                    catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("CadProjectLegendDb:L491", __swallowed9); }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("CadProjectLegendDb:L494", __swallowed10); }
         }
 
         private static bool TryGetProjectLegendSpec(Document doc, string blockName, out ProjectLegendSpecItem spec)
@@ -1145,7 +1144,7 @@ namespace AIEngineer.AutoCAD
                         }
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed11) { CadDiagnosticLog.Warn("CadProjectLegendDb:L1147", __swallowed11); }
                 defLayerCache[blockName] = innerLyrs;
             }
             foreach (string il in innerLyrs) sigs.Add(il);
@@ -1198,7 +1197,7 @@ namespace AIEngineer.AutoCAD
                                 }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed12) { CadDiagnosticLog.Warn("CadProjectLegendDb:L1200", __swallowed12); }
                     }
                     continue;
                 }
@@ -1228,7 +1227,7 @@ namespace AIEngineer.AutoCAD
                                 }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed13) { CadDiagnosticLog.Warn("CadProjectLegendDb:L1230", __swallowed13); }
                     }
                     continue;
                 }
@@ -2125,9 +2124,9 @@ namespace AIEngineer.AutoCAD
                                         foundBlk = cbtr.Name;
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed14) { CadDiagnosticLog.Warn("CadProjectLegendDb:L2127", __swallowed14); }
                             string ct = "";
-                            try { ct = (tbl.Cells[r, c].TextString ?? "").Trim(); } catch { }
+                            try { ct = (tbl.Cells[r, c].TextString ?? "").Trim(); } catch (System.Exception __swallowed15) { CadDiagnosticLog.Warn("CadProjectLegendDb:L2129", __swallowed15); }
                             if (!string.IsNullOrWhiteSpace(ct)) cellTexts.Add(ct);
                         }
                         if (string.IsNullOrEmpty(foundBlk))
@@ -2202,7 +2201,7 @@ namespace AIEngineer.AutoCAD
                                     }
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed16) { CadDiagnosticLog.Warn("CadProjectLegendDb:L2204", __swallowed16); }
                         }
                         continue;
                     }
@@ -2229,7 +2228,7 @@ namespace AIEngineer.AutoCAD
                                     }
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed17) { CadDiagnosticLog.Warn("CadProjectLegendDb:L2231", __swallowed17); }
                         }
                         continue;
                     }
@@ -3119,7 +3118,7 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed18) { CadDiagnosticLog.Warn("CadProjectLegendDb:L3121", __swallowed18); }
         }
 
         private static Dictionary<string, object> ManageProjectLegendDb(Document doc, Dictionary<string, object> args)
@@ -3201,7 +3200,7 @@ namespace AIEngineer.AutoCAD
                                 trBlk.Commit();
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed19) { CadDiagnosticLog.Warn("CadProjectLegendDb:L3203", __swallowed19); }
                     }
 
                     lock (s_lastCoordLock)
@@ -3456,7 +3455,7 @@ namespace AIEngineer.AutoCAD
                         trScan.Commit();
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed20) { CadDiagnosticLog.Warn("CadProjectLegendDb:L3458", __swallowed20); }
             }
 
             string excelOutPath = null;

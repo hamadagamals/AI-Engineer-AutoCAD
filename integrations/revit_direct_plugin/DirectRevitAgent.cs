@@ -22,12 +22,14 @@ namespace AIEngineer.Revit.Direct
         private readonly object _historyLock = new object();
         private readonly List<Dictionary<string, string>> _history = new List<Dictionary<string, string>>();
         private int _historyEpoch = 0;
+        private bool _cloudEgressApproved = false;
+        private string _cloudEgressDest = "";
 
         private static HttpClient CreateHttp()
         {
-            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
-            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch { }
-            try { ServicePointManager.Expect100Continue = false; } catch { }
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch (System.Exception __swallowed1) { RevitDiagnosticLog.Warn("DirectRevitAgent:L30", __swallowed1); }
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch (System.Exception __swallowed2) { RevitDiagnosticLog.Warn("DirectRevitAgent:L31", __swallowed2); }
+            try { ServicePointManager.Expect100Continue = false; } catch (System.Exception __swallowed3) { RevitDiagnosticLog.Warn("DirectRevitAgent:L32", __swallowed3); }
             HttpClient c = new HttpClient();
             c.Timeout = TimeSpan.FromSeconds(120);
             return c;
@@ -131,6 +133,64 @@ namespace AIEngineer.Revit.Direct
                     : "API key is missing for " + normProv + ". Click [🔑 API] to configure it.");
 
             string useModel = string.IsNullOrWhiteSpace(model) ? cfg.GetModel(normProv) : model.Trim();
+            string validatedOpenAiUrl = normProv == RevitDirectAiConfig.ProviderOpenAI
+                ? RevitSafetyGuard.ValidateOpenAIBaseUrl(cfg.OpenAIBaseUrl)
+                : cfg.OpenAIBaseUrl;
+
+            bool isCloud = normProv == RevitDirectAiConfig.ProviderGemini ||
+                           normProv == RevitDirectAiConfig.ProviderClaude ||
+                           (normProv == RevitDirectAiConfig.ProviderOpenAI && !RevitSafetyGuard.IsLoopbackUrl(validatedOpenAiUrl));
+            string destKey = normProv + ":" + useModel;
+            if (isCloud && (!_cloudEgressApproved || !string.Equals(_cloudEgressDest, destKey, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (Environment.UserInteractive)
+                {
+                    string q = isArabic
+                        ? ("سيتم إرسال ملخص عناصر Revit وسياق المحادثة إلى مزوّد الذكاء السحابي:\n• المزود: " + normProv + " (" + useModel + ")\n\nهل توافق على الإرسال السحابي في هذه الجلسة؟")
+                        : ("Revit model summary and conversation context will be sent to the cloud AI provider:\n• Provider: " + normProv + " (" + useModel + ")\n\nApprove cloud data egress for this session?");
+                    string cap = isArabic ? "موافقة الإرسال السحابي — Revit" : "Revit Cloud Egress Confirmation";
+                    System.Windows.MessageBoxResult ans = System.Windows.MessageBox.Show(
+                        q, cap, System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Information, System.Windows.MessageBoxResult.Yes);
+                    if (ans != System.Windows.MessageBoxResult.Yes)
+                    {
+                        RevitAuditLog.Record("", normProv, useModel, "egress_consent", false, "Engineer declined cloud data egress.");
+                        throw new InvalidOperationException(isArabic ? "تم إلغاء الإرسال السحابي بناءً على قرار المهندس." : "Cloud egress declined by engineer.");
+                    }
+                    _cloudEgressApproved = true;
+                    _cloudEgressDest = destKey;
+                    RevitAuditLog.Record("", normProv, useModel, "egress_consent", true, "Approved Revit cloud egress.");
+                }
+            }
+
+            Func<string, Dictionary<string, object>, Task<Dictionary<string, object>>> safeExecuteTool =
+                async delegate(string toolName, Dictionary<string, object> toolArgs)
+                {
+                    string lower = (toolName ?? "").Trim().ToLowerInvariant();
+                    if (lower == "delete_elements" && Environment.UserInteractive)
+                    {
+                        string msg = isArabic
+                            ? "تنبيه أمان هندسي:\nيطلب المساعد حذف عناصر من مشروع Revit (`delete_elements`).\n\nهل تؤكد السماح بالتنفيذ؟"
+                            : "Engineering Safety Gate:\nThe AI requests deleting Revit elements (`delete_elements`).\n\nApprove execution?";
+                        string title = isArabic ? "تأكيد حذف عناصر Revit" : "Confirm Revit Element Deletion";
+                        System.Windows.MessageBoxResult dr = System.Windows.MessageBox.Show(
+                            msg, title, System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.No);
+                        if (dr != System.Windows.MessageBoxResult.Yes)
+                        {
+                            RevitAuditLog.Record("", normProv, useModel, toolName, false, "Declined by engineer safety gate.");
+                            return new Dictionary<string, object>
+                            {
+                                { "ok", false },
+                                { "cancelled_by_user", true },
+                                { "error", isArabic ? "تم رفض الحذف من قبل المهندس." : "Element deletion declined by engineer." }
+                            };
+                        }
+                    }
+                    Dictionary<string, object> res = await executeToolOnRevitThread(toolName, toolArgs);
+                    bool ok = res != null && res.ContainsKey("ok") && res["ok"] is bool && (bool)res["ok"];
+                    RevitAuditLog.Record("", normProv, useModel, toolName, ok, res != null ? SimpleJson.Serialize(res) : "null");
+                    return res;
+                };
+
             string sysPrompt = BuildSystemPrompt(isArabic);
             List<Dictionary<string, object>> tools = BuildToolCatalog();
             int startEpoch;
@@ -138,18 +198,18 @@ namespace AIEngineer.Revit.Direct
 
             RevitAgentReply reply;
             if (normProv == RevitDirectAiConfig.ProviderClaude)
-                reply = await RunClaudeLoopAsync(apiKey, useModel, sysPrompt, tools, hist, userMessage, isArabic, executeToolOnRevitThread, onProgress);
+                reply = await RunClaudeLoopAsync(apiKey, useModel, sysPrompt, tools, hist, userMessage, isArabic, safeExecuteTool, onProgress);
             else if (normProv == RevitDirectAiConfig.ProviderOpenAI)
             {
                 bool useResponses = string.Equals(cfg.OpenAIApiMode, "responses", StringComparison.OrdinalIgnoreCase) ||
                                     useModel.IndexOf("codex", StringComparison.OrdinalIgnoreCase) >= 0;
                 if (useResponses)
-                    reply = await RunOpenAiResponsesLoopAsync(apiKey, cfg.OpenAIBaseUrl, useModel, sysPrompt, tools, hist, userMessage, isArabic, executeToolOnRevitThread, onProgress);
+                    reply = await RunOpenAiResponsesLoopAsync(apiKey, validatedOpenAiUrl, useModel, sysPrompt, tools, hist, userMessage, isArabic, safeExecuteTool, onProgress);
                 else
-                    reply = await RunOpenAiChatLoopAsync(apiKey, cfg.OpenAIBaseUrl, useModel, sysPrompt, tools, hist, userMessage, isArabic, executeToolOnRevitThread, onProgress);
+                    reply = await RunOpenAiChatLoopAsync(apiKey, validatedOpenAiUrl, useModel, sysPrompt, tools, hist, userMessage, isArabic, safeExecuteTool, onProgress);
             }
             else
-                reply = await RunGeminiLoopAsync(apiKey, useModel, sysPrompt, tools, hist, userMessage, isArabic, executeToolOnRevitThread, onProgress);
+                reply = await RunGeminiLoopAsync(apiKey, useModel, sysPrompt, tools, hist, userMessage, isArabic, safeExecuteTool, onProgress);
 
             AppendHistoryIfSameEpoch(startEpoch, userMessage, reply.Text);
             return reply;

@@ -11,7 +11,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Web.Script.Serialization;
 
 namespace AIEngineer.AutoCAD
 {
@@ -236,7 +235,7 @@ namespace AIEngineer.AutoCAD
                         waveInAddBuffer(handle, ptr, hdrSize);
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("VoiceAssistant:L238", __swallowed1); }
             }
         }
 
@@ -301,20 +300,20 @@ namespace AIEngineer.AutoCAD
             IntPtr handle = _hWaveIn;
             if (handle != IntPtr.Zero)
             {
-                try { waveInReset(handle); } catch { }
+                try { waveInReset(handle); } catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("VoiceAssistant:L303", __swallowed2); }
             }
 
             AutoResetEvent ev = _dataEvent;
             if (ev != null)
             {
-                try { ev.Set(); } catch { }
+                try { ev.Set(); } catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("VoiceAssistant:L309", __swallowed3); }
             }
 
             Thread reader = _readerThread;
             _readerThread = null;
             if (reader != null && reader.IsAlive && reader != Thread.CurrentThread)
             {
-                try { reader.Join(1500); } catch { }
+                try { reader.Join(1500); } catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("VoiceAssistant:L316", __swallowed4); }
             }
 
             _hWaveIn = IntPtr.Zero;
@@ -329,9 +328,9 @@ namespace AIEngineer.AutoCAD
                     {
                         if (handle != IntPtr.Zero)
                         {
-                            try { waveInUnprepareHeader(handle, ptr, hdrSize); } catch { }
+                            try { waveInUnprepareHeader(handle, ptr, hdrSize); } catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("VoiceAssistant:L331", __swallowed5); }
                         }
-                        try { Marshal.FreeHGlobal(ptr); } catch { }
+                        try { Marshal.FreeHGlobal(ptr); } catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("VoiceAssistant:L333", __swallowed6); }
                         _headerPtrs[i] = IntPtr.Zero;
                     }
                 }
@@ -339,7 +338,7 @@ namespace AIEngineer.AutoCAD
 
             if (handle != IntPtr.Zero)
             {
-                try { waveInClose(handle); } catch { }
+                try { waveInClose(handle); } catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("VoiceAssistant:L341", __swallowed7); }
             }
 
             if (_bufferPins != null)
@@ -348,7 +347,7 @@ namespace AIEngineer.AutoCAD
                 {
                     if (_bufferPins[i].IsAllocated)
                     {
-                        try { _bufferPins[i].Free(); } catch { }
+                        try { _bufferPins[i].Free(); } catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("VoiceAssistant:L350", __swallowed8); }
                     }
                 }
             }
@@ -356,7 +355,7 @@ namespace AIEngineer.AutoCAD
             if (ev != null)
             {
                 _dataEvent = null;
-                try { ev.Dispose(); } catch { }
+                try { ev.Dispose(); } catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("VoiceAssistant:L358", __swallowed9); }
             }
 
             _rawBuffers = null;
@@ -373,7 +372,7 @@ namespace AIEngineer.AutoCAD
             {
                 if (_pcmStream != null)
                 {
-                    try { _pcmStream.Dispose(); } catch { }
+                    try { _pcmStream.Dispose(); } catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("VoiceAssistant:L375", __swallowed10); }
                     _pcmStream = null;
                 }
             }
@@ -391,8 +390,8 @@ namespace AIEngineer.AutoCAD
 
         private static HttpClient CreateHttpClient()
         {
-            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
-            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch { } // TLS 1.3 when supported
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch (System.Exception __swallowed11) { CadDiagnosticLog.Warn("VoiceAssistant:L393", __swallowed11); }
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch (System.Exception __swallowed12) { CadDiagnosticLog.Warn("VoiceAssistant:L394", __swallowed12); } // TLS 1.3 when supported
             HttpClient c = new HttpClient();
             c.Timeout = TimeSpan.FromSeconds(90);
             return c;
@@ -634,7 +633,7 @@ namespace AIEngineer.AutoCAD
                         return err["message"].ToString();
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed13) { CadDiagnosticLog.Warn("VoiceAssistant:L636", __swallowed13); }
             return raw.Length > 220 ? raw.Substring(0, 220) : raw;
         }
     }
@@ -669,14 +668,14 @@ namespace AIEngineer.AutoCAD
                             {
                                 _sapiVoice.GetType().InvokeMember("Voice", BindingFlags.SetProperty, null, _sapiVoice, new object[] { chosen });
                             }
-                            catch { }
+                            catch (System.Exception __swallowed14) { CadDiagnosticLog.Warn("VoiceAssistant:L671", __swallowed14); }
                         }
 
                         // SVSFlagsAsync (1) | SVSFPurgeBeforeSpeak (2) = 3
                         _sapiVoice.GetType().InvokeMember("Speak", BindingFlags.InvokeMethod, null, _sapiVoice, new object[] { clean, 3 });
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed15) { CadDiagnosticLog.Warn("VoiceAssistant:L678", __swallowed15); }
             });
         }
 
@@ -691,7 +690,7 @@ namespace AIEngineer.AutoCAD
                     _sapiVoice.GetType().InvokeMember("Speak", BindingFlags.InvokeMethod, null, _sapiVoice, new object[] { "", 3 });
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed16) { CadDiagnosticLog.Warn("VoiceAssistant:L693", __swallowed16); }
         }
 
         private static void EnsureVoiceInitialized()
@@ -711,7 +710,7 @@ namespace AIEngineer.AutoCAD
                 if (_arabicToken == null || _englishToken == null)
                     ScanTokensCategory(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices");
             }
-            catch { }
+            catch (System.Exception __swallowed17) { CadDiagnosticLog.Warn("VoiceAssistant:L713", __swallowed17); }
         }
 
         private static void ScanTokensCategory(string regPath)
@@ -731,14 +730,14 @@ namespace AIEngineer.AutoCAD
                 {
                     string id = Convert.ToString(tok.GetType().InvokeMember("Id", BindingFlags.GetProperty, null, tok, null), CultureInfo.InvariantCulture) ?? "";
                     string desc = "";
-                    try { desc = Convert.ToString(tok.GetType().InvokeMember("GetDescription", BindingFlags.InvokeMethod, null, tok, null), CultureInfo.InvariantCulture) ?? ""; } catch { }
+                    try { desc = Convert.ToString(tok.GetType().InvokeMember("GetDescription", BindingFlags.InvokeMethod, null, tok, null), CultureInfo.InvariantCulture) ?? ""; } catch (System.Exception __swallowed18) { CadDiagnosticLog.Warn("VoiceAssistant:L733", __swallowed18); }
                     string probe = (id + " " + desc).ToLowerInvariant();
                     if (_arabicToken == null && (probe.Contains("_ar") || probe.Contains("arabic") || probe.Contains("hoda") || probe.Contains("naayf") || probe.Contains("salma") || probe.Contains("shakir")))
                         _arabicToken = tok;
                     else if (_englishToken == null && (probe.Contains("_en") || probe.Contains("english") || probe.Contains("david") || probe.Contains("zira") || probe.Contains("mark")))
                         _englishToken = tok;
                 }
-                catch { }
+                catch (System.Exception __swallowed19) { CadDiagnosticLog.Warn("VoiceAssistant:L740", __swallowed19); }
             }
         }
 

@@ -192,7 +192,7 @@ namespace AIEngineer.AutoCAD
                     double sp = Math.Max(ex.MaxPoint.X - ex.MinPoint.X, ex.MaxPoint.Y - ex.MinPoint.Y);
                     if (sp > 0.2) polySpans.Add(sp);
                 }
-                catch { }
+                catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L195", __swallowed1); }
             }
 
             if (polySpans.Count > 0)
@@ -925,7 +925,7 @@ namespace AIEngineer.AutoCAD
                         if (IsFiniteBounds(selEx))
                             selectedPointsM.Add(new Point2d(((selEx.MinPoint.X + selEx.MaxPoint.X) * 0.5) / unitsPerM, ((selEx.MinPoint.Y + selEx.MaxPoint.Y) * 0.5) / unitsPerM));
                     }
-                    catch { }
+                    catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L928", __swallowed2); }
                 }
 
                 if (IsAiAnnotationLayer(ent.Layer)) continue;
@@ -948,7 +948,7 @@ namespace AIEngineer.AutoCAD
                             Bounds = ex
                         });
                     }
-                    catch { }
+                    catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L951", __swallowed3); }
                     continue;
                 }
 
@@ -1336,7 +1336,7 @@ namespace AIEngineer.AutoCAD
             double totalWattsAll = 0;
 
             bool switchedToModel = false;
-            try { if (!db.TileMode) { db.TileMode = true; switchedToModel = true; } } catch { }
+            try { if (!db.TileMode) { db.TileMode = true; switchedToModel = true; } } catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L1339", __swallowed4); }
 
             using (DocumentLock docLock = doc.LockDocument())
             {
@@ -1374,7 +1374,7 @@ namespace AIEngineer.AutoCAD
                             if (!mainDrawingExt.HasValue) mainDrawingExt = ex;
                             else { Extents3d m = mainDrawingExt.Value; m.AddExtents(ex); mainDrawingExt = m; }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L1377", __swallowed5); }
                     }
 
                     string fixLayer = EnsureLayerSafe(db, tr, fixLayerReq, 2, "Continuous");
@@ -1410,7 +1410,7 @@ namespace AIEngineer.AutoCAD
                                             }
                                         }
                                     }
-                                    catch { }
+                                    catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L1413", __swallowed6); }
                                     if (!insideTarget) continue;
                                 }
                                 oe.UpgradeOpen();
@@ -1915,7 +1915,7 @@ namespace AIEngineer.AutoCAD
                 StartPosition = FormStartPosition.CenterParent;
                 BackColor = Color.FromArgb(24, 28, 36);
                 ForeColor = Color.FromArgb(230, 237, 243);
-                try { Font = new System.Drawing.Font("Segoe UI", 9.5F, FontStyle.Regular); } catch { }
+                try { Font = new System.Drawing.Font("Segoe UI", 9.5F, FontStyle.Regular); } catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L1918", __swallowed7); }
 
                 Panel header = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Color.FromArgb(17, 24, 39), Padding = new Padding(12, 8, 12, 8) };
                 Panel accent = new Panel { Dock = DockStyle.Top, Height = 3, BackColor = Color.FromArgb(59, 130, 246) };
@@ -1926,7 +1926,7 @@ namespace AIEngineer.AutoCAD
                     AutoSize = true,
                     ForeColor = Color.White
                 };
-                try { title.Font = new System.Drawing.Font("Segoe UI", 11F, FontStyle.Bold); } catch { }
+                try { title.Font = new System.Drawing.Font("Segoe UI", 11F, FontStyle.Bold); } catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L1929", __swallowed8); }
                 _lblSummary.Text = string.Format(
                     CultureInfo.InvariantCulture,
                     "الغرف المكتشفة: {0} | أنواع الكشافات: {1} | بنود افتراضية/ناقصة تحتاج تأكيد أو تعديل: {2}",
@@ -3025,7 +3025,7 @@ namespace AIEngineer.AutoCAD
                         }
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L3028", __swallowed9); }
 
                 MatchCollection tjs = rxTj.Matches(decoded);
                 for (int ti = 0; ti < tjs.Count; ti++)
@@ -3123,13 +3123,13 @@ namespace AIEngineer.AutoCAD
                         System.Threading.Thread tOut = new System.Threading.Thread(delegate()
                         {
                             try { outBytes = ReadStreamBounded(proc.StandardOutput.BaseStream, MaxPythonOutBytes); }
-                            catch { }
+                            catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L3126", __swallowed10); }
                         });
                         tOut.IsBackground = true;
                         System.Threading.Thread tErr = new System.Threading.Thread(delegate()
                         {
                             try { ReadStreamBounded(proc.StandardError.BaseStream, 0); }
-                            catch { }
+                            catch (System.Exception __swallowed11) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L3132", __swallowed11); }
                         });
                         tErr.IsBackground = true;
                         tOut.Start();
@@ -3138,15 +3138,15 @@ namespace AIEngineer.AutoCAD
                         bool exited = proc.WaitForExit(15000);
                         if (!exited)
                         {
-                            try { proc.Kill(); } catch { }
-                            try { proc.WaitForExit(2000); } catch { }
-                            try { tOut.Join(1000); } catch { }
-                            try { tErr.Join(1000); } catch { }
+                            try { proc.Kill(); } catch (System.Exception __swallowed12) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L3141", __swallowed12); }
+                            try { proc.WaitForExit(2000); } catch (System.Exception __swallowed13) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L3142", __swallowed13); }
+                            try { tOut.Join(1000); } catch (System.Exception __swallowed14) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L3143", __swallowed14); }
+                            try { tErr.Join(1000); } catch (System.Exception __swallowed15) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L3144", __swallowed15); }
                         }
                         else
                         {
-                            try { tOut.Join(2000); } catch { }
-                            try { tErr.Join(1000); } catch { }
+                            try { tOut.Join(2000); } catch (System.Exception __swallowed16) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L3148", __swallowed16); }
+                            try { tErr.Join(1000); } catch (System.Exception __swallowed17) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L3149", __swallowed17); }
                             if (proc.ExitCode == 0 && outBytes != null && outBytes.Length > 0)
                             {
                                 string pyTxt = Encoding.UTF8.GetString(outBytes);
@@ -3156,7 +3156,7 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed18) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L3159", __swallowed18); }
 
             return ExtractPdfTextManaged(pdfPath);
         }
@@ -3736,7 +3736,7 @@ namespace AIEngineer.AutoCAD
 
             if (zoom)
             {
-                try { ZoomView(doc, new Dictionary<string, object> { { "mode", "extents" } }); } catch { }
+                try { ZoomView(doc, new Dictionary<string, object> { { "mode", "extents" } }); } catch (System.Exception __swallowed19) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L3739", __swallowed19); }
             }
             return Ok(res);
         }

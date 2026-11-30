@@ -328,7 +328,7 @@ namespace AIEngineer.AutoCAD
                             });
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadDistributionNetworkTools:L331", __swallowed1); }
                     continue;
                 }
 
@@ -1275,7 +1275,7 @@ namespace AIEngineer.AutoCAD
                     trEx.Commit();
                 }
 
-                if (!db.TileMode) { try { db.TileMode = true; } catch { } }
+                if (!db.TileMode) { try { db.TileMode = true; } catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadDistributionNetworkTools:L1278", __swallowed2); } }
                 List<ObjectId> createdIds = new List<ObjectId>();
                 List<ObjectId> erasedIds = new List<ObjectId>();
                 Extents3d? allDrawnExt = null;

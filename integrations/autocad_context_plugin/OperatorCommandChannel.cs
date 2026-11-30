@@ -5,7 +5,6 @@ using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
-using System.Web.Script.Serialization;
 using Autodesk.AutoCAD.ApplicationServices;
 using AcApplication = Autodesk.AutoCAD.ApplicationServices.Application;
 using Forms = System.Windows.Forms;
@@ -78,7 +77,7 @@ namespace AIEngineer.AutoCAD
                 WriteAtomicReplace(Path.Combine(
                     directory, "operator-pulse-error.json"), value);
             }
-            catch { }
+            catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("OperatorCommandChannel:L80", __swallowed1); }
         }
 
         public static void Stop()

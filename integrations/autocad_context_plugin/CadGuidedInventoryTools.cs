@@ -120,7 +120,7 @@ namespace AIEngineer.AutoCAD
                         return tv.Value.ToString();
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L123", __swallowed1); }
             return "";
         }
 
@@ -173,7 +173,7 @@ namespace AIEngineer.AutoCAD
                             new TypedValue((int)DxfCode.ExtendedDataRegAppName, CircuitTagRegApp),
                             new TypedValue((int)DxfCode.ExtendedDataAsciiString, payload));
                     }
-                    catch { }
+                    catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L176", __swallowed2); }
                 }
             }
 
@@ -193,7 +193,7 @@ namespace AIEngineer.AutoCAD
                             new TypedValue((int)DxfCode.ExtendedDataRegAppName, CircuitTagRegApp),
                             new TypedValue((int)DxfCode.ExtendedDataAsciiString, payload));
                     }
-                    catch { }
+                    catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L196", __swallowed3); }
                 }
             }
 
@@ -217,7 +217,7 @@ namespace AIEngineer.AutoCAD
                                 new TypedValue((int)DxfCode.ExtendedDataRegAppName, CircuitTagRegApp));
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L220", __swallowed4); }
                 }
             }
         }
@@ -548,7 +548,7 @@ namespace AIEngineer.AutoCAD
                     e.UpgradeOpen();
                     e.Erase(true);
                 }
-                catch { }
+                catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L551", __swallowed5); }
             }
         }
 
@@ -784,7 +784,7 @@ namespace AIEngineer.AutoCAD
                 {
                     for (int i = 0; i < pathCandidates.Count; i++)
                     {
-                        try { if (pathCandidates[i].FlatCurve != null) pathCandidates[i].FlatCurve.Dispose(); } catch { }
+                        try { if (pathCandidates[i].FlatCurve != null) pathCandidates[i].FlatCurve.Dispose(); } catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L787", __swallowed6); }
                     }
                 }
             }
@@ -816,7 +816,7 @@ namespace AIEngineer.AutoCAD
             {
                 if (!db.TileMode)
                 {
-                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch { }
+                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L819", __swallowed7); }
                 }
                 using (Transaction tr = db.TransactionManager.StartTransaction())
                 {
@@ -841,7 +841,7 @@ namespace AIEngineer.AutoCAD
                                 else { Extents3d c = totalExt.Value; c.AddExtents(ex); totalExt = c; }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L844", __swallowed8); }
                     }
 
                     int markersDrawn = 0;
@@ -874,7 +874,7 @@ namespace AIEngineer.AutoCAD
                                 }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L877", __swallowed9); }
                     }
 
                     if (totalExt.HasValue && IsFiniteBounds(totalExt.Value))
@@ -913,10 +913,10 @@ namespace AIEngineer.AutoCAD
                 }
             }
 
-            try { Application.SetSystemVariable("PICKFIRST", 1); } catch { }
+            try { Application.SetSystemVariable("PICKFIRST", 1); } catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L916", __swallowed10); }
             if (selectIds.Count > 0)
             {
-                try { doc.Editor.SetImpliedSelection(selectIds.ToArray()); } catch { }
+                try { doc.Editor.SetImpliedSelection(selectIds.ToArray()); } catch (System.Exception __swallowed11) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L919", __swallowed11); }
             }
             if (zoom && totalExt.HasValue && IsFiniteBounds(totalExt.Value))
             {
@@ -924,7 +924,7 @@ namespace AIEngineer.AutoCAD
             }
             if (switchedToModel || selectIds.Count > 0 || zoom)
             {
-                try { doc.Editor.UpdateScreen(); } catch { }
+                try { doc.Editor.UpdateScreen(); } catch (System.Exception __swallowed12) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L927", __swallowed12); }
             }
         }
 
@@ -974,7 +974,7 @@ namespace AIEngineer.AutoCAD
                             ent.UpgradeOpen();
                             ent.Erase(true);
                         }
-                        catch { }
+                        catch (System.Exception __swallowed13) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L977", __swallowed13); }
                     }
                 }
                 tr.Commit();
@@ -1125,7 +1125,7 @@ namespace AIEngineer.AutoCAD
                             ms.AppendEntity(c);
                             tr.AddNewlyCreatedDBObject(c, true);
                         }
-                        catch { }
+                        catch (System.Exception __swallowed14) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L1128", __swallowed14); }
                     }
                 }
 
@@ -1134,11 +1134,11 @@ namespace AIEngineer.AutoCAD
 
             if (highlightOrphans && orphanIds.Count > 0)
             {
-                try { Application.SetSystemVariable("PICKFIRST", 1); } catch { }
-                try { doc.Editor.SetImpliedSelection(orphanIds.ToArray()); } catch { }
+                try { Application.SetSystemVariable("PICKFIRST", 1); } catch (System.Exception __swallowed15) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L1137", __swallowed15); }
+                try { doc.Editor.SetImpliedSelection(orphanIds.ToArray()); } catch (System.Exception __swallowed16) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L1138", __swallowed16); }
                 if (zoomToOrphans && orphanExt.HasValue && IsFiniteBounds(orphanExt.Value))
                     ZoomToExtents3d(doc, orphanExt.Value, 1.25);
-                try { doc.Editor.UpdateScreen(); } catch { }
+                try { doc.Editor.UpdateScreen(); } catch (System.Exception __swallowed17) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L1141", __swallowed17); }
             }
 
             Dictionary<string, List<int>> presentNums;
@@ -1572,7 +1572,7 @@ namespace AIEngineer.AutoCAD
                     ClearGuidedHighlightLayer(db, tr);
                     tr.Commit();
                 }
-                try { doc.Editor.UpdateScreen(); } catch { }
+                try { doc.Editor.UpdateScreen(); } catch (System.Exception __swallowed18) { CadDiagnosticLog.Warn("CadGuidedInventoryTools:L1575", __swallowed18); }
                 return BuildGuidedStepResponse(curSession, "تم إيقاف الجرد التفاعلي مع الاحتفاظ بجميع اللينيات المعتمدة محفوظة في قاعدة بيانات المشروع.", null);
             }
 

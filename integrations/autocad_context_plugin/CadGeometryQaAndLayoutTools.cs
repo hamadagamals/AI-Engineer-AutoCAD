@@ -4,7 +4,6 @@ using System.Collections.Specialized;
 using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Autodesk.AutoCAD.ApplicationServices;
 using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
@@ -155,7 +154,7 @@ namespace AIEngineer.AutoCAD
                                     if (!uExt.HasValue) uExt = ex;
                                     else { Extents3d m = uExt.Value; m.AddExtents(ex); uExt = m; }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L157", __swallowed1); }
                             }
                             if (uExt.HasValue)
                             {
@@ -224,7 +223,7 @@ namespace AIEngineer.AutoCAD
                                     if (!IsFiniteBounds(ex)) continue;
                                     items.Add(new KeyValuePair<Entity, Extents3d>(e, ex));
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L226", __swallowed2); }
                             }
                             if (items.Count < 2) { tr.Commit(); return Err("المحاذاة تتطلب عنصرين على الأقل."); }
 
@@ -289,7 +288,7 @@ namespace AIEngineer.AutoCAD
                                     if (!resultExt.HasValue) resultExt = nex;
                                     else { Extents3d m = resultExt.Value; m.AddExtents(nex); resultExt = m; }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L291", __swallowed3); }
                             }
                         }
                         else if (op == "distribute")
@@ -308,7 +307,7 @@ namespace AIEngineer.AutoCAD
                                     Extents3d ex = e.GeometricExtents;
                                     if (IsFiniteBounds(ex)) items.Add(new KeyValuePair<Entity, Extents3d>(e, ex));
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L310", __swallowed4); }
                             }
                             if (items.Count < 3) { tr.Commit(); return Err("التوزيع المتساوي يتطلب 3 عناصر على الأقل."); }
 
@@ -420,7 +419,7 @@ namespace AIEngineer.AutoCAD
                                         Extents3d ex = e.GeometricExtents;
                                         if (!u.HasValue) u = ex; else { Extents3d m = u.Value; m.AddExtents(ex); u = m; }
                                     }
-                                    catch { }
+                                    catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L422", __swallowed5); }
                                 }
                                 if (u.HasValue)
                                     centerPt = new Point3d((u.Value.MinPoint.X + u.Value.MaxPoint.X) * 0.5, (u.Value.MinPoint.Y + u.Value.MaxPoint.Y) * 0.5, 0.0);
@@ -485,7 +484,7 @@ namespace AIEngineer.AutoCAD
                                             processedCount++;
                                         }
                                     }
-                                    catch { }
+                                    catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L487", __swallowed6); }
                                 }
                             }
                         }
@@ -576,9 +575,9 @@ namespace AIEngineer.AutoCAD
                 int fileDia = 1;
                 int cmdDia = 1;
                 int pickFirst = 1;
-                try { fileDia = Convert.ToInt32(AcadApp.GetSystemVariable("FILEDIA"), CultureInfo.InvariantCulture); } catch { }
-                try { cmdDia = Convert.ToInt32(AcadApp.GetSystemVariable("CMDDIA"), CultureInfo.InvariantCulture); } catch { }
-                try { AcadApp.SetSystemVariable("PICKFIRST", 1); pickFirst = 1; } catch { }
+                try { fileDia = Convert.ToInt32(AcadApp.GetSystemVariable("FILEDIA"), CultureInfo.InvariantCulture); } catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L578", __swallowed7); }
+                try { cmdDia = Convert.ToInt32(AcadApp.GetSystemVariable("CMDDIA"), CultureInfo.InvariantCulture); } catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L579", __swallowed8); }
+                try { AcadApp.SetSystemVariable("PICKFIRST", 1); pickFirst = 1; } catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L580", __swallowed9); }
                 return Ok(new Dictionary<string, object>
                 {
                     { "action", "check_env" },
@@ -629,7 +628,7 @@ namespace AIEngineer.AutoCAD
                                 if (!refBlocks.TryGetValue(bn, out lst)) { lst = new List<Point2d>(); refBlocks[bn] = lst; }
                                 lst.Add(pt);
                             }
-                            catch { }
+                            catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L631", __swallowed10); }
                         }
                         rtr.Commit();
                     }
@@ -656,7 +655,7 @@ namespace AIEngineer.AutoCAD
                             if (!curBlocks.TryGetValue(bn, out lst)) { lst = new List<Point2d>(); curBlocks[bn] = lst; }
                             lst.Add(pt);
                         }
-                        catch { }
+                        catch (System.Exception __swallowed11) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L658", __swallowed11); }
                     }
                     tr.Commit();
                 }
@@ -921,7 +920,7 @@ namespace AIEngineer.AutoCAD
                                 CaptureEntitySnapshot(ent, snapById);
                                 ent.UpgradeOpen();
                                 ent.ColorIndex = 256;
-                                try { ent.Linetype = "ByLayer"; } catch { }
+                                try { ent.Linetype = "ByLayer"; } catch (System.Exception __swallowed12) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L923", __swallowed12); }
                                 ent.RecordGraphicsModified(true);
                                 standardizedCount++;
                             }
@@ -953,7 +952,7 @@ namespace AIEngineer.AutoCAD
                                             passPurged++;
                                         }
                                     }
-                                    catch { }
+                                    catch (System.Exception __swallowed13) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L955", __swallowed13); }
                                 }
                             }
                             if (passPurged == 0) break;
@@ -1133,7 +1132,7 @@ namespace AIEngineer.AutoCAD
                                     if (!targetExt.HasValue) targetExt = mex;
                                     else { Extents3d u = targetExt.Value; u.AddExtents(mex); targetExt = u; }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed14) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1135", __swallowed14); }
                             }
                         }
 
@@ -1181,7 +1180,7 @@ namespace AIEngineer.AutoCAD
 
                 List<string> reqLayouts = ExtractStringListArg(args, "layouts");
                 object oldBgPlot = null;
-                try { oldBgPlot = AcadApp.GetSystemVariable("BACKGROUNDPLOT"); AcadApp.SetSystemVariable("BACKGROUNDPLOT", 0); } catch { }
+                try { oldBgPlot = AcadApp.GetSystemVariable("BACKGROUNDPLOT"); AcadApp.SetSystemVariable("BACKGROUNDPLOT", 0); } catch (System.Exception __swallowed15) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1183", __swallowed15); }
 
                 List<string> plottedLayouts = new List<string>();
                 try
@@ -1247,7 +1246,7 @@ namespace AIEngineer.AutoCAD
                 }
                 finally
                 {
-                    if (oldBgPlot != null) { try { AcadApp.SetSystemVariable("BACKGROUNDPLOT", oldBgPlot); } catch { } }
+                    if (oldBgPlot != null) { try { AcadApp.SetSystemVariable("BACKGROUNDPLOT", oldBgPlot); } catch (System.Exception __swallowed16) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1249", __swallowed16); } }
                 }
 
                 return Ok(new Dictionary<string, object>
@@ -1308,7 +1307,7 @@ namespace AIEngineer.AutoCAD
                                 if (meta.ContainsKey("units")) item["units"] = meta["units"];
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed17) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1310", __swallowed17); }
                     }
                     entries.Add(item);
                 }
@@ -1426,7 +1425,7 @@ namespace AIEngineer.AutoCAD
                             ms.AppendEntity(br);
                             tr.AddNewlyCreatedDBObject(br, true);
                             createdIds.Add(br.ObjectId);
-                            try { placedExt = br.GeometricExtents; } catch { }
+                            try { placedExt = br.GeometricExtents; } catch (System.Exception __swallowed18) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1428", __swallowed18); }
 
                             db.UpdateExt(true);
                             tr.Commit();
@@ -1663,7 +1662,7 @@ namespace AIEngineer.AutoCAD
                 using (DocumentLock pickLock = doc.LockDocument())
                 {
                     int cmdActive = 0;
-                    try { cmdActive = Convert.ToInt32(AcadApp.GetSystemVariable("CMDACTIVE"), CultureInfo.InvariantCulture); } catch { }
+                    try { cmdActive = Convert.ToInt32(AcadApp.GetSystemVariable("CMDACTIVE"), CultureInfo.InvariantCulture); } catch (System.Exception __swallowed19) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1665", __swallowed19); }
                     if (cmdActive == 0)
                     {
                         TrySetFocusToDwgView(doc);
@@ -1714,7 +1713,7 @@ namespace AIEngineer.AutoCAD
             {
                 if (zoom && !db.TileMode)
                 {
-                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch { }
+                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch (System.Exception __swallowed20) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1716", __swallowed20); }
                 }
 
                 using (Transaction tr = db.TransactionManager.StartTransaction())
@@ -1755,7 +1754,7 @@ namespace AIEngineer.AutoCAD
                                 else { Extents3d c = drawingExt.Value; c.AddExtents(dex); drawingExt = c; }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed21) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1757", __swallowed21); }
 
                         if (!IsEntityVisible(ent, layerHiddenFlags)) continue;
 
@@ -1787,7 +1786,7 @@ namespace AIEngineer.AutoCAD
                                         });
                                     }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed22) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1789", __swallowed22); }
                             }
                             continue;
                         }
@@ -1813,7 +1812,7 @@ namespace AIEngineer.AutoCAD
                                         });
                                     }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed23) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1815", __swallowed23); }
                             }
                             continue;
                         }
@@ -1852,7 +1851,7 @@ namespace AIEngineer.AutoCAD
                                     });
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed24) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1854", __swallowed24); }
                             continue;
                         }
 
@@ -1897,7 +1896,7 @@ namespace AIEngineer.AutoCAD
                                     }
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed25) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1899", __swallowed25); }
                             continue;
                         }
 
@@ -1938,7 +1937,7 @@ namespace AIEngineer.AutoCAD
                                         if (!restrictToExplicitSet) continue;
                                     }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed26) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1940", __swallowed26); }
                             }
                         }
 
@@ -1992,7 +1991,7 @@ namespace AIEngineer.AutoCAD
                                         }
                                     }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed27) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1994", __swallowed27); }
                             }
                         }
                         else if (ent is Polyline2d)
@@ -2545,10 +2544,10 @@ namespace AIEngineer.AutoCAD
                         else if (sh.SourceColor != null)
                         {
                             ldr.Color = sh.SourceColor;
-                            try { ldr.Dimclrd = sh.SourceColor; } catch { }
+                            try { ldr.Dimclrd = sh.SourceColor; } catch (System.Exception __swallowed28) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L2547", __swallowed28); }
                         }
                         ldr.DimensionStyle = db.Dimstyle;
-                        try { ldr.Dimldrblk = ObjectId.Null; } catch { }
+                        try { ldr.Dimldrblk = ObjectId.Null; } catch (System.Exception __swallowed29) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L2550", __swallowed29); }
                         ldr.HasArrowHead = true;
                         ldr.IsSplined = false;
                         ldr.Dimasz = dimasz;
@@ -2613,7 +2612,7 @@ namespace AIEngineer.AutoCAD
                                     }
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed30) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L2615", __swallowed30); }
                         }
 
                         // Attach AIENG_COORD_LDR XData if paired with numbered coordinate callout near a BlockReference
@@ -2688,7 +2687,7 @@ namespace AIEngineer.AutoCAD
                                     erasedIds.Add(sh.PrimaryId);
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed31) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L2690", __swallowed31); }
 
                             for (int ei = 0; ei < sh.ExtraErasedIds.Count; ei++)
                             {
@@ -2703,7 +2702,7 @@ namespace AIEngineer.AutoCAD
                                         erasedIds.Add(eid);
                                     }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed32) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L2705", __swallowed32); }
                             }
 
                             if (usedHead != null && consumedHeadPrimaryIds.Add(usedHead.PrimaryId))
@@ -2721,7 +2720,7 @@ namespace AIEngineer.AutoCAD
                                             erasedIds.Add(hid);
                                         }
                                     }
-                                    catch { }
+                                    catch (System.Exception __swallowed33) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L2723", __swallowed33); }
                                 }
                             }
                         }
@@ -2741,7 +2740,7 @@ namespace AIEngineer.AutoCAD
                                     highlightErasedCount++;
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed34) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L2743", __swallowed34); }
                         }
                     }
 

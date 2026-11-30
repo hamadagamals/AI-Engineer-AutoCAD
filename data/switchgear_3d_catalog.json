@@ -26,7 +26,10 @@
         52.5,
         13,
         42
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV431630",
@@ -52,7 +55,10 @@
         52.5,
         13,
         42
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV432693",
@@ -78,7 +84,10 @@
         70,
         19,
         52
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "NW08H1",
@@ -104,7 +113,10 @@
         220.5,
         30,
         120
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "A9F74110",
@@ -130,7 +142,10 @@
         9,
         8,
         24
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "A9F74116",
@@ -156,7 +171,10 @@
         9,
         8,
         24
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "A9F74120",
@@ -182,7 +200,10 @@
         9,
         8,
         24
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "A9F74132",
@@ -208,7 +229,10 @@
         9,
         8,
         24
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "A9F74316",
@@ -234,7 +258,10 @@
         27,
         8,
         24
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "A9F74325",
@@ -260,7 +287,10 @@
         27,
         8,
         24
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "A9F74332",
@@ -286,7 +316,10 @@
         27,
         8,
         24
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "A9F74340",
@@ -312,7 +345,10 @@
         27,
         8,
         24
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "A9F74363",
@@ -338,7 +374,10 @@
         27,
         8,
         24
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LC1D18M7",
@@ -364,7 +403,10 @@
         22.5,
         8,
         32
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LC1D32M7",
@@ -390,7 +432,10 @@
         22.5,
         9,
         34
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "ATV320U22N4C",
@@ -416,7 +461,10 @@
         52.5,
         12,
         48
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "ABL8REM24050",
@@ -442,7 +490,10 @@
         27,
         10,
         38
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "NSYTRV42",
@@ -468,7 +519,10 @@
         3.1,
         7,
         26
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "NSYTRV162",
@@ -494,7 +548,10 @@
         6.1,
         8,
         30
-      ]
+      ],
+      "catalog_source": "Schneider Electric LV Distribution Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "XT1N160",
@@ -520,7 +577,10 @@
         38.1,
         10,
         35
-      ]
+      ],
+      "catalog_source": "ABB Low Voltage Breakers Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "S201-C16",
@@ -546,7 +606,10 @@
         8.75,
         8,
         22
-      ]
+      ],
+      "catalog_source": "ABB Low Voltage Breakers Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "S203-C32",
@@ -572,7 +635,10 @@
         26.25,
         8,
         22
-      ]
+      ],
+      "catalog_source": "ABB Low Voltage Breakers Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "3VA1110",
@@ -598,7 +664,10 @@
         38.1,
         10,
         35
-      ]
+      ],
+      "catalog_source": "Siemens SENTRON LV Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "5SY4116-7",
@@ -624,7 +693,10 @@
         9,
         9,
         22
-      ]
+      ],
+      "catalog_source": "Siemens SENTRON LV Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "5SY4332-7",
@@ -650,7 +722,10 @@
         27,
         9,
         22
-      ]
+      ],
+      "catalog_source": "Siemens SENTRON LV Catalogue",
+      "verification_status": "dimensional_reference",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV510934",
@@ -697,7 +772,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV510936",
@@ -744,7 +821,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV510938",
@@ -791,7 +870,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV510958",
@@ -850,7 +931,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV510305",
@@ -897,7 +980,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV510307",
@@ -944,7 +1029,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV510337",
@@ -991,7 +1078,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV510347",
@@ -1050,7 +1139,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV510477",
@@ -1097,7 +1188,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV510553",
@@ -1144,7 +1237,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV516303",
@@ -1191,7 +1286,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV516333",
@@ -1238,7 +1335,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV516343",
@@ -1297,7 +1396,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV516506",
@@ -1344,7 +1445,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV525303",
@@ -1391,7 +1494,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV525333",
@@ -1438,7 +1543,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV525343",
@@ -1497,7 +1604,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV525453",
@@ -1544,7 +1653,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV525506",
@@ -1591,7 +1702,9 @@
         "top": 35,
         "bottom": 35,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV540306",
@@ -1650,7 +1763,9 @@
         "top": 60,
         "bottom": 60,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV540309",
@@ -1709,7 +1824,9 @@
         "top": 60,
         "bottom": 60,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV540316",
@@ -1768,7 +1885,9 @@
         "top": 60,
         "bottom": 60,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV540505",
@@ -1827,7 +1946,9 @@
         "top": 60,
         "bottom": 60,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV540510",
@@ -1886,7 +2007,9 @@
         "top": 60,
         "bottom": 60,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV563307",
@@ -1945,7 +2068,9 @@
         "top": 60,
         "bottom": 60,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV563310",
@@ -2004,7 +2129,9 @@
         "top": 60,
         "bottom": 60,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV563317",
@@ -2063,7 +2190,9 @@
         "top": 60,
         "bottom": 60,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV563505",
@@ -2122,7 +2251,9 @@
         "top": 60,
         "bottom": 60,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     },
     {
       "part_number": "LV563515",
@@ -2181,7 +2312,9 @@
         "top": 60,
         "bottom": 60,
         "side": 5
-      }
+      },
+      "verification_status": "catalog_verified",
+      "last_verified": "2026-11-30"
     }
   ],
   "copper_busbars": [

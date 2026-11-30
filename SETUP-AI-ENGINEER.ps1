@@ -2,17 +2,20 @@
 .SYNOPSIS
     AI-Engineer Commercial Setup and In-App Host Integration Wizard (AutoCAD & Revit).
 .DESCRIPTION
-    Installs dependencies, configures selectable multi-LLM providers (Gemini, Claude, OpenAI/Codex),
-    deploys AutoCAD and Revit plugins, and starts the verified local background bridge.
+    Installs dependencies, configures selectable multi-LLM providers (Gemini, Claude, OpenAI/Codex, Local/Custom)
+    using DPAPI-encrypted storage, builds and deploys AutoCAD (.bundle) and Revit (.addin) plugins,
+    and optionally starts the verified local background bridge.
 #>
 
 param(
     [switch]$SkipTests,
+    [switch]$SkipBridge,
     [switch]$Unattended,
     [string]$ProviderMode = "auto",
     [string]$GeminiKey = "",
     [string]$ClaudeKey = "",
-    [string]$OpenAIKey = ""
+    [string]$OpenAIKey = "",
+    [string]$LocalBaseUrl = ""
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,11 +46,244 @@ function Wait-BridgeReady([Diagnostics.Process]$Process, [int]$Port = 8765) {
     Fail "The operator bridge did not become healthy on 127.0.0.1:$Port. Review the bridge window for the exact error."
 }
 
+function Read-PlainSecret([string]$Prompt) {
+    $sec = Read-Host $Prompt -AsSecureString
+    if ($null -eq $sec -or $sec.Length -eq 0) { return "" }
+    $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try {
+        $rawStr = [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+        if ($null -eq $rawStr) { return "" }
+        return $rawStr.Trim()
+    } finally {
+        [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    }
+}
+
+function Ensure-DpapiHelper {
+    if ("AIEngineerSetupDpapi" -as [type]) { return }
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class AIEngineerSetupDpapi
+{
+    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("AI-Engineer.AutoCAD.DirectAiConfig.v1");
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DATA_BLOB
+    {
+        public int cbData;
+        public IntPtr pbData;
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CryptProtectData(
+        ref DATA_BLOB pDataIn,
+        string szDataDescr,
+        ref DATA_BLOB pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        int dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    public static string Protect(string plain)
+    {
+        string trimmed = (plain ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed)) return "";
+        byte[] plainBytes = Encoding.UTF8.GetBytes(trimmed);
+        DATA_BLOB inBlob = new DATA_BLOB();
+        DATA_BLOB entBlob = new DATA_BLOB();
+        DATA_BLOB outBlob = new DATA_BLOB();
+        try
+        {
+            inBlob.cbData = plainBytes.Length;
+            inBlob.pbData = Marshal.AllocHGlobal(plainBytes.Length);
+            Marshal.Copy(plainBytes, 0, inBlob.pbData, plainBytes.Length);
+
+            entBlob.cbData = Entropy.Length;
+            entBlob.pbData = Marshal.AllocHGlobal(Entropy.Length);
+            Marshal.Copy(Entropy, 0, entBlob.pbData, Entropy.Length);
+
+            if (!CryptProtectData(ref inBlob, null, ref entBlob, IntPtr.Zero, IntPtr.Zero, 0, out outBlob))
+                throw new InvalidOperationException("DPAPI CryptProtectData failed with Win32 error " + Marshal.GetLastWin32Error());
+
+            byte[] encBytes = new byte[outBlob.cbData];
+            Marshal.Copy(outBlob.pbData, encBytes, 0, outBlob.cbData);
+            return "dpapi:" + Convert.ToBase64String(encBytes);
+        }
+        finally
+        {
+            Array.Clear(plainBytes, 0, plainBytes.Length);
+            if (inBlob.pbData != IntPtr.Zero) Marshal.FreeHGlobal(inBlob.pbData);
+            if (entBlob.pbData != IntPtr.Zero) Marshal.FreeHGlobal(entBlob.pbData);
+            if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
+        }
+    }
+}
+"@
+}
+
+function Save-DirectAiConfig(
+    [string]$DirectProvider,
+    [string]$GemKey,
+    [string]$ClaKey,
+    [string]$OaiKey,
+    [string]$OaiBaseUrl,
+    [string]$OaiApiMode
+) {
+    $cfgDir = Join-Path $env:APPDATA "AI-Engineer"
+    New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null
+    $cfgPath = Join-Path $cfgDir "direct_ai_config.json"
+
+    $obj = [ordered]@{}
+    if (Test-Path -LiteralPath $cfgPath -PathType Leaf) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($cfgPath, (New-Object System.Text.UTF8Encoding($false)))
+            $parsed = $raw | ConvertFrom-Json
+            if ($null -ne $parsed) {
+                foreach ($prop in $parsed.PSObject.Properties) {
+                    $obj[$prop.Name] = $prop.Value
+                }
+            }
+        } catch {}
+    }
+
+    Ensure-DpapiHelper
+    if (-not [string]::IsNullOrWhiteSpace($DirectProvider)) {
+        $obj["provider"] = $DirectProvider.Trim().ToLowerInvariant()
+    } elseif (-not $obj.Contains("provider")) {
+        $obj["provider"] = "gemini"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($GemKey)) {
+        $obj["gemini_api_key"] = [AIEngineerSetupDpapi]::Protect($GemKey)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ClaKey)) {
+        $obj["claude_api_key"] = [AIEngineerSetupDpapi]::Protect($ClaKey)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($OaiKey)) {
+        $obj["openai_api_key"] = [AIEngineerSetupDpapi]::Protect($OaiKey)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($OaiBaseUrl)) {
+        $obj["openai_base_url"] = $OaiBaseUrl.Trim().TrimEnd('/')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($OaiApiMode)) {
+        $obj["openai_api_mode"] = $OaiApiMode.Trim().ToLowerInvariant()
+    }
+
+    $json = $obj | ConvertTo-Json -Depth 5
+    $tmp = "$cfgPath." + [guid]::NewGuid().ToString('N') + ".tmp"
+    [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
+    if (Test-Path -LiteralPath $cfgPath -PathType Leaf) {
+        [System.IO.File]::Replace($tmp, $cfgPath, $null)
+    } else {
+        [System.IO.File]::Move($tmp, $cfgPath)
+    }
+    return $cfgPath
+}
+
+function Write-AutoCADBundlePackage(
+    [string]$BundleRoot,
+    [string]$Net4xDir,
+    [string]$Net8Dir
+) {
+    if (Test-Path -LiteralPath $BundleRoot) {
+        Remove-Item -LiteralPath $BundleRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $componentsXml = New-Object System.Text.StringBuilder
+
+    if (-not [string]::IsNullOrWhiteSpace($Net4xDir) -and (Test-Path -LiteralPath (Join-Path $Net4xDir "AIEngineer.AutoCAD.Context.dll") -PathType Leaf)) {
+        $win4xDir = Join-Path $BundleRoot "Contents\Windows\net4x"
+        New-Item -ItemType Directory -Path $win4xDir -Force | Out-Null
+        foreach ($fname in @("AIEngineer.AutoCAD.Context.dll", "AIEngineer.AutoCAD.PanelManufacturing.dll", "settings.json")) {
+            $src = Join-Path $Net4xDir $fname
+            if (Test-Path -LiteralPath $src -PathType Leaf) {
+                Copy-Item -LiteralPath $src -Destination (Join-Path $win4xDir $fname) -Force
+            }
+        }
+        [void]$componentsXml.AppendLine(@"
+  <Components Description="AutoCAD 2015-2024 x64 (.NET Framework 4.x) managed extension">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD" SeriesMin="R20.0" SeriesMax="R24.3" />
+    <ComponentEntry
+      AppName="AIEngineer.AutoCAD.Context"
+      ModuleName="./Contents/Windows/net4x/AIEngineer.AutoCAD.Context.dll"
+      AppDescription="AI-Engineer In-App Conversational Palette"
+      LoadOnAutoCADStartup="True">
+      <Commands GroupName="AIENGINEER">
+        <Command Global="AIENGPALETTE" Local="AIENGPALETTE" />
+        <Command Global="AIENGCONTEXT" Local="AIENGCONTEXT" />
+        <Command Global="AIENGDRAWINGCONTEXT" Local="AIENGDRAWINGCONTEXT" />
+        <Command Global="AIENGPANEL" Local="AIENGPANEL" />
+        <Command Global="PANELAI" Local="PANELAI" />
+        <Command Global="AIENGPANELMFG" Local="AIENGPANELMFG" />
+        <Command Global="AIENGINVENTORY" Local="AIENGINVENTORY" />
+        <Command Global="AIENGDIALUX" Local="AIENGDIALUX" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+"@)
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($Net8Dir) -and (Test-Path -LiteralPath (Join-Path $Net8Dir "AIEngineer.AutoCAD.Context.dll") -PathType Leaf)) {
+        $win8Dir = Join-Path $BundleRoot "Contents\Windows\net8"
+        New-Item -ItemType Directory -Path $win8Dir -Force | Out-Null
+        foreach ($fname in @("AIEngineer.AutoCAD.Context.dll", "AIEngineer.AutoCAD.PanelManufacturing.dll", "settings.json")) {
+            $src = Join-Path $Net8Dir $fname
+            if (Test-Path -LiteralPath $src -PathType Leaf) {
+                Copy-Item -LiteralPath $src -Destination (Join-Path $win8Dir $fname) -Force
+            }
+        }
+        [void]$componentsXml.AppendLine(@"
+  <Components Description="AutoCAD 2025-2026+ x64 (.NET 8) managed extension">
+    <RuntimeRequirements OS="Win64" Platform="AutoCAD" SeriesMin="R25.0" SeriesMax="R27.9" />
+    <ComponentEntry
+      AppName="AIEngineer.AutoCAD.Context.Net8"
+      ModuleName="./Contents/Windows/net8/AIEngineer.AutoCAD.Context.dll"
+      AppDescription="AI-Engineer In-App Conversational Palette (.NET 8)"
+      LoadOnAutoCADStartup="True">
+      <Commands GroupName="AIENGINEER">
+        <Command Global="AIENGPALETTE" Local="AIENGPALETTE" />
+        <Command Global="AIENGCONTEXT" Local="AIENGCONTEXT" />
+        <Command Global="AIENGDRAWINGCONTEXT" Local="AIENGDRAWINGCONTEXT" />
+        <Command Global="AIENGPANEL" Local="AIENGPANEL" />
+        <Command Global="PANELAI" Local="PANELAI" />
+        <Command Global="AIENGPANELMFG" Local="AIENGPANELMFG" />
+        <Command Global="AIENGINVENTORY" Local="AIENGINVENTORY" />
+        <Command Global="AIENGDIALUX" Local="AIENGDIALUX" />
+      </Commands>
+    </ComponentEntry>
+  </Components>
+"@)
+    }
+
+    $pkgXml = @"
+<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage
+  SchemaVersion="1.0"
+  AutodeskProduct="AutoCAD"
+  ProductType="Application"
+  Name="AI-Engineer AutoCAD Copilot"
+  Description="AI-Engineer In-App Conversational Palette and Electrical Engineering Copilot"
+  AppVersion="0.18.0"
+  Author="AI-Engineer"
+  ProductCode="{4D746980-4694-4A15-9F8B-A4B0C9D29C50}"
+  UpgradeCode="{209DDA4D-450E-47E0-AD50-C19ED63A66BB}">
+  <CompanyDetails Name="AI-Engineer" />
+$($componentsXml.ToString().TrimEnd())
+</ApplicationPackage>
+"@
+    New-Item -ItemType Directory -Path $BundleRoot -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $BundleRoot "PackageContents.xml"), $pkgXml, (New-Object System.Text.UTF8Encoding($false)))
+}
+
 if ($env:OS -ne 'Windows_NT') {
     Fail 'This installer must be run on Windows.'
 }
 
-Clear-Host
+try { Clear-Host } catch {}
 Write-Host "========================================================================" -ForegroundColor Yellow
 Write-Host "             AI-Engineer — AutoCAD & Revit Copilot Setup                " -ForegroundColor White
 Write-Host "     مساعد المهندس الكهربائي و BIM الذكي داخل الأوتوكاد والريفت        " -ForegroundColor Cyan
@@ -86,6 +322,7 @@ if (-not $SkipTests) {
     $pytestBase = Join-Path $PSScriptRoot ("test-temp\pt-setup-" + [guid]::NewGuid().ToString('N'))
     try {
         & $pythonExe -m pytest tests/test_claude_provider.py tests/test_redline_review.py tests/test_spec_matcher.py tests/test_viewport_vision.py -q -p no:cacheprovider --basetemp $pytestBase
+        if ($LASTEXITCODE -ne 0) { Fail 'Core verification tests failed.' }
     }
     finally {
         if (Test-Path -LiteralPath $pytestBase) {
@@ -94,92 +331,163 @@ if (-not $SkipTests) {
     }
 }
 
-# 3. Configure Multi-LLM AI Providers
-Step 'إعداد مزودي الذكاء الاصطناعي (Configuring Selectable AI Providers)'
-if (-not $Unattended) {
+# 3. Configure Multi-LLM AI Providers (DPAPI encrypted, never persisted as plaintext env vars)
+Step 'إعداد مزودي الذكاء الاصطناعي (Configuring Selectable AI Providers via DPAPI)'
+$selectedDirectProvider = ""
+$selectedBridgeProvider = ""
+$gemSecret = $GeminiKey.Trim()
+$claSecret = $ClaudeKey.Trim()
+$oaiSecret = $OpenAIKey.Trim()
+$oaiUrl = ""
+$oaiMode = ""
+
+if ($Unattended) {
+    $normMode = if ([string]::IsNullOrWhiteSpace($ProviderMode)) { "auto" } else { $ProviderMode.Trim().ToLowerInvariant() }
+    switch ($normMode) {
+        "gemini" { $selectedDirectProvider = "gemini"; $selectedBridgeProvider = "gemini" }
+        "claude" { $selectedDirectProvider = "claude"; $selectedBridgeProvider = "claude" }
+        "openai" { $selectedDirectProvider = "openai"; $selectedBridgeProvider = "openai"; $oaiUrl = "https://api.openai.com/v1"; $oaiMode = "responses" }
+        "local"  {
+            $selectedDirectProvider = "openai"
+            $selectedBridgeProvider = "ollama"
+            $oaiUrl = if ([string]::IsNullOrWhiteSpace($LocalBaseUrl)) { "http://127.0.0.1:11434/v1" } else { $LocalBaseUrl.Trim() }
+            $oaiMode = "chat_completions"
+        }
+        default {
+            if (-not [string]::IsNullOrWhiteSpace($gemSecret)) { $selectedDirectProvider = "gemini"; $selectedBridgeProvider = "gemini" }
+            elseif (-not [string]::IsNullOrWhiteSpace($claSecret)) { $selectedDirectProvider = "claude"; $selectedBridgeProvider = "claude" }
+            elseif (-not [string]::IsNullOrWhiteSpace($oaiSecret)) { $selectedDirectProvider = "openai"; $selectedBridgeProvider = "openai" }
+        }
+    }
+} else {
     Write-Host "`nاختر مزود الذكاء الاصطناعي الأساسي (Choose Default AI Provider):" -ForegroundColor Yellow
     Write-Host "1) Google Gemini (Recommended - فائق السرعة واقتصادي)"
-    Write-Host "2) Anthropic Claude (Claude 3.7 / 3.5 Sonnet - قدرة برمجية وهندسية فائقة)"
-    Write-Host "3) OpenAI / Codex (GPT-4o / GPT-5 / Codex)"
-    Write-Host "4) Local / Custom Endpoint (Ollama / Local LLM)"
-    Write-Host "5) تخطي الإعداد الآن (Skip for now - keep existing environment)"
-    
+    Write-Host "2) Anthropic Claude (Claude Sonnet / Opus - قدرة برمجية وهندسية فائقة)"
+    Write-Host "3) OpenAI / Codex (GPT-5 / Codex / GPT-4o)"
+    Write-Host "4) Local / Custom Endpoint (Ollama / LM Studio on 127.0.0.1)"
+    Write-Host "5) تخطي الإعداد الآن (Skip for now - keep existing DPAPI config)"
+
     $choice = Read-Host "`nأدخل اختيارك [1-5]"
     switch ($choice) {
         "1" {
-            $key = Read-Host "أدخل مفتاح Gemini API Key (أو اضغط Enter للاحتفاظ بالحالي)"
-            if ($key.Trim()) {
-                [Environment]::SetEnvironmentVariable("GEMINI_API_KEY", $key.Trim(), "User")
-                $env:GEMINI_API_KEY = $key.Trim()
+            $inputKey = Read-PlainSecret "أدخل مفتاح Gemini API Key (إدخال مخفي - Enter للاحتفاظ بالحالي)"
+            if (-not [string]::IsNullOrWhiteSpace($inputKey)) { $gemSecret = $inputKey }
+            $selectedDirectProvider = "gemini"
+            $selectedBridgeProvider = "gemini"
+            if (-not [string]::IsNullOrWhiteSpace($gemSecret)) {
+                $env:GEMINI_API_KEY = $gemSecret
+                $env:AI_ENGINEER_GEMINI_ENABLE = "1"
             }
-            [Environment]::SetEnvironmentVariable("AI_ENGINEER_PROVIDER", "gemini", "User")
-            [Environment]::SetEnvironmentVariable("AI_ENGINEER_GEMINI_ENABLE", "1", "User")
-            $env:AI_ENGINEER_PROVIDER = "gemini"
-            $env:AI_ENGINEER_GEMINI_ENABLE = "1"
-            Write-Host "تم ضبط المزود على Gemini بنجاح." -ForegroundColor Green
         }
         "2" {
-            $key = Read-Host "أدخل مفتاح Anthropic Claude API Key (أو اضغط Enter للاحتفاظ بالحالي)"
-            if ($key.Trim()) {
-                [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $key.Trim(), "User")
-                $env:ANTHROPIC_API_KEY = $key.Trim()
+            $inputKey = Read-PlainSecret "أدخل مفتاح Anthropic Claude API Key (إدخال مخفي - Enter للاحتفاظ بالحالي)"
+            if (-not [string]::IsNullOrWhiteSpace($inputKey)) { $claSecret = $inputKey }
+            $selectedDirectProvider = "claude"
+            $selectedBridgeProvider = "claude"
+            if (-not [string]::IsNullOrWhiteSpace($claSecret)) {
+                $env:ANTHROPIC_API_KEY = $claSecret
+                $env:AI_ENGINEER_CLAUDE_ENABLE = "1"
             }
-            [Environment]::SetEnvironmentVariable("AI_ENGINEER_PROVIDER", "claude", "User")
-            [Environment]::SetEnvironmentVariable("AI_ENGINEER_CLAUDE_ENABLE", "1", "User")
-            $env:AI_ENGINEER_PROVIDER = "claude"
-            $env:AI_ENGINEER_CLAUDE_ENABLE = "1"
-            Write-Host "تم ضبط المزود على Claude بنجاح." -ForegroundColor Green
         }
         "3" {
-            $key = Read-Host "أدخل مفتاح OpenAI API Key (أو اضغط Enter للاحتفاظ بالحالي)"
-            if ($key.Trim()) {
-                [Environment]::SetEnvironmentVariable("OPENAI_API_KEY", $key.Trim(), "User")
-                $env:OPENAI_API_KEY = $key.Trim()
+            $inputKey = Read-PlainSecret "أدخل مفتاح OpenAI API Key (إدخال مخفي - Enter للاحتفاظ بالحالي)"
+            if (-not [string]::IsNullOrWhiteSpace($inputKey)) { $oaiSecret = $inputKey }
+            $selectedDirectProvider = "openai"
+            $selectedBridgeProvider = "openai"
+            $oaiUrl = "https://api.openai.com/v1"
+            $oaiMode = "responses"
+            if (-not [string]::IsNullOrWhiteSpace($oaiSecret)) {
+                $env:OPENAI_API_KEY = $oaiSecret
+                $env:AI_ENGINEER_OPENAI_ENABLE = "1"
             }
-            [Environment]::SetEnvironmentVariable("AI_ENGINEER_PROVIDER", "openai", "User")
-            [Environment]::SetEnvironmentVariable("AI_ENGINEER_OPENAI_ENABLE", "1", "User")
-            $env:AI_ENGINEER_PROVIDER = "openai"
-            $env:AI_ENGINEER_OPENAI_ENABLE = "1"
-            Write-Host "تم ضبط المزود على OpenAI بنجاح." -ForegroundColor Green
+        }
+        "4" {
+            $endpoint = Read-Host "أدخل رابط الخادم المحلي (الافتراضي: http://127.0.0.1:11434/v1)"
+            if ([string]::IsNullOrWhiteSpace($endpoint)) { $endpoint = "http://127.0.0.1:11434/v1" }
+            $selectedDirectProvider = "openai"
+            $selectedBridgeProvider = "ollama"
+            $oaiUrl = $endpoint.Trim()
+            $oaiMode = "chat_completions"
+            if ([string]::IsNullOrWhiteSpace($oaiSecret)) { $oaiSecret = "local-ollama" }
         }
         default {
-            Write-Host "تم تخطي تغيير المزود؛ سيتم استخدام الإعدادات الافتراضية." -ForegroundColor Cyan
+            Write-Host "تم تخطي تغيير المزود؛ سيتم استخدام الإعدادات المشفرة الحالية." -ForegroundColor Cyan
         }
     }
 }
 
-# 4. Deploy AutoCAD Plugin
+if (-not [string]::IsNullOrWhiteSpace($selectedDirectProvider) -or
+    -not [string]::IsNullOrWhiteSpace($gemSecret) -or
+    -not [string]::IsNullOrWhiteSpace($claSecret) -or
+    -not [string]::IsNullOrWhiteSpace($oaiSecret) -or
+    -not [string]::IsNullOrWhiteSpace($oaiUrl)) {
+    $savedCfg = Save-DirectAiConfig -DirectProvider $selectedDirectProvider -GemKey $gemSecret -ClaKey $claSecret -OaiKey $oaiSecret -OaiBaseUrl $oaiUrl -OaiApiMode $oaiMode
+    [Environment]::SetEnvironmentVariable("AI_ENGINEER_DIRECT_PROVIDER", $selectedDirectProvider, "User")
+    $env:AI_ENGINEER_DIRECT_PROVIDER = $selectedDirectProvider
+    if (-not [string]::IsNullOrWhiteSpace($selectedBridgeProvider)) {
+        [Environment]::SetEnvironmentVariable("AI_ENGINEER_PROVIDER", $selectedBridgeProvider, "User")
+        $env:AI_ENGINEER_PROVIDER = $selectedBridgeProvider
+    }
+    Success "تم حفظ المفاتيح مشفرة بـ DPAPI داخل: $savedCfg"
+}
+
+# 4. Build & Deploy AutoCAD Plugin (.bundle for AutoCAD 2015-2026+)
 Step 'تثبيت وبناء إضافات أوتوكاد (Building & Deploying AutoCAD Plugins)'
-$acadDetectedRoot = $null
-for ($yr = 2030; $yr -ge 2015; $yr--) {
-    $cand = "C:\Program Files\Autodesk\AutoCAD $yr"
-    if (Test-Path -LiteralPath (Join-Path $cand "accoremgd.dll") -PathType Leaf) {
-        $acadDetectedRoot = $cand
-        break
-    }
-}
+$workspaceRoot = Join-Path $PSScriptRoot "workspace"
 $autocadBuildScript = Join-Path $PSScriptRoot "integrations\autocad_context_plugin\build.ps1"
-if ($null -ne $acadDetectedRoot -and (Test-Path -LiteralPath $autocadBuildScript -PathType Leaf)) {
-    try {
-        $builtCtx = & $autocadBuildScript -WorkspaceRoot (Join-Path $PSScriptRoot "workspace") -AutoCADRoot $acadDetectedRoot
-        $bridgeDir = Join-Path $PSScriptRoot "workspace\.ai-engineer\autocad\context\bridge"
-        Success "تم بناء Context.dll + PanelManufacturing.dll بنجاح لأوتوكاد في: $bridgeDir"
-    } catch {
-        Write-Host "تحذير: تعذر البناء التلقائي لإضافة AutoCAD: $($_.Exception.Message)" -ForegroundColor Yellow
+$net4xBridgeDir = ""
+$net8BridgeDir = ""
+$detectedAcadYears = @()
+
+if (Test-Path -LiteralPath "C:\Program Files\Autodesk" -PathType Container) {
+    $detectedAcadYears = @(Get-ChildItem "C:\Program Files\Autodesk" -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^AutoCAD (\d{4})$' -and (Test-Path -LiteralPath (Join-Path $_.FullName "accoremgd.dll") -PathType Leaf) } |
+        ForEach-Object { [PSCustomObject]@{ Year = [int]$Matches[1]; Path = $_.FullName } } |
+        Sort-Object Year -Descending)
+}
+
+if ($detectedAcadYears.Count -gt 0 -and (Test-Path -LiteralPath $autocadBuildScript -PathType Leaf)) {
+    $net4xTarget = $detectedAcadYears | Where-Object { $_.Year -lt 2025 } | Select-Object -First 1
+    $net8Target = $detectedAcadYears | Where-Object { $_.Year -ge 2025 } | Select-Object -First 1
+
+    if ($null -ne $net4xTarget) {
+        try {
+            $out4x = Join-Path $workspaceRoot ".ai-engineer\autocad\context\bridge"
+            & $autocadBuildScript -WorkspaceRoot $workspaceRoot -AutoCADYear $net4xTarget.Year -AutoCADRoot $net4xTarget.Path -OutputDirectory $out4x | Out-Null
+            $net4xBridgeDir = $out4x
+            Success "تم بناء إضافة AutoCAD $($net4xTarget.Year) (.NET Framework) بنجاح في: $out4x"
+        } catch {
+            Write-Host "تحذير: تعذر بناء إضافة AutoCAD $($net4xTarget.Year): $($_.Exception.Message)" -ForegroundColor Yellow
+        }
     }
+    if ($null -ne $net8Target) {
+        try {
+            $out8 = Join-Path $workspaceRoot ".ai-engineer\autocad\context\bridge-net8"
+            & $autocadBuildScript -WorkspaceRoot $workspaceRoot -AutoCADYear $net8Target.Year -AutoCADRoot $net8Target.Path -OutputDirectory $out8 | Out-Null
+            $net8BridgeDir = $out8
+            Success "تم بناء إضافة AutoCAD $($net8Target.Year) (.NET 8) بنجاح في: $out8"
+        } catch {
+            Write-Host "تحذير: تعذر بناء إضافة AutoCAD $($net8Target.Year): $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+} else {
+    Write-Host "ملاحظة: لم يُعثر على تثبيت AutoCAD في C:\Program Files\Autodesk؛ تم تخطي بناء DLL أوتوكاد." -ForegroundColor Yellow
 }
-$acadPluginsDir = Join-Path $env:APPDATA "Autodesk\ApplicationPlugins"
-if (-not (Test-Path $acadPluginsDir)) {
+
+if (-not [string]::IsNullOrWhiteSpace($net4xBridgeDir) -or -not [string]::IsNullOrWhiteSpace($net8BridgeDir)) {
+    $stagingBundle = Join-Path $workspaceRoot ".ai-engineer\autocad\package\AIEngineer.bundle"
+    Write-AutoCADBundlePackage -BundleRoot $stagingBundle -Net4xDir $net4xBridgeDir -Net8Dir $net8BridgeDir
+    $acadPluginsDir = Join-Path $env:APPDATA "Autodesk\ApplicationPlugins"
     New-Item -ItemType Directory -Path $acadPluginsDir -Force | Out-Null
-}
-$targetBundle = Join-Path $acadPluginsDir "AIEngineer.bundle"
-$sourceBundle = Join-Path $PSScriptRoot "workspace - Copy\.ai-engineer\autocad\package\AIEngineer.bundle"
-if (Test-Path $sourceBundle) {
-    Copy-Item -Path $sourceBundle -Destination $targetBundle -Recurse -Force
+    $targetBundle = Join-Path $acadPluginsDir "AIEngineer.bundle"
+    if (Test-Path -LiteralPath $targetBundle) {
+        Remove-Item -LiteralPath $targetBundle -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Copy-Item -LiteralPath $stagingBundle -Destination $targetBundle -Recurse -Force
     Success "تم تثبيت حزمة AutoCAD Bundle بنجاح في: $targetBundle"
 }
 
-# 5. Deploy Revit Plugin
+# 5. Deploy Revit Plugin (2015-2026+)
 Step 'تثبيت وبناء إضافة ريفيت (Building & Deploying Revit Plugin)'
 $revitDirectBuild = Join-Path $PSScriptRoot "integrations\revit_direct_plugin\build.ps1"
 $revitBuilt = $false
@@ -189,31 +497,21 @@ if (Test-Path -LiteralPath $revitDirectBuild -PathType Leaf) {
         $revitBuilt = $true
         Success "تم بناء وتفعيل إضافة Revit Direct (2015-2026+) بنجاح."
     } catch {
-        Write-Host "ملاحظة: تعذر البناء التلقائي لإضافة Revit Direct: $($_.Exception.Message)" -ForegroundColor Yellow
-    }
-}
-if (-not $revitBuilt) {
-    $revitAddinsDir = Join-Path $env:APPDATA "Autodesk\Revit\Addins"
-    if (Test-Path $revitAddinsDir) {
-        $addinTemplate = Join-Path $PSScriptRoot "integrations\revit_readonly_plugin\AIEngineer.Revit.addin.template"
-        if (Test-Path $addinTemplate) {
-            $dllPath = Join-Path $PSScriptRoot "integrations\revit_readonly_plugin\bin\AIEngineer.Revit.dll"
-            $addinContent = (Get-Content $addinTemplate -Raw).Replace("{{ASSEMBLY_PATH}}", $dllPath)
-            foreach ($year in @("2024", "2025", "2026")) {
-                $yearDir = Join-Path $revitAddinsDir $year
-                if (Test-Path $yearDir) {
-                    Set-Content -Path (Join-Path $yearDir "AIEngineer.Revit.addin") -Value $addinContent -Encoding UTF8
-                    Success "تم تفعيل إضافة Revit $year في: $yearDir"
-                }
-            }
-        }
+        Write-Host "ملاحظة: تعذر بناء إضافة Revit Direct: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
 
-# 6. Start Operator Bridge Service
-Step 'تشغيل الخدمة المحلية ومحرك المحادثة (Starting Local AI-Engineer Service)'
-$port = if ($env:AI_ENGINEER_API_PORT) { $env:AI_ENGINEER_API_PORT } else { "8765" }
-$bridgeCommand = @"
+# 6. Start Operator Bridge Service (authenticated loopback)
+if (-not $SkipBridge) {
+    Step 'تشغيل الخدمة المحلية ومحرك المحادثة (Starting Local AI-Engineer Service)'
+    $port = if ($env:AI_ENGINEER_API_PORT) { $env:AI_ENGINEER_API_PORT } else { "8765" }
+    if ([string]::IsNullOrWhiteSpace($env:AI_ENGINEER_API_TOKEN) -or $env:AI_ENGINEER_API_TOKEN.Length -lt 32) {
+        $tokBytes = New-Object byte[] 32
+        $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $rng.GetBytes($tokBytes) } finally { $rng.Dispose() }
+        $env:AI_ENGINEER_API_TOKEN = [Convert]::ToBase64String($tokBytes)
+    }
+    $bridgeCommand = @"
 Set-Location '$($PSScriptRoot.Replace("'", "''"))';
 `$host.UI.RawUI.WindowTitle = 'AI-Engineer Host Service (127.0.0.1:$port)';
 Write-Host '=====================================================' -ForegroundColor Cyan;
@@ -223,12 +521,13 @@ Write-Host '=====================================================' -ForegroundCo
 & '$($pythonExe.Replace("'", "''"))' launcher.py operator --allow-project-root;
 "@
 
-$bridge = Start-Process powershell -PassThru -ArgumentList '-NoExit','-NoProfile','-ExecutionPolicy','Bypass','-Command',$bridgeCommand
-try {
-    $health = Wait-BridgeReady -Process $bridge -Port ([int]$port)
-    Success "خدمة الذكاء الاصطناعي تعمل الآن بنجاح على: http://127.0.0.1:$port (الإصدار: $($health.version))"
-} catch {
-    Write-Host "تنبيه: تم تشغيل الخدمة، ويمكن التحقق من نافذتها المستقلة." -ForegroundColor Yellow
+    $bridge = Start-Process powershell -PassThru -ArgumentList '-NoExit','-NoProfile','-ExecutionPolicy','Bypass','-Command',$bridgeCommand
+    try {
+        $health = Wait-BridgeReady -Process $bridge -Port ([int]$port)
+        Success "خدمة الذكاء الاصطناعي تعمل الآن بنجاح على: http://127.0.0.1:$port (الإصدار: $($health.version))"
+    } catch {
+        Write-Host "تنبيه: تم تشغيل الخدمة، ويمكن التحقق من نافذتها المستقلة." -ForegroundColor Yellow
+    }
 }
 
 Write-Host "`n========================================================================" -ForegroundColor Green

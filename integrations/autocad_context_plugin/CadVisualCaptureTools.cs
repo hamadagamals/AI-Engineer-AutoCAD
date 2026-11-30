@@ -73,7 +73,7 @@ namespace AIEngineer.AutoCAD
                     return CadColorToVisibleGdi(clr);
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L76", __swallowed1); }
             return GdiColor.FromArgb(220, 228, 236);
         }
 
@@ -143,7 +143,7 @@ namespace AIEngineer.AutoCAD
                         if (scr.X > 10.0 && scr.Y > 10.0) aspect = scr.X / scr.Y;
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L146", __swallowed2); }
                 aspect = Math.Max(0.4, Math.Min(3.2, aspect));
                 double halfH = viewH * 0.5;
                 double halfW = halfH * aspect;
@@ -293,7 +293,7 @@ namespace AIEngineer.AutoCAD
                             }
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L296", __swallowed3); }
                 }
 
                 Matrix3d nextXform = xform * br.BlockTransform;
@@ -331,7 +331,7 @@ namespace AIEngineer.AutoCAD
                                 capMinX, capMinY, capMaxX, capMaxY, offsetX, offsetY, scale, g, ref primitivesDrawn, ref textsDrawn);
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L334", __swallowed4); }
                 }
                 return;
             }
@@ -439,7 +439,7 @@ namespace AIEngineer.AutoCAD
                         g.DrawLines(pen, pts);
                         primitivesDrawn++;
                     }
-                    catch { }
+                    catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L442", __swallowed5); }
                 }
                 else if (ent is Spline)
                 {
@@ -459,7 +459,7 @@ namespace AIEngineer.AutoCAD
                         g.DrawLines(pen, pts);
                         primitivesDrawn++;
                     }
-                    catch { }
+                    catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L462", __swallowed6); }
                 }
                 else if (ent is Solid)
                 {
@@ -481,7 +481,7 @@ namespace AIEngineer.AutoCAD
                             g.FillPolygon(brs, poly);
                         primitivesDrawn++;
                     }
-                    catch { }
+                    catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L484", __swallowed7); }
                 }
                 else if (ent is Leader)
                 {
@@ -531,7 +531,7 @@ namespace AIEngineer.AutoCAD
                             WorldToPixel(p2.X, p2.Y, capMinX, capMaxY, offsetX, offsetY, scale));
                         primitivesDrawn++;
                     }
-                    catch { }
+                    catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L534", __swallowed8); }
                 }
             }
         }
@@ -572,7 +572,7 @@ namespace AIEngineer.AutoCAD
                             new Point3d(Math.Max(p1.X, p2.X), Math.Max(p1.Y, p2.Y), 0));
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L575", __swallowed9); }
                 if (dt.HorizontalMode == TextHorizontalMode.TextCenter ||
                     dt.HorizontalMode == TextHorizontalMode.TextMid)
                     isCenterAligned = true;
@@ -596,7 +596,7 @@ namespace AIEngineer.AutoCAD
                             new Point3d(Math.Max(p1.X, p2.X), Math.Max(p1.Y, p2.Y), 0));
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L599", __swallowed10); }
                 if (mt.Attachment == AttachmentPoint.MiddleCenter ||
                     mt.Attachment == AttachmentPoint.TopCenter ||
                     mt.Attachment == AttachmentPoint.BottomCenter)
@@ -727,7 +727,7 @@ namespace AIEngineer.AutoCAD
                         if (ltr != null) layerColorMap[ltr.Name] = ltr.Color;
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed11) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L730", __swallowed11); }
 
                 BlockTableRecord ms = (BlockTableRecord)tr.GetObject(
                     SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
@@ -759,7 +759,7 @@ namespace AIEngineer.AutoCAD
                             if (!selExt.HasValue) selExt = ex;
                             else { Extents3d u = selExt.Value; u.AddExtents(ex); selExt = u; }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed12) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L762", __swallowed12); }
                     }
                     if (selExt.HasValue)
                     {
@@ -792,7 +792,7 @@ namespace AIEngineer.AutoCAD
                                 if (!msExt.HasValue) msExt = ex;
                                 else { Extents3d u = msExt.Value; u.AddExtents(ex); msExt = u; }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed13) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L795", __swallowed13); }
                         }
                         if (!msExt.HasValue || VisualBoxesOverlap(vx1, vy1, vx2, vy2,
                             msExt.Value.MinPoint.X, msExt.Value.MinPoint.Y, msExt.Value.MaxPoint.X, msExt.Value.MaxPoint.Y))
@@ -819,7 +819,7 @@ namespace AIEngineer.AutoCAD
                             if (!visExt.HasValue) visExt = ex;
                             else { Extents3d u = visExt.Value; u.AddExtents(ex); visExt = u; }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed14) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L822", __swallowed14); }
                     }
                     if (visExt.HasValue)
                     {
@@ -1033,11 +1033,11 @@ namespace AIEngineer.AutoCAD
                                 Array.Sort(oldPngs, delegate(FileInfo a, FileInfo b) { return a.CreationTimeUtc.CompareTo(b.CreationTimeUtc); });
                                 for (int fi = 0; fi < oldPngs.Length - 29; fi++)
                                 {
-                                    try { oldPngs[fi].Delete(); } catch { }
+                                    try { oldPngs[fi].Delete(); } catch (System.Exception __swallowed15) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L1036", __swallowed15); }
                                 }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed16) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L1040", __swallowed16); }
                         outPath = Path.Combine(capDir, "cad_view_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + ".png");
                     }
 

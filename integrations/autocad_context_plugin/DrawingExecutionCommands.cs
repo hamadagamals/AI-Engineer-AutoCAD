@@ -39,8 +39,8 @@ namespace AIEngineer.AutoCAD
                     {
                         try
                         {
-                            System.Web.Script.Serialization.JavaScriptSerializer ser =
-                                new System.Web.Script.Serialization.JavaScriptSerializer();
+                            JavaScriptSerializer ser =
+                                new JavaScriptSerializer();
                             Dictionary<string, object> cfg = ser.DeserializeObject(File.ReadAllText(settingsPath, Encoding.UTF8)) as Dictionary<string, object>;
                             if (cfg != null && cfg.ContainsKey("workspace_root") && cfg["workspace_root"] != null)
                             {
@@ -55,7 +55,7 @@ namespace AIEngineer.AutoCAD
                                 }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L58", __swallowed1); }
                     }
 
                     DirectoryInfo cur = new DirectoryInfo(asmDir);
@@ -67,7 +67,7 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L70", __swallowed2); }
 
             return Environment.CurrentDirectory;
         }
@@ -100,7 +100,7 @@ namespace AIEngineer.AutoCAD
                     string candidate = Path.Combine(dirs[i].Trim(), "python.exe");
                     if (File.Exists(candidate)) return candidate;
                 }
-                catch { }
+                catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L103", __swallowed3); }
             }
             return "";
         }
@@ -123,7 +123,7 @@ namespace AIEngineer.AutoCAD
                             return Path.Combine(docDir, subFolder);
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L126", __swallowed4); }
             }
             if (!string.IsNullOrWhiteSpace(repoRoot) && Directory.Exists(repoRoot))
                 return Path.Combine(Path.Combine(repoRoot, "workspace"), subFolder);
@@ -152,7 +152,7 @@ namespace AIEngineer.AutoCAD
                 System.Threading.Tasks.Task<string> errTask = p.StandardError.ReadToEndAsync();
                 if (!p.WaitForExit(timeoutMs))
                 {
-                    try { p.Kill(); } catch { }
+                    try { p.Kill(); } catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L155", __swallowed5); }
                     throw new TimeoutException("Python script timed out after " + timeoutMs.ToString(CultureInfo.InvariantCulture) + " ms.");
                 }
                 string errText = errTask.Wait(2000) ? errTask.Result : "";
@@ -311,7 +311,7 @@ namespace AIEngineer.AutoCAD
                     outputJson = p.StandardOutput.ReadToEnd();
                     if (!p.WaitForExit(30000))
                     {
-                        try { p.Kill(); } catch { }
+                        try { p.Kill(); } catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L314", __swallowed6); }
                     }
                     errorOutput = errTask.Wait(2000) ? errTask.Result : "";
                 }
@@ -324,8 +324,8 @@ namespace AIEngineer.AutoCAD
                     return false;
                 }
 
-                System.Web.Script.Serialization.JavaScriptSerializer serializer =
-                    new System.Web.Script.Serialization.JavaScriptSerializer();
+                JavaScriptSerializer serializer =
+                    new JavaScriptSerializer();
                 System.Collections.Generic.Dictionary<string, object> res =
                     serializer.DeserializeObject(outputJson) as System.Collections.Generic.Dictionary<string, object>;
 
@@ -369,7 +369,7 @@ namespace AIEngineer.AutoCAD
             {
                 if (!string.IsNullOrEmpty(promptFile))
                 {
-                    try { if (File.Exists(promptFile)) File.Delete(promptFile); } catch { }
+                    try { if (File.Exists(promptFile)) File.Delete(promptFile); } catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L372", __swallowed7); }
                 }
             }
         }
@@ -429,7 +429,7 @@ namespace AIEngineer.AutoCAD
                                     if (dynRec != null) blkName = dynRec.Name;
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L432", __swallowed8); }
                             blockCounts[blkName] = blockCounts.ContainsKey(blkName) ? blockCounts[blkName] + 1 : 1;
                             foreach (ObjectId attId in br.AttributeCollection)
                             {
@@ -443,7 +443,7 @@ namespace AIEngineer.AutoCAD
                                             textSamples.Add(cleaned.Length > 60 ? cleaned.Substring(0, 60) : cleaned);
                                     }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L446", __swallowed9); }
                             }
                         }
                         else if (ent is DBText)
@@ -472,7 +472,7 @@ namespace AIEngineer.AutoCAD
                                 totalExtents = cur;
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L475", __swallowed10); }
                     }
                     tr.Commit();
                 }
@@ -645,7 +645,7 @@ namespace AIEngineer.AutoCAD
                                 totalExtents = cur;
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed11) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L648", __swallowed11); }
                     }
 
                     if (ids.Count == 0)
@@ -828,6 +828,46 @@ namespace AIEngineer.AutoCAD
             }
         }
 
+        public static void TagEntityForReview(Database db, Transaction tr, Entity ent)
+        {
+            if (db == null || tr == null || ent == null) return;
+            string origLayer = string.IsNullOrWhiteSpace(ent.Layer) ? "0" : ent.Layer;
+            short origColor = (short)ent.ColorIndex;
+            EnsureReviewLayer(db, tr);
+            try
+            {
+                RegAppTable rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
+                if (!rat.Has("AIENG_PREVIEW_ORIG"))
+                {
+                    rat.UpgradeOpen();
+                    RegAppTableRecord rec = new RegAppTableRecord();
+                    rec.Name = "AIENG_PREVIEW_ORIG";
+                    rat.Add(rec);
+                    tr.AddNewlyCreatedDBObject(rec, true);
+                }
+                ent.XData = new ResultBuffer(
+                    new TypedValue((int)DxfCode.ExtendedDataRegAppName, "AIENG_PREVIEW_ORIG"),
+                    new TypedValue((int)DxfCode.ExtendedDataAsciiString, origLayer + "|" + origColor.ToString(CultureInfo.InvariantCulture)));
+            }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("DrawingExecutionCommands.TagEntityForReview", ex); }
+            ent.Layer = ReviewLayerName;
+            ent.ColorIndex = 1;
+        }
+
+        private static void EnsureReviewLayer(Database db, Transaction tr)
+        {
+            LayerTable lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+            if (!lt.Has(ReviewLayerName))
+            {
+                lt.UpgradeOpen();
+                LayerTableRecord ltr = new LayerTableRecord();
+                ltr.Name = ReviewLayerName;
+                ltr.Color = Color.FromColorIndex(ColorMethod.ByAci, 1);
+                lt.Add(ltr);
+                tr.AddNewlyCreatedDBObject(ltr, true);
+            }
+        }
+
         public static void ApproveReview(Document doc)
         {
             if (doc == null) return;
@@ -837,6 +877,7 @@ namespace AIEngineer.AutoCAD
                 using (DocumentLock docLock = doc.LockDocument())
                 using (Transaction tr = db.TransactionManager.StartTransaction())
                 {
+                    LayerTable lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
                     BlockTableRecord modelSpace = (BlockTableRecord)tr.GetObject(
                         SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
 
@@ -867,9 +908,34 @@ namespace AIEngineer.AutoCAD
                             Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                             if (ent != null && ent.Layer == ReviewLayerName)
                             {
+                                string targetLayer = "0";
+                                short targetColor = 256;
+                                try
+                                {
+                                    ResultBuffer rb = ent.GetXDataForApplication("AIENG_PREVIEW_ORIG");
+                                    if (rb != null)
+                                    {
+                                        foreach (TypedValue tv in rb)
+                                        {
+                                            if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value != null)
+                                            {
+                                                string[] parts = tv.Value.ToString().Split('|');
+                                                if (parts.Length >= 1 && !string.IsNullOrWhiteSpace(parts[0]) && lt.Has(parts[0]))
+                                                    targetLayer = parts[0];
+                                                short parsedCol;
+                                                if (parts.Length >= 2 && short.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedCol))
+                                                    targetColor = parsedCol;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                catch (System.Exception ex) { CadDiagnosticLog.Warn("DrawingExecutionCommands.ApproveReviewXData", ex); }
+
                                 ent.UpgradeOpen();
-                                ent.ColorIndex = 256; // ByLayer
-                                ent.Layer = "0";
+                                ent.ColorIndex = targetColor;
+                                ent.Layer = targetLayer;
+                                try { ent.XData = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, "AIENG_PREVIEW_ORIG")); } catch (System.Exception ex) { CadDiagnosticLog.Warn("DrawingExecutionCommands.ClearXData", ex); }
                             }
                         }
                     }
@@ -877,8 +943,9 @@ namespace AIEngineer.AutoCAD
                 }
                 doc.Editor.Regen();
                 doc.Editor.UpdateScreen();
+                CadAuditLog.Record("autocad", doc.Name ?? "", "engineer", "review_gate", "approve_review", true, "Committed _AI_PREVIEW_REVIEW entities.");
             }
-            catch { }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("DrawingExecutionCommands.ApproveReview", ex); }
         }
 
         public static bool HasReviewEntities(Document doc)
@@ -909,7 +976,7 @@ namespace AIEngineer.AutoCAD
                     tr.Commit();
                 }
             }
-            catch { }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("DrawingExecutionCommands.HasReviewEntities", ex); }
             return false;
         }
 
@@ -948,8 +1015,9 @@ namespace AIEngineer.AutoCAD
                 }
                 doc.Editor.Regen();
                 doc.Editor.UpdateScreen();
+                CadAuditLog.Record("autocad", doc.Name ?? "", "engineer", "review_gate", "rollback_review", true, "Rolled back _AI_PREVIEW_REVIEW entities.");
             }
-            catch { }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("DrawingExecutionCommands.RollbackReview", ex); }
         }
 
         public static void ZoomExtents(Document doc)
@@ -980,7 +1048,7 @@ namespace AIEngineer.AutoCAD
                                 modelExtents = cur;
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed12) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L985", __swallowed12); }
                     }
                     tr.Commit();
                 }
@@ -1016,7 +1084,7 @@ namespace AIEngineer.AutoCAD
                     return;
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed13) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L1021", __swallowed13); }
 
             try
             {
@@ -1030,7 +1098,7 @@ namespace AIEngineer.AutoCAD
                     if (doc.Editor.IsQuiescent)
                         doc.SendStringToExecute("._ZOOM _E\n", true, false, false);
                 }
-                catch { }
+                catch (System.Exception __swallowed14) { CadDiagnosticLog.Warn("DrawingExecutionCommands:L1035", __swallowed14); }
             }
         }
     }

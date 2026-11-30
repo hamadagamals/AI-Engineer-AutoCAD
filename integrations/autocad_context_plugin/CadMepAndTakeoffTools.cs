@@ -6,7 +6,6 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
@@ -483,7 +482,7 @@ namespace AIEngineer.AutoCAD
             string inferredSampleMode = mode;
 
             bool switchedToModel = false;
-            try { if (!db.TileMode) { db.TileMode = true; switchedToModel = true; } } catch { }
+            try { if (!db.TileMode) { db.TileMode = true; switchedToModel = true; } } catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L485", __swallowed1); }
 
             using (DocumentLock docLock = doc.LockDocument())
             {
@@ -583,7 +582,7 @@ namespace AIEngineer.AutoCAD
                                 {
                                     Point3d sp = Point3d.Origin;
                                     Point3d ep = Point3d.Origin;
-                                    try { sp = cv.StartPoint; ep = cv.EndPoint; } catch { }
+                                    try { sp = cv.StartPoint; ep = cv.EndPoint; } catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L585", __swallowed2); }
                                     allPaths.Add(new PathSegmentItem
                                     {
                                         Id = mid,
@@ -1046,7 +1045,7 @@ namespace AIEngineer.AutoCAD
             int grandTotalBlocks = 0;
 
             bool switchedToModel = false;
-            try { if (!db.TileMode) { db.TileMode = true; switchedToModel = true; } } catch { }
+            try { if (!db.TileMode) { db.TileMode = true; switchedToModel = true; } } catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1048", __swallowed3); }
 
             using (DocumentLock docLock = doc.LockDocument())
             {
@@ -1075,7 +1074,7 @@ namespace AIEngineer.AutoCAD
                                     Bounds = tex
                                 });
                             }
-                            catch { }
+                            catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1077", __swallowed4); }
                         }
                     }
 
@@ -1147,7 +1146,7 @@ namespace AIEngineer.AutoCAD
                                     areaCountByLayer[lyr] = ac + 1;
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1149", __swallowed5); }
                             continue;
                         }
 
@@ -1445,7 +1444,7 @@ namespace AIEngineer.AutoCAD
                 Curve proj = srcCurve.GetOrthoProjectedCurve(xy) as Curve;
                 if (proj != null) return proj;
             }
-            catch { }
+            catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1447", __swallowed6); }
 
             try
             {
@@ -1503,7 +1502,7 @@ namespace AIEngineer.AutoCAD
                         sampled.Dispose();
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1505", __swallowed7); }
 
                 Point3d sp = srcCurve.StartPoint;
                 Point3d ep = srcCurve.EndPoint;
@@ -1512,7 +1511,7 @@ namespace AIEngineer.AutoCAD
                     return new Line(new Point3d(sp.X, sp.Y, 0.0), new Point3d(ep.X, ep.Y, 0.0));
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1514", __swallowed8); }
             return null;
         }
 
@@ -1557,7 +1556,7 @@ namespace AIEngineer.AutoCAD
                                 pts.Add(new Point2d(ap.X, ap.Y));
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1559", __swallowed9); }
                     }
                     else
                     {
@@ -1599,7 +1598,7 @@ namespace AIEngineer.AutoCAD
                     pts.Add(new Point2d(flatCurve.StartPoint.X, flatCurve.StartPoint.Y));
                     pts.Add(new Point2d(flatCurve.EndPoint.X, flatCurve.EndPoint.Y));
                 }
-                catch { }
+                catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1601", __swallowed10); }
             }
             return pts;
         }
@@ -1624,7 +1623,7 @@ namespace AIEngineer.AutoCAD
                         Entity child = obj as Entity;
                         if (child == null)
                         {
-                            try { if (obj != null) obj.Dispose(); } catch { }
+                            try { if (obj != null) obj.Dispose(); } catch (System.Exception __swallowed11) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1626", __swallowed11); }
                             continue;
                         }
                         try
@@ -1633,7 +1632,7 @@ namespace AIEngineer.AutoCAD
                         }
                         finally
                         {
-                            try { child.Dispose(); } catch { }
+                            try { child.Dispose(); } catch (System.Exception __swallowed12) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1635", __swallowed12); }
                         }
                     }
                     return;
@@ -1642,7 +1641,7 @@ namespace AIEngineer.AutoCAD
                 {
                     foreach (DBObject obj in exploded)
                     {
-                        try { if (obj != null) obj.Dispose(); } catch { }
+                        try { if (obj != null) obj.Dispose(); } catch (System.Exception __swallowed13) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1644", __swallowed13); }
                     }
                 }
                 try
@@ -1650,7 +1649,7 @@ namespace AIEngineer.AutoCAD
                     Extents3d ex = br.GeometricExtents;
                     if (IsFiniteBounds(ex)) outFallbackExtents.Add(ex);
                 }
-                catch { }
+                catch (System.Exception __swallowed14) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1652", __swallowed14); }
                 return;
             }
 
@@ -1668,7 +1667,7 @@ namespace AIEngineer.AutoCAD
                     Extents3d cex = cv.GeometricExtents;
                     if (IsFiniteBounds(cex)) outFallbackExtents.Add(cex);
                 }
-                catch { }
+                catch (System.Exception __swallowed15) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1670", __swallowed15); }
                 return;
             }
 
@@ -1691,7 +1690,7 @@ namespace AIEngineer.AutoCAD
                         return;
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed16) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1693", __swallowed16); }
             }
 
             Hatch ht = rootEnt as Hatch;
@@ -1725,13 +1724,13 @@ namespace AIEngineer.AutoCAD
                     }
                     if (outClosedSolids.Count > 0) return;
                 }
-                catch { }
+                catch (System.Exception __swallowed17) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1727", __swallowed17); }
                 try
                 {
                     Extents3d hex = ht.GeometricExtents;
                     if (IsFiniteBounds(hex)) outFallbackExtents.Add(hex);
                 }
-                catch { }
+                catch (System.Exception __swallowed18) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1733", __swallowed18); }
                 return;
             }
 
@@ -1742,7 +1741,7 @@ namespace AIEngineer.AutoCAD
                     Extents3d ex = rootEnt.GeometricExtents;
                     if (IsFiniteBounds(ex)) outFallbackExtents.Add(ex);
                 }
-                catch { }
+                catch (System.Exception __swallowed19) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1744", __swallowed19); }
             }
         }
 
@@ -1771,7 +1770,7 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed20) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1773", __swallowed20); }
             return false;
         }
 
@@ -1830,11 +1829,11 @@ namespace AIEngineer.AutoCAD
                             if (dPos <= tol)
                             {
                                 matchedPathIndex = pc.PathIndex;
-                                try { matchedDistAlongPath = flatPath.GetDistAtPoint(cpPos); } catch { }
+                                try { matchedDistAlongPath = flatPath.GetDistAtPoint(cpPos); } catch (System.Exception __swallowed21) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1832", __swallowed21); }
                                 return true;
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed22) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1836", __swallowed22); }
                     }
                     if (centerHitTol > 0.0)
                     {
@@ -1845,11 +1844,11 @@ namespace AIEngineer.AutoCAD
                             if (dCtr <= centerHitTol)
                             {
                                 matchedPathIndex = pc.PathIndex;
-                                try { matchedDistAlongPath = flatPath.GetDistAtPoint(cpCtr); } catch { }
+                                try { matchedDistAlongPath = flatPath.GetDistAtPoint(cpCtr); } catch (System.Exception __swallowed23) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1847", __swallowed23); }
                                 return true;
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed24) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1851", __swallowed24); }
                     }
 
                     // Collect path samples overlapping block bounds (+tol) for point-in-closed-symbol & near-point tests
@@ -1867,7 +1866,7 @@ namespace AIEngineer.AutoCAD
                         Point3d cpCenter = flatPath.GetClosestPointTo(new Point3d(blkCenter.X, blkCenter.Y, 0.0), false);
                         localPathSamples.Add(new Point2d(cpCenter.X, cpCenter.Y));
                     }
-                    catch { }
+                    catch (System.Exception __swallowed25) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1869", __swallowed25); }
 
                     // 1. Sub-curves intersection, proximity & closed-loop containment
                     for (int ci = 0; ci < subCurves.Count; ci++)
@@ -1887,11 +1886,11 @@ namespace AIEngineer.AutoCAD
                                     Point3d cp = flatPath.GetClosestPointTo(new Point3d(intPts[0].X, intPts[0].Y, 0.0), false);
                                     matchedDistAlongPath = flatPath.GetDistAtPoint(cp);
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed26) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1889", __swallowed26); }
                                 return true;
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed27) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1893", __swallowed27); }
 
                         List<Point2d> subPts = SampleCurvePoints2D(sc, 16);
                         for (int spi = 0; spi < subPts.Count; spi++)
@@ -1904,11 +1903,11 @@ namespace AIEngineer.AutoCAD
                                 if (d <= tol)
                                 {
                                     matchedPathIndex = pc.PathIndex;
-                                    try { matchedDistAlongPath = flatPath.GetDistAtPoint(cp); } catch { }
+                                    try { matchedDistAlongPath = flatPath.GetDistAtPoint(cp); } catch (System.Exception __swallowed28) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1906", __swallowed28); }
                                     return true;
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed29) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1910", __swallowed29); }
                         }
 
                         Circle scCircle = sc as Circle;
@@ -1930,11 +1929,11 @@ namespace AIEngineer.AutoCAD
                                             Point3d cpPath = flatPath.GetClosestPointTo(new Point3d(lp.X, lp.Y, 0.0), false);
                                             matchedDistAlongPath = flatPath.GetDistAtPoint(cpPath);
                                         }
-                                        catch { }
+                                        catch (System.Exception __swallowed30) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1932", __swallowed30); }
                                         return true;
                                     }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed31) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1936", __swallowed31); }
 
                                 if (scCircle != null)
                                 {
@@ -1947,7 +1946,7 @@ namespace AIEngineer.AutoCAD
                                             Point3d cpPath = flatPath.GetClosestPointTo(new Point3d(lp.X, lp.Y, 0.0), false);
                                             matchedDistAlongPath = flatPath.GetDistAtPoint(cpPath);
                                         }
-                                        catch { }
+                                        catch (System.Exception __swallowed32) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1949", __swallowed32); }
                                         return true;
                                     }
                                 }
@@ -1959,7 +1958,7 @@ namespace AIEngineer.AutoCAD
                                         Point3d cpPath = flatPath.GetClosestPointTo(new Point3d(lp.X, lp.Y, 0.0), false);
                                         matchedDistAlongPath = flatPath.GetDistAtPoint(cpPath);
                                     }
-                                    catch { }
+                                    catch (System.Exception __swallowed33) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1961", __swallowed33); }
                                     return true;
                                 }
                             }
@@ -1983,7 +1982,7 @@ namespace AIEngineer.AutoCAD
                                     Point3d cpPath = flatPath.GetClosestPointTo(new Point3d(hitPt.X, hitPt.Y, 0.0), false);
                                     matchedDistAlongPath = flatPath.GetDistAtPoint(cpPath);
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed34) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L1985", __swallowed34); }
                                 return true;
                             }
                         }
@@ -1998,7 +1997,7 @@ namespace AIEngineer.AutoCAD
                                     Point3d cpPath = flatPath.GetClosestPointTo(new Point3d(lp.X, lp.Y, 0.0), false);
                                     matchedDistAlongPath = flatPath.GetDistAtPoint(cpPath);
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed35) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L2000", __swallowed35); }
                                 return true;
                             }
                         }
@@ -2029,7 +2028,7 @@ namespace AIEngineer.AutoCAD
                                         Point3d cpPath = flatPath.GetClosestPointTo(new Point3d(hitPt.X, hitPt.Y, 0.0), false);
                                         matchedDistAlongPath = flatPath.GetDistAtPoint(cpPath);
                                     }
-                                    catch { }
+                                    catch (System.Exception __swallowed36) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L2031", __swallowed36); }
                                     return true;
                                 }
                             }
@@ -2045,7 +2044,7 @@ namespace AIEngineer.AutoCAD
                                         Point3d cpPath = flatPath.GetClosestPointTo(new Point3d(lp.X, lp.Y, 0.0), false);
                                         matchedDistAlongPath = flatPath.GetDistAtPoint(cpPath);
                                     }
-                                    catch { }
+                                    catch (System.Exception __swallowed37) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L2047", __swallowed37); }
                                     return true;
                                 }
                             }
@@ -2057,7 +2056,7 @@ namespace AIEngineer.AutoCAD
             {
                 for (int i = 0; i < subCurves.Count; i++)
                 {
-                    try { if (subCurves[i] != null) subCurves[i].Dispose(); } catch { }
+                    try { if (subCurves[i] != null) subCurves[i].Dispose(); } catch (System.Exception __swallowed38) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L2059", __swallowed38); }
                 }
             }
             return false;
@@ -2218,7 +2217,7 @@ namespace AIEngineer.AutoCAD
                     if (ltr != null) map[ltr.Name] = CaptureColor(ltr.Color);
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed39) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L2220", __swallowed39); }
             return map;
         }
 
@@ -2241,7 +2240,7 @@ namespace AIEngineer.AutoCAD
                         st = CaptureColor(c);
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed40) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L2243", __swallowed40); }
 
             if (st == null && layerColorMap != null && !string.IsNullOrEmpty(ent.Layer))
                 layerColorMap.TryGetValue(ent.Layer, out st);
@@ -2291,7 +2290,7 @@ namespace AIEngineer.AutoCAD
             {
                 for (int i = 0; i < pl.NumberOfVertices; i++)
                 {
-                    try { if (Math.Abs(pl.GetBulgeAt(i)) > 1e-4) return true; } catch { }
+                    try { if (Math.Abs(pl.GetBulgeAt(i)) > 1e-4) return true; } catch (System.Exception __swallowed41) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L2293", __swallowed41); }
                 }
             }
             return false;
@@ -2343,7 +2342,7 @@ namespace AIEngineer.AutoCAD
                     node.HasEndDir = true;
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed42) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L2345", __swallowed42); }
         }
 
         private static double PointToFlatCurveDist2D(Curve flatCurve, Point2d pt)
@@ -3071,7 +3070,7 @@ namespace AIEngineer.AutoCAD
             {
                 for (int i = 0; i < allNodeRefs.Count; i++)
                 {
-                    try { if (allNodeRefs[i].FlatCurve != null) allNodeRefs[i].FlatCurve.Dispose(); } catch { }
+                    try { if (allNodeRefs[i].FlatCurve != null) allNodeRefs[i].FlatCurve.Dispose(); } catch (System.Exception __swallowed43) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3073", __swallowed43); }
                 }
             }
         }
@@ -3115,15 +3114,15 @@ namespace AIEngineer.AutoCAD
                             ProbeNestedBlocksAlongPath(tr, childBr, parentName + " -> " + cbn, pathCandidates, unitsPerM, depth + 1, nestedCounts);
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed44) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3117", __swallowed44); }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed45) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3120", __swallowed45); }
             finally
             {
                 foreach (DBObject obj in exploded)
                 {
-                    try { if (obj != null) obj.Dispose(); } catch { }
+                    try { if (obj != null) obj.Dispose(); } catch (System.Exception __swallowed46) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3125", __swallowed46); }
                 }
             }
         }
@@ -3208,7 +3207,7 @@ namespace AIEngineer.AutoCAD
                     }
                     finally
                     {
-                        try { flat.Dispose(); } catch { }
+                        try { flat.Dispose(); } catch (System.Exception __swallowed47) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3210", __swallowed47); }
                     }
                 }
 
@@ -3267,7 +3266,7 @@ namespace AIEngineer.AutoCAD
                         selBlkSpans.Add(sp);
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed48) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3269", __swallowed48); }
             }
             prof.LearnedFixtureCount = selBlkSpans.Count;
             if (selBlkSpans.Count > 0)
@@ -3675,15 +3674,15 @@ namespace AIEngineer.AutoCAD
                     {
                         for (int li = 0; li < ml.LeaderLineCount; li++)
                         {
-                            try { Point3d vp = ml.GetFirstVertex(li); leaderAnchorPts.Add(new Point2d(vp.X, vp.Y)); } catch { }
+                            try { Point3d vp = ml.GetFirstVertex(li); leaderAnchorPts.Add(new Point2d(vp.X, vp.Y)); } catch (System.Exception __swallowed49) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3677", __swallowed49); }
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed50) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3680", __swallowed50); }
                 }
                 else if (ent is Leader)
                 {
                     Leader ldr = (Leader)ent;
-                    try { if (ldr.NumVertices > 0) { Point3d vp = ldr.VertexAt(0); leaderAnchorPts.Add(new Point2d(vp.X, vp.Y)); } } catch { }
+                    try { if (ldr.NumVertices > 0) { Point3d vp = ldr.VertexAt(0); leaderAnchorPts.Add(new Point2d(vp.X, vp.Y)); } } catch (System.Exception __swallowed51) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3685", __swallowed51); }
                 }
             }
             if (lines.Count == 0) return "";
@@ -3801,7 +3800,7 @@ namespace AIEngineer.AutoCAD
                             }
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed52) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3803", __swallowed52); }
                     continue;
                 }
 
@@ -3849,7 +3848,7 @@ namespace AIEngineer.AutoCAD
                             }
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed53) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3851", __swallowed53); }
                 }
                 if (minAnchorDist > searchRadius) continue;
 
@@ -3953,7 +3952,7 @@ namespace AIEngineer.AutoCAD
                     double d = Math.Sqrt((cp.X - pt.X) * (cp.X - pt.X) + (cp.Y - pt.Y) * (cp.Y - pt.Y));
                     if (d < best) best = d;
                 }
-                catch { }
+                catch (System.Exception __swallowed54) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3955", __swallowed54); }
             }
             return best;
         }
@@ -3994,7 +3993,7 @@ namespace AIEngineer.AutoCAD
                     double d = Math.Sqrt((cp.X - blkCenter.X) * (cp.X - blkCenter.X) + (cp.Y - blkCenter.Y) * (cp.Y - blkCenter.Y));
                     if (d < dOtherMin) dOtherMin = d;
                 }
-                catch { }
+                catch (System.Exception __swallowed55) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3996", __swallowed55); }
             }
             if (oursTouchesBounds)
                 return dOtherMin <= blockSpan * 0.25 && dOtherMin + 1e-4 < dOurs * 0.60;
@@ -4043,7 +4042,7 @@ namespace AIEngineer.AutoCAD
                     double d = Math.Sqrt((cp.X - blkCenter.X) * (cp.X - blkCenter.X) + (cp.Y - blkCenter.Y) * (cp.Y - blkCenter.Y));
                     if (d < dOtherMin) dOtherMin = d;
                 }
-                catch { }
+                catch (System.Exception __swallowed56) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L4045", __swallowed56); }
             }
             if (oursTouchesBounds)
                 return dOtherMin <= blockSpan * 0.25 && dOtherMin + 1e-4 < dOurs * 0.60;
@@ -4141,7 +4140,7 @@ namespace AIEngineer.AutoCAD
                         Curve pc0 = tr.GetObject(pid, OpenMode.ForRead) as Curve;
                         if (pc0 != null && !string.IsNullOrEmpty(pc0.Layer)) ourWireLayers.Add(pc0.Layer);
                     }
-                    catch { }
+                    catch (System.Exception __swallowed57) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L4143", __swallowed57); }
                 }
                 double compPad = Math.Max(refFixSpan > 1e-3 ? refFixSpan * 3.0 : 1.0 * unitsPerM, 0.5 * unitsPerM);
                 double compCell = Math.Max(0.5, compPad * 0.5);
@@ -4223,7 +4222,7 @@ namespace AIEngineer.AutoCAD
                                     attrText += " " + ar.TextString.Trim();
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed58) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L4225", __swallowed58); }
                         terminators.Add(new CircuitTerminatorInfo
                         {
                             BlockId = mid,
@@ -4305,7 +4304,7 @@ namespace AIEngineer.AutoCAD
             {
                 for (int cwi = 0; cwi < compWireRefs.Count; cwi++)
                 {
-                    try { if (compWireRefs[cwi].FlatCurve != null) compWireRefs[cwi].FlatCurve.Dispose(); } catch { }
+                    try { if (compWireRefs[cwi].FlatCurve != null) compWireRefs[cwi].FlatCurve.Dispose(); } catch (System.Exception __swallowed59) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L4307", __swallowed59); }
                 }
             }
         }
@@ -4420,7 +4419,7 @@ namespace AIEngineer.AutoCAD
                     string.Equals(srcName, curName, StringComparison.OrdinalIgnoreCase))
                     return true;
             }
-            catch { }
+            catch (System.Exception __swallowed60) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L4422", __swallowed60); }
             return false;
         }
 
@@ -4673,7 +4672,7 @@ namespace AIEngineer.AutoCAD
                 string lastAct = GetStr(root, "last_active_circuit");
                 if (!string.IsNullOrWhiteSpace(lastAct)) s_lastActiveCircuitNameByDb[dbPtr] = lastAct;
             }
-            catch { }
+            catch (System.Exception __swallowed61) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L4675", __swallowed61); }
         }
 
         private static Dictionary<string, object> SavedCircuitToDict(SavedCircuitRecord r)
@@ -4752,7 +4751,7 @@ namespace AIEngineer.AutoCAD
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 File.WriteAllText(sidecarPath, new JavaScriptSerializer().Serialize(payload), Encoding.UTF8);
             }
-            catch { }
+            catch (System.Exception __swallowed62) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L4754", __swallowed62); }
         }
 
         private static SavedCircuitRecord CloneSavedRecord(SavedCircuitRecord src)
@@ -5030,7 +5029,7 @@ namespace AIEngineer.AutoCAD
                         double dc = tagAnchors[ai].GetDistanceTo(new Point2d(cp.X, cp.Y));
                         if (dc < dMin) dMin = dc;
                     }
-                    catch { }
+                    catch (System.Exception __swallowed63) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L5032", __swallowed63); }
                 }
                 if (dMin > maxSearchR) continue;
                 double priorityBias = (IsCandidateCircuitLayerName(cv.Layer ?? "") || (cv.ColorIndex != 256 && cv.ColorIndex != 0 && cv.ColorIndex != 7)) ? 0.5 : 1.0;
@@ -5401,7 +5400,7 @@ namespace AIEngineer.AutoCAD
                     ZoomToExtents3d(doc, selectedAndPathExt.Value, 1.25);
             }
 
-            try { Application.SetSystemVariable("PICKFIRST", 1); } catch { }
+            try { Application.SetSystemVariable("PICKFIRST", 1); } catch (System.Exception __swallowed64) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L5403", __swallowed64); }
             List<ObjectId> selectionTargets = new List<ObjectId>();
             if (selectPaths && pathCurveIds.Count > 0)
                 selectionTargets.AddRange(pathCurveIds);
@@ -5413,8 +5412,8 @@ namespace AIEngineer.AutoCAD
                 }
             }
             if (selectionTargets.Count > 0)
-                try { doc.Editor.SetImpliedSelection(selectionTargets.ToArray()); } catch { }
-            try { doc.Editor.UpdateScreen(); } catch { }
+                try { doc.Editor.SetImpliedSelection(selectionTargets.ToArray()); } catch (System.Exception __swallowed65) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L5415", __swallowed65); }
+            try { doc.Editor.UpdateScreen(); } catch (System.Exception __swallowed66) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L5416", __swallowed66); }
 
             string startSummary = matchedItems.Count > 0
                 ? (matchedItems[0].BlockName + " (#" + matchedItems[0].Handle + " @ " + Round(matchedItems[0].X) + "," + Round(matchedItems[0].Y) + ")")
@@ -5512,7 +5511,7 @@ namespace AIEngineer.AutoCAD
                             trLyr.Commit();
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed67) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L5514", __swallowed67); }
                 }
                 ParsedCircuitCallout callout = (traceMeta != null) ? traceMeta.Callout : null;
                 string resolvedCableDesig = (callout != null && !string.IsNullOrEmpty(callout.CableSpec))
@@ -5634,7 +5633,7 @@ namespace AIEngineer.AutoCAD
         {
             if (pathCurveIds.Count > 0) return null;
             int cmdActive = 0;
-            try { cmdActive = Convert.ToInt32(Application.GetSystemVariable("CMDACTIVE"), CultureInfo.InvariantCulture); } catch { }
+            try { cmdActive = Convert.ToInt32(Application.GetSystemVariable("CMDACTIVE"), CultureInfo.InvariantCulture); } catch (System.Exception __swallowed68) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L5636", __swallowed68); }
             if (cmdActive != 0)
                 return "يوجد أمر نشط داخل أوتوكاد حالياً (CMDACTIVE=" + cmdActive + "). اضغط Esc أولاً ثم حدد الخط أو المسار المطلوب.";
 
@@ -5652,7 +5651,7 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed69) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L5654", __swallowed69); }
 
             PromptEntityOptions peo = new PromptEntityOptions(
                 "\n[AI-Engineer] اضغط ضغطة واحدة على الخط أو الكيبل (Line/Polyline/Arc): ");
@@ -5740,7 +5739,7 @@ namespace AIEngineer.AutoCAD
             {
                 if ((selectBlocks || selectPaths || zoom) && !db.TileMode)
                 {
-                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch { }
+                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch (System.Exception __swallowed70) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L5742", __swallowed70); }
                 }
 
                 try
@@ -5826,7 +5825,7 @@ namespace AIEngineer.AutoCAD
                 {
                     for (int i = 0; i < pathCandidates.Count; i++)
                     {
-                        try { if (pathCandidates[i].FlatCurve != null) pathCandidates[i].FlatCurve.Dispose(); } catch { }
+                        try { if (pathCandidates[i].FlatCurve != null) pathCandidates[i].FlatCurve.Dispose(); } catch (System.Exception __swallowed71) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L5828", __swallowed71); }
                     }
                 }
 
@@ -5941,7 +5940,7 @@ namespace AIEngineer.AutoCAD
 
             if ((selectBlocks || selectPaths || zoom) && !db.TileMode)
             {
-                try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch { }
+                try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch (System.Exception __swallowed72) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L5943", __swallowed72); }
             }
 
             try
@@ -6097,7 +6096,7 @@ namespace AIEngineer.AutoCAD
             {
                 for (int i = 0; i < pathCandidates.Count; i++)
                 {
-                    try { if (pathCandidates[i].FlatCurve != null) pathCandidates[i].FlatCurve.Dispose(); } catch { }
+                    try { if (pathCandidates[i].FlatCurve != null) pathCandidates[i].FlatCurve.Dispose(); } catch (System.Exception __swallowed73) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L6099", __swallowed73); }
                 }
             }
 
@@ -6367,7 +6366,7 @@ namespace AIEngineer.AutoCAD
                             }
                             finally
                             {
-                                for (int ci = 0; ci < newCands.Count; ci++) { try { if (newCands[ci].FlatCurve != null) newCands[ci].FlatCurve.Dispose(); } catch { } }
+                                for (int ci = 0; ci < newCands.Count; ci++) { try { if (newCands[ci].FlatCurve != null) newCands[ci].FlatCurve.Dispose(); } catch (System.Exception __swallowed74) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L6369", __swallowed74); } }
                             }
                         }
                         trMerge.Commit();
@@ -6531,7 +6530,7 @@ namespace AIEngineer.AutoCAD
                                             double dc = selectedLeaderTips[ti].GetDistanceTo(new Point2d(cp.X, cp.Y));
                                             if (dc < bestLD) { bestLD = dc; bestLC = oidS; }
                                         }
-                                        catch { }
+                                        catch (System.Exception __swallowed75) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L6533", __swallowed75); }
                                     }
                                 }
                                 if (!bestLC.IsNull) cSeeds.Add(bestLC);
@@ -7104,7 +7103,7 @@ namespace AIEngineer.AutoCAD
             {
                 for (int i = 0; i < pathCandidates.Count; i++)
                 {
-                    try { if (pathCandidates[i].FlatCurve != null) pathCandidates[i].FlatCurve.Dispose(); } catch { }
+                    try { if (pathCandidates[i].FlatCurve != null) pathCandidates[i].FlatCurve.Dispose(); } catch (System.Exception __swallowed76) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L7106", __swallowed76); }
                 }
             }
 
@@ -7199,7 +7198,7 @@ namespace AIEngineer.AutoCAD
                     bool nn;
                     wireColor = ResolveEntityEffectiveColorKey(cv, colorMap, out nn);
                 }
-                try { totalLenUnits += cv.GetDistanceAtParameter(cv.EndParam) - cv.GetDistanceAtParameter(cv.StartParam); } catch { }
+                try { totalLenUnits += cv.GetDistanceAtParameter(cv.EndParam) - cv.GetDistanceAtParameter(cv.StartParam); } catch (System.Exception __swallowed77) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L7201", __swallowed77); }
                 try
                 {
                     Extents3d ex = cv.GeometricExtents;
@@ -7209,7 +7208,7 @@ namespace AIEngineer.AutoCAD
                         else { Extents3d c = compExt.Value; c.AddExtents(ex); compExt = c; }
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed78) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L7211", __swallowed78); }
             }
 
             List<ObjectId> matchedIds = new List<ObjectId>();
@@ -7235,7 +7234,7 @@ namespace AIEngineer.AutoCAD
                         else { Extents3d c = compExt.Value; c.AddExtents(ex); compExt = c; }
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed79) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L7237", __swallowed79); }
             }
 
             if (compIds.Count == 0 && matchedIds.Count == 0) return null;
@@ -7529,7 +7528,7 @@ namespace AIEngineer.AutoCAD
             {
                 for (int i = 0; i < allNodeRefs.Count; i++)
                 {
-                    try { if (allNodeRefs[i].FlatCurve != null) allNodeRefs[i].FlatCurve.Dispose(); } catch { }
+                    try { if (allNodeRefs[i].FlatCurve != null) allNodeRefs[i].FlatCurve.Dispose(); } catch (System.Exception __swallowed80) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L7531", __swallowed80); }
                 }
             }
 
@@ -7634,7 +7633,7 @@ namespace AIEngineer.AutoCAD
 
                 if (drawTable)
                 {
-                    if (!db.TileMode) { try { db.TileMode = true; } catch { } }
+                    if (!db.TileMode) { try { db.TileMode = true; } catch (System.Exception __swallowed81) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L7636", __swallowed81); } }
                     List<ObjectId> createdIds = new List<ObjectId>();
                     List<ObjectId> erasedIds = new List<ObjectId>();
                     using (Transaction trTbl = db.TransactionManager.StartTransaction())
@@ -7659,7 +7658,7 @@ namespace AIEngineer.AutoCAD
                     }
                     if (zoom && tableExt.HasValue && IsFiniteBounds(tableExt.Value))
                         ZoomToExtents3d(doc, tableExt.Value, 1.18);
-                    try { doc.Editor.UpdateScreen(); } catch { }
+                    try { doc.Editor.UpdateScreen(); } catch (System.Exception __swallowed82) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L7661", __swallowed82); }
                 }
 
                 List<object> circuitList = new List<object>();

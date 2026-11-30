@@ -78,10 +78,10 @@ namespace AIEngineer.Revit.Direct
                     RevitLinkInstance link = el as RevitLinkInstance;
                     if (link == null) continue;
                     Document linkDoc = null;
-                    try { linkDoc = link.GetLinkDocument(); } catch { }
+                    try { linkDoc = link.GetLinkDocument(); } catch (System.Exception __swallowed1) { RevitDiagnosticLog.Warn("RevitLightingAndDialuxTools:L81", __swallowed1); }
                     if (linkDoc == null) continue;
                     Transform trf = Transform.Identity;
-                    try { trf = link.GetTotalTransform(); } catch { }
+                    try { trf = link.GetTotalTransform(); } catch (System.Exception __swallowed2) { RevitDiagnosticLog.Warn("RevitLightingAndDialuxTools:L84", __swallowed2); }
                     CollectRoomsFromDoc(linkDoc, trf, true, link.Name ?? linkDoc.Title, levelFilter, roomFilter, results);
                 }
             }
@@ -143,7 +143,7 @@ namespace AIEngineer.Revit.Direct
                             Curve c = seg.GetCurve();
                             if (c == null) continue;
                             IList<XYZ> tess = null;
-                            try { tess = c.Tessellate(); } catch { }
+                            try { tess = c.Tessellate(); } catch (System.Exception __swallowed3) { RevitDiagnosticLog.Warn("RevitLightingAndDialuxTools:L146", __swallowed3); }
                             if (tess == null || tess.Count < 2)
                                 tess = new List<XYZ> { c.GetEndPoint(0) };
                             int ptCount = tess.Count > 1 ? (tess.Count - 1) : 1;
@@ -167,7 +167,7 @@ namespace AIEngineer.Revit.Direct
                         }
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed4) { RevitDiagnosticLog.Warn("RevitLightingAndDialuxTools:L170", __swallowed4); }
 
                 if (rb.PolygonM.Count < 3)
                 {
@@ -551,7 +551,7 @@ namespace AIEngineer.Revit.Direct
                 LocationPoint lp = el.Location as LocationPoint;
                 if (lp == null || lp.Point == null) continue;
                 double rotDeg = 0.0;
-                try { rotDeg = lp.Rotation * (180.0 / Math.PI); } catch { }
+                try { rotDeg = lp.Rotation * (180.0 / Math.PI); } catch (System.Exception __swallowed5) { RevitDiagnosticLog.Warn("RevitLightingAndDialuxTools:L554", __swallowed5); }
                 allFixM.Add(new double[]
                 {
                     RevitCompat.FeetToMeters(lp.Point.X),

@@ -7,7 +7,6 @@ using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
@@ -233,7 +232,7 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L235", __swallowed1); }
             return null;
         }
 
@@ -444,7 +443,7 @@ namespace AIEngineer.AutoCAD
                         }
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L446", __swallowed2); }
                 s_cachedCatalog = fallback;
                 return s_cachedCatalog;
             }
@@ -597,7 +596,7 @@ namespace AIEngineer.AutoCAD
                 if (!string.IsNullOrWhiteSpace(localApp))
                     dirs.Add(Path.Combine(Path.Combine(localApp, "AI-Engineer"), "panel_3d_library"));
             }
-            catch { }
+            catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L599", __swallowed3); }
             return dirs;
         }
 
@@ -1897,7 +1896,7 @@ namespace AIEngineer.AutoCAD
                             encBorderMaxY = ext.MaxPoint.Y;
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L1899", __swallowed4); }
                     continue;
                 }
 
@@ -3614,7 +3613,7 @@ namespace AIEngineer.AutoCAD
                 double origin3DXMm = anchorXMm + (draw2D || preserveCoords ? (plan.Enclosure.WidthMm + 450.0) : 0.0);
                 double origin3DYMm = anchorYMm;
 
-                if (!db.TileMode) { try { db.TileMode = true; } catch { } }
+                if (!db.TileMode) { try { db.TileMode = true; } catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L3616", __swallowed5); } }
                 Extents3d? bomExt = null;
                 ExcelSheetData bomSheet = BuildPanelManufacturingBomSheet(plan);
 
@@ -3659,7 +3658,7 @@ namespace AIEngineer.AutoCAD
                     new Point3d(((draw3D ? origin3DXMm : anchorXMm) + plan.Enclosure.WidthMm) * mmToDwg, (anchorYMm + plan.Enclosure.HeightMm + 120.0) * mmToDwg, 0.0));
                 if (bomExt.HasValue && IsFiniteBounds(bomExt.Value)) zoomBox.AddExtents(bomExt.Value);
                 if (zoom) ZoomToExtents3d(doc, zoomBox, 1.15);
-                try { doc.Editor.UpdateScreen(); } catch { }
+                try { doc.Editor.UpdateScreen(); } catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L3661", __swallowed6); }
 
                 List<object> compOut = new List<object>();
                 for (int i = 0; i < plan.Components.Count; i++)
@@ -3818,13 +3817,13 @@ namespace AIEngineer.AutoCAD
             Dictionary<string, object> args = extra != null ? new Dictionary<string, object>(extra) : new Dictionary<string, object>();
             args["mode"] = mode;
             Dictionary<string, object> res = CadToolExecutor.ExecuteTool(doc, "design_panel_manufacturing_layout", args);
-            try { doc.Editor.Regen(); } catch { }
+            try { doc.Editor.Regen(); } catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L3820", __swallowed7); }
             try
             {
                 bool ok = res != null && res.ContainsKey("ok") && res["ok"] is bool && (bool)res["ok"];
                 doc.Editor.WriteMessage("\n[AI-Engineer Panel " + mode + "] " + (ok ? "OK" : (res != null && res.ContainsKey("error") ? res["error"].ToString() : "ERR")) + "\n");
             }
-            catch { }
+            catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L3826", __swallowed8); }
         }
 
         [CommandMethod(PanelCmdGroup, "AIENGPANELSNAP", CommandFlags.UsePickSet | CommandFlags.Redraw)]
@@ -4403,7 +4402,7 @@ namespace AIEngineer.AutoCAD
 
             BackColor = bgMain;
             ForeColor = fgMain;
-            try { Font = new System.Drawing.Font("Segoe UI", 9F, FontStyle.Regular); } catch { }
+            try { Font = new System.Drawing.Font("Segoe UI", 9F, FontStyle.Regular); } catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L4405", __swallowed9); }
 
             _studioBanner.BackColor = Color.FromArgb(48, 32, 24);
             _studioBanner.ForeColor = copperText;
@@ -4619,7 +4618,7 @@ namespace AIEngineer.AutoCAD
             Dictionary<string, object> args = extra != null ? new Dictionary<string, object>(extra) : new Dictionary<string, object>();
             args["mode"] = mode;
             Dictionary<string, object> res = CadToolExecutor.ExecuteTool(doc, "design_panel_manufacturing_layout", args);
-            try { if (doc != null && doc.Editor != null) doc.Editor.Regen(); } catch { }
+            try { if (doc != null && doc.Editor != null) doc.Editor.Regen(); } catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L4621", __swallowed10); }
 
             bool ok = res != null && res.ContainsKey("ok") && res["ok"] is bool && (bool)res["ok"];
             string title = IsArabic ? arLabel : enLabel;
@@ -4901,9 +4900,9 @@ namespace AIEngineer.AutoCAD
         {
             if (disposing)
             {
-                try { _voiceTimer.Stop(); _voiceTimer.Dispose(); } catch { }
-                try { _voiceRecorder.Dispose(); } catch { }
-                try { VoiceSpeechOutput.Stop(); } catch { }
+                try { _voiceTimer.Stop(); _voiceTimer.Dispose(); } catch (System.Exception __swallowed11) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L4903", __swallowed11); }
+                try { _voiceRecorder.Dispose(); } catch (System.Exception __swallowed12) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L4904", __swallowed12); }
+                try { VoiceSpeechOutput.Stop(); } catch (System.Exception __swallowed13) { CadDiagnosticLog.Warn("CadPanelManufacturingTools:L4905", __swallowed13); }
             }
             base.Dispose(disposing);
         }

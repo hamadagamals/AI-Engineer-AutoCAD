@@ -40,8 +40,8 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
-            catch { }
-            try { if (doc != null) doc.Window.Focus(); } catch { }
+            catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadToolExecutor:L43", __swallowed1); }
+            try { if (doc != null) doc.Window.Focus(); } catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadToolExecutor:L44", __swallowed2); }
         }
 
         private sealed class SavedColorState
@@ -123,7 +123,7 @@ namespace AIEngineer.AutoCAD
                     _docDestroyedHooked = true;
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("CadToolExecutor:L126", __swallowed3); }
         }
 
         private static void OnDocumentToBeDestroyed(object sender, DocumentCollectionEventArgs e)
@@ -162,9 +162,10 @@ namespace AIEngineer.AutoCAD
                     s_dialuxRoomPrefsByDb.Remove(key);
                     s_guidedInventoryByDb.Remove(key);
                     s_archPlanByDb.Remove(key);
+                    s_shopStateByDb.Remove(key);
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadToolExecutor:L167", __swallowed4); }
         }
 
         private static void PushUndoEntry(Document doc, CadUndoEntry entry)
@@ -460,6 +461,8 @@ namespace AIEngineer.AutoCAD
                         return ManageProjectLegendDb(doc, args);
                     case "guided_circuit_inventory":
                         return GuidedCircuitInventory(doc, args);
+                    case "electrical_shop_drawing":
+                        return ExecuteElectricalShopDrawing(doc, args);
                     case "capture_visual_view":
                         return CaptureVisualView(doc, args);
                     case "manage_attributes":
@@ -480,6 +483,8 @@ namespace AIEngineer.AutoCAD
                         return RebalanceLightingFromDialux(doc, args);
                     case "design_architectural_floorplan":
                         return DesignArchitecturalFloorplan(doc, args);
+                    case "extract_sketch_from_cad":
+                        return ExtractSketchFromCad(doc, args);
                     case "design_electrical_floorplan":
                         return DesignElectricalFloorplan(doc, args);
                     case "export_dialux_stf":
@@ -536,7 +541,7 @@ namespace AIEngineer.AutoCAD
                 if (!string.IsNullOrEmpty(dllPath) && File.Exists(dllPath))
                     buildTime = File.GetLastWriteTime(dllPath).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             }
-            catch { }
+            catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadToolExecutor:L539", __swallowed5); }
 
             Dictionary<string, object> res = new Dictionary<string, object>();
             res["dll_path"] = dllPath;
@@ -574,7 +579,7 @@ namespace AIEngineer.AutoCAD
                 if (fd != null && Convert.ToInt32(fd, CultureInfo.InvariantCulture) == 0)
                     Application.SetSystemVariable("FILEDIA", 1);
             }
-            catch { }
+            catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("CadToolExecutor:L577", __swallowed6); }
         }
 
         private static bool IsSystemBlockName(string blockName)
@@ -629,7 +634,7 @@ namespace AIEngineer.AutoCAD
                 if (br.IsDynamicBlock && !br.DynamicBlockTableRecord.IsNull)
                     return br.DynamicBlockTableRecord;
             }
-            catch { }
+            catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("CadToolExecutor:L632", __swallowed7); }
             return br.BlockTableRecord;
         }
 
@@ -678,7 +683,7 @@ namespace AIEngineer.AutoCAD
             using (DocumentLock docLock = doc.LockDocument())
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
-                try { currentLayoutName = LayoutManager.Current.CurrentLayout ?? (isModelTab ? "Model" : "Layout"); } catch { }
+                try { currentLayoutName = LayoutManager.Current.CurrentLayout ?? (isModelTab ? "Model" : "Layout"); } catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("CadToolExecutor:L681", __swallowed8); }
 
                 LayerTableRecord activeLtr = tr.GetObject(db.Clayer, OpenMode.ForRead) as LayerTableRecord;
                 if (activeLtr != null) activeLayerName = activeLtr.Name;
@@ -750,7 +755,7 @@ namespace AIEngineer.AutoCAD
                             }
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("CadToolExecutor:L753", __swallowed9); }
 
                     if (includeEntities && entityList.Count < maxEntities)
                     {
@@ -775,7 +780,7 @@ namespace AIEngineer.AutoCAD
                                 }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("CadToolExecutor:L778", __swallowed10); }
                         if (selectedEntityList.Count < 80)
                         {
                             selectedEntityList.Add(SerializeEntity(tr, ent, selectedSet, entVisible));
@@ -819,7 +824,7 @@ namespace AIEngineer.AutoCAD
                             if (ltt != null) ltName = ltt.Name;
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed11) { CadDiagnosticLog.Warn("CadToolExecutor:L822", __swallowed11); }
 
                     layerList.Add(new Dictionary<string, object>
                     {
@@ -904,7 +909,7 @@ namespace AIEngineer.AutoCAD
                             });
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed12) { CadDiagnosticLog.Warn("CadToolExecutor:L907", __swallowed12); }
                 }
 
                 Dictionary<string, int> recentTailLayerCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -941,7 +946,7 @@ namespace AIEngineer.AutoCAD
                         if (IsFiniteBounds(tex))
                             td["bounds"] = new double[] { Round(tex.MinPoint.X), Round(tex.MinPoint.Y), Round(tex.MaxPoint.X), Round(tex.MaxPoint.Y) };
                     }
-                    catch { }
+                    catch (System.Exception __swallowed13) { CadDiagnosticLog.Warn("CadToolExecutor:L944", __swallowed13); }
                     recentTailEntities.Add(td);
                 }
 
@@ -964,7 +969,7 @@ namespace AIEngineer.AutoCAD
                                 else { Extents3d curSel = selectedExtents.Value; curSel.AddExtents(sExt); selectedExtents = curSel; }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed14) { CadDiagnosticLog.Warn("CadToolExecutor:L967", __swallowed14); }
                         if (selectedEntityList.Count < 80)
                         {
                             bool seVis = IsEntityVisible(se, layerHiddenFlags);
@@ -996,7 +1001,7 @@ namespace AIEngineer.AutoCAD
                 res["anonymous_or_system_block_counts"] = anonOrSystemBlockCounts;
                 res["selection_count"] = selectedHandles.Count;
                 res["selected_handles"] = selectedHandles;
-                try { res["pickfirst"] = System.Convert.ToInt32(Application.GetSystemVariable("PICKFIRST"), CultureInfo.InvariantCulture); } catch { }
+                try { res["pickfirst"] = System.Convert.ToInt32(Application.GetSystemVariable("PICKFIRST"), CultureInfo.InvariantCulture); } catch (System.Exception __swallowed15) { CadDiagnosticLog.Warn("CadToolExecutor:L999", __swallowed15); }
                 if (selectedHandles.Count == 0)
                 {
                     List<string> cachedCurveHandles = GetValidCachedUserCurveHandles(db);
@@ -1143,7 +1148,7 @@ namespace AIEngineer.AutoCAD
                                 else { Extents3d c = groupExt.Value; c.AddExtents(ex); groupExt = c; }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed16) { CadDiagnosticLog.Warn("CadToolExecutor:L1146", __swallowed16); }
 
                         if (allMatchedHandles.Count < MaxReturnedHandles)
                             allMatchedHandles.Add(hStr);
@@ -1199,7 +1204,7 @@ namespace AIEngineer.AutoCAD
             {
                 using (DocumentLock docLock = doc.LockDocument())
                 {
-                    try { Application.SetSystemVariable("PICKFIRST", 1); } catch { }
+                    try { Application.SetSystemVariable("PICKFIRST", 1); } catch (System.Exception __swallowed17) { CadDiagnosticLog.Warn("CadToolExecutor:L1202", __swallowed17); }
                     doc.Editor.SetImpliedSelection(new ObjectId[0]);
                     doc.Editor.Regen();
                     doc.Editor.UpdateScreen();
@@ -1252,7 +1257,7 @@ namespace AIEngineer.AutoCAD
                         LayoutManager.Current.CurrentLayout = "Model";
                         switchedToModel = true;
                     }
-                    catch { }
+                    catch (System.Exception __swallowed18) { CadDiagnosticLog.Warn("CadToolExecutor:L1255", __swallowed18); }
                 }
 
                 using (Transaction tr = db.TransactionManager.StartTransaction())
@@ -1309,7 +1314,7 @@ namespace AIEngineer.AutoCAD
                                 else { Extents3d c = groupExt.Value; c.AddExtents(ex); groupExt = c; }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed19) { CadDiagnosticLog.Warn("CadToolExecutor:L1312", __swallowed19); }
                     }
 
                     if (highlightBox && groupExt.HasValue)
@@ -1331,7 +1336,7 @@ namespace AIEngineer.AutoCAD
                     tr.Commit();
                 }
 
-                try { Application.SetSystemVariable("PICKFIRST", 1); } catch { }
+                try { Application.SetSystemVariable("PICKFIRST", 1); } catch (System.Exception __swallowed20) { CadDiagnosticLog.Warn("CadToolExecutor:L1334", __swallowed20); }
                 if (zoom && groupExt.HasValue)
                 {
                     ZoomToExtents3d(doc, groupExt.Value, 1.25);
@@ -1448,7 +1453,7 @@ namespace AIEngineer.AutoCAD
                                         else { Extents3d cur = createdExt.Value; cur.AddExtents(cex); createdExt = cur; }
                                     }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed21) { CadDiagnosticLog.Warn("CadToolExecutor:L1451", __swallowed21); }
                             }
                             if (leaderParts.Count > 0 && createdDetails.Count < 40)
                             {
@@ -1527,7 +1532,7 @@ namespace AIEngineer.AutoCAD
                 {
                     if ((zoomMode == "created" || (zoomMode == "auto" && preExistingCount > 40)) && createdExt.HasValue)
                     {
-                        if (!db.TileMode) { try { LayoutManager.Current.CurrentLayout = "Model"; } catch { } }
+                        if (!db.TileMode) { try { LayoutManager.Current.CurrentLayout = "Model"; } catch (System.Exception __swallowed22) { CadDiagnosticLog.Warn("CadToolExecutor:L1530", __swallowed22); } }
                         ZoomToExtents3d(doc, createdExt.Value, 1.4);
                     }
                     else
@@ -1586,7 +1591,7 @@ namespace AIEngineer.AutoCAD
                     new TypedValue((int)DxfCode.ExtendedDataRegAppName, CircTableRegApp),
                     new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag));
             }
-            catch { }
+            catch (System.Exception __swallowed23) { CadDiagnosticLog.Warn("CadToolExecutor:L1589", __swallowed23); }
         }
 
         private static string ReadCircTableTag(Entity ent)
@@ -1603,7 +1608,7 @@ namespace AIEngineer.AutoCAD
                         return vals[i].Value.ToString();
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed24) { CadDiagnosticLog.Warn("CadToolExecutor:L1606", __swallowed24); }
             return "";
         }
 
@@ -1710,7 +1715,7 @@ namespace AIEngineer.AutoCAD
             {
                 if (zoom && !db.TileMode)
                 {
-                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch { }
+                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch (System.Exception __swallowed25) { CadDiagnosticLog.Warn("CadToolExecutor:L1713", __swallowed25); }
                 }
 
                 using (Transaction tr = db.TransactionManager.StartTransaction())
@@ -1738,7 +1743,7 @@ namespace AIEngineer.AutoCAD
                                 erasedCount++;
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed26) { CadDiagnosticLog.Warn("CadToolExecutor:L1741", __swallowed26); }
                     }
 
                     HashSet<string> layersToErase = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1771,7 +1776,7 @@ namespace AIEngineer.AutoCAD
                                 mex = me.GeometricExtents;
                                 hasEx = IsFiniteBounds(mex);
                             }
-                            catch { }
+                            catch (System.Exception __swallowed27) { CadDiagnosticLog.Warn("CadToolExecutor:L1774", __swallowed27); }
 
                             string tag = ReadCircTableTag(me);
                             if (string.Equals(tag, xdataTag, StringComparison.OrdinalIgnoreCase))
@@ -1790,7 +1795,7 @@ namespace AIEngineer.AutoCAD
                                     erasedCount++;
                                     replacedInPlace = true;
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed28) { CadDiagnosticLog.Warn("CadToolExecutor:L1793", __swallowed28); }
                             }
                             else if (!string.IsNullOrEmpty(tag))
                             {
@@ -1835,7 +1840,7 @@ namespace AIEngineer.AutoCAD
                                     legendErasedIds.Add(mid);
                                     erasedCount++;
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed29) { CadDiagnosticLog.Warn("CadToolExecutor:L1838", __swallowed29); }
                             }
                         }
                     }
@@ -1852,7 +1857,7 @@ namespace AIEngineer.AutoCAD
                             if (ltr != null) layerColorMap[ltr.Name] = CaptureColor(ltr.Color);
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed30) { CadDiagnosticLog.Warn("CadToolExecutor:L1855", __swallowed30); }
 
                     Dictionary<string, BlockLegendRowSpec> blockStats = new Dictionary<string, BlockLegendRowSpec>(StringComparer.OrdinalIgnoreCase);
                     List<double> blockSpans = new List<double>();
@@ -1881,7 +1886,7 @@ namespace AIEngineer.AutoCAD
                                 }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed31) { CadDiagnosticLog.Warn("CadToolExecutor:L1884", __swallowed31); }
 
                         BlockReference br = ent as BlockReference;
                         if (br != null)
@@ -1952,7 +1957,7 @@ namespace AIEngineer.AutoCAD
                                 }
                                 spec.ColorVoteCounts[cKey] = spec.ColorVoteCounts.ContainsKey(cKey) ? spec.ColorVoteCounts[cKey] + 1 : 1;
                             }
-                            catch { }
+                            catch (System.Exception __swallowed32) { CadDiagnosticLog.Warn("CadToolExecutor:L1955", __swallowed32); }
 
                             if (spec.RawSpan <= 1e-6)
                             {
@@ -1969,7 +1974,7 @@ namespace AIEngineer.AutoCAD
                                         }
                                     }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed33) { CadDiagnosticLog.Warn("CadToolExecutor:L1972", __swallowed33); }
                             }
                         }
                     }
@@ -2354,7 +2359,7 @@ namespace AIEngineer.AutoCAD
                                     thumbBr.Color = RestoreColor(entry.DominantColor);
                                 ms.AppendEntity(thumbBr);
                                 tr.AddNewlyCreatedDBObject(thumbBr, true);
-                                try { thumbBr.RecordGraphicsModified(true); } catch { }
+                                try { thumbBr.RecordGraphicsModified(true); } catch (System.Exception __swallowed34) { CadDiagnosticLog.Warn("CadToolExecutor:L2357", __swallowed34); }
                                 Extents3d rawEx = thumbBr.GeometricExtents;
                                 if (IsFiniteBounds(rawEx))
                                 {
@@ -2385,7 +2390,7 @@ namespace AIEngineer.AutoCAD
                                     thumbBr.Erase(true);
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed35) { CadDiagnosticLog.Warn("CadToolExecutor:L2388", __swallowed35); }
                         }
                         if (!symInserted)
                         {
@@ -2679,7 +2684,7 @@ namespace AIEngineer.AutoCAD
             {
                 tstr.Font = new Autodesk.AutoCAD.GraphicsInterface.FontDescriptor("Arial", false, false, 1, 34);
             }
-            catch { }
+            catch (System.Exception __swallowed36) { CadDiagnosticLog.Warn("CadToolExecutor:L2682", __swallowed36); }
             tstr.BigFontFileName = "";
             tstr.TextSize = 0.0;
             tstr.XScale = 1.0;
@@ -2756,7 +2761,7 @@ namespace AIEngineer.AutoCAD
                     if (subEnt == null) continue;
                     CaptureEntitySnapshot(subEnt, snapById);
                     subEnt.Color = byBlockClr;
-                    try { subEnt.RecordGraphicsModified(true); } catch { }
+                    try { subEnt.RecordGraphicsModified(true); } catch (System.Exception __swallowed37) { CadDiagnosticLog.Warn("CadToolExecutor:L2759", __swallowed37); }
                     BlockReference nestedBr = subEnt as BlockReference;
                     if (nestedBr != null)
                     {
@@ -2769,10 +2774,10 @@ namespace AIEngineer.AutoCAD
                                 {
                                     CaptureEntitySnapshot(att, snapById);
                                     att.Color = byBlockClr;
-                                    try { att.RecordGraphicsModified(true); } catch { }
+                                    try { att.RecordGraphicsModified(true); } catch (System.Exception __swallowed38) { CadDiagnosticLog.Warn("CadToolExecutor:L2772", __swallowed38); }
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed39) { CadDiagnosticLog.Warn("CadToolExecutor:L2775", __swallowed39); }
                         }
                         if (!nestedBr.BlockTableRecord.IsNull)
                             ConvertBlockRecordEntitiesToByBlock(tr, nestedBr.BlockTableRecord, snapById, visitedBtrs, depth + 1);
@@ -2780,7 +2785,7 @@ namespace AIEngineer.AutoCAD
                             ConvertBlockRecordEntitiesToByBlock(tr, nestedBr.DynamicBlockTableRecord, snapById, visitedBtrs, depth + 1);
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed40) { CadDiagnosticLog.Warn("CadToolExecutor:L2783", __swallowed40); }
             }
         }
 
@@ -3071,7 +3076,7 @@ namespace AIEngineer.AutoCAD
                                         foreach (ObjectId tid in targetWids)
                                         {
                                             BlockReference rbr = tr.GetObject(tid, OpenMode.ForWrite, false, true) as BlockReference;
-                                            if (rbr != null) { try { rbr.RecordGraphicsModified(true); } catch { } }
+                                            if (rbr != null) { try { rbr.RecordGraphicsModified(true); } catch (System.Exception __swallowed41) { CadDiagnosticLog.Warn("CadToolExecutor:L3074", __swallowed41); } }
                                         }
                                         renamedBlocksResult.Add(new Dictionary<string, object>
                                         {
@@ -3116,8 +3121,8 @@ namespace AIEngineer.AutoCAD
                             bt.UpgradeOpen();
                             BlockTableRecord newBtr = new BlockTableRecord();
                             newBtr.Name = targetName;
-                            try { newBtr.Origin = geomSrcBtr.Origin; } catch { }
-                            try { newBtr.Units = geomSrcBtr.Units; } catch { }
+                            try { newBtr.Origin = geomSrcBtr.Origin; } catch (System.Exception __swallowed42) { CadDiagnosticLog.Warn("CadToolExecutor:L3119", __swallowed42); }
+                            try { newBtr.Units = geomSrcBtr.Units; } catch (System.Exception __swallowed43) { CadDiagnosticLog.Warn("CadToolExecutor:L3120", __swallowed43); }
                             ObjectId newBtrId = bt.Add(newBtr);
                             tr.AddNewlyCreatedDBObject(newBtr, true);
                             createdBlockRecordIds.Add(newBtrId);
@@ -3142,7 +3147,7 @@ namespace AIEngineer.AutoCAD
                                     snap.OldBlockRecordId = targetBr.BlockTableRecord;
                                 }
                                 targetBr.BlockTableRecord = newBtrId;
-                                try { targetBr.RecordGraphicsModified(true); } catch { }
+                                try { targetBr.RecordGraphicsModified(true); } catch (System.Exception __swallowed44) { CadDiagnosticLog.Warn("CadToolExecutor:L3145", __swallowed44); }
                                 moved++;
                             }
                             if (moved > 0)
@@ -3241,10 +3246,10 @@ namespace AIEngineer.AutoCAD
                                     {
                                         CaptureEntitySnapshot(att, snapById);
                                         att.ColorIndex = cc;
-                                        try { att.RecordGraphicsModified(true); } catch { }
+                                        try { att.RecordGraphicsModified(true); } catch (System.Exception __swallowed45) { CadDiagnosticLog.Warn("CadToolExecutor:L3244", __swallowed45); }
                                     }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed46) { CadDiagnosticLog.Warn("CadToolExecutor:L3247", __swallowed46); }
                             }
                             if (!IsLegendOrHighlightLayer(ent.Layer))
                             {
@@ -3265,7 +3270,7 @@ namespace AIEngineer.AutoCAD
                             }
                         }
 
-                        try { ent.RecordGraphicsModified(true); } catch { }
+                        try { ent.RecordGraphicsModified(true); } catch (System.Exception __swallowed47) { CadDiagnosticLog.Warn("CadToolExecutor:L3268", __swallowed47); }
 
                         string mh = ent.Handle.ToString();
                         modifiedHandles.Add(mh);
@@ -3348,7 +3353,7 @@ namespace AIEngineer.AutoCAD
                                 legEnt.UpgradeOpen();
                                 CaptureEntitySnapshot(legEnt, snapById);
                                 thumbBr.Color = targetClr;
-                                try { thumbBr.RecordGraphicsModified(true); } catch { }
+                                try { thumbBr.RecordGraphicsModified(true); } catch (System.Exception __swallowed48) { CadDiagnosticLog.Warn("CadToolExecutor:L3351", __swallowed48); }
                                 legendSyncedCount++;
                             }
                             continue;
@@ -3364,7 +3369,7 @@ namespace AIEngineer.AutoCAD
                                 legEnt.UpgradeOpen();
                                 CaptureEntitySnapshot(legEnt, snapById);
                                 legMt.Contents = EscapeMTextPlain(newNm);
-                                try { legMt.RecordGraphicsModified(true); } catch { }
+                                try { legMt.RecordGraphicsModified(true); } catch (System.Exception __swallowed49) { CadDiagnosticLog.Warn("CadToolExecutor:L3367", __swallowed49); }
                                 legendSyncedCount++;
                             }
                         }
@@ -3506,7 +3511,7 @@ namespace AIEngineer.AutoCAD
                                 cErased++;
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed50) { CadDiagnosticLog.Warn("CadToolExecutor:L3509", __swallowed50); }
                     }
 
                     for (int i = 0; i < entry.ErasedIds.Count; i++)
@@ -3523,7 +3528,7 @@ namespace AIEngineer.AutoCAD
                                 cUnerased++;
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed51) { CadDiagnosticLog.Warn("CadToolExecutor:L3526", __swallowed51); }
                     }
 
                     for (int i = entry.ModifiedSnapshots.Count - 1; i >= 0; i--)
@@ -3537,7 +3542,7 @@ namespace AIEngineer.AutoCAD
 
                             for (int t = 0; t < snap.InverseTransforms.Count; t++)
                             {
-                                try { ent.TransformBy(snap.InverseTransforms[t]); } catch { }
+                                try { ent.TransformBy(snap.InverseTransforms[t]); } catch (System.Exception __swallowed52) { CadDiagnosticLog.Warn("CadToolExecutor:L3540", __swallowed52); }
                             }
                             if (!string.IsNullOrEmpty(snap.OldLayer) && lt.Has(snap.OldLayer))
                                 ent.Layer = snap.OldLayer;
@@ -3545,7 +3550,7 @@ namespace AIEngineer.AutoCAD
 
                             if (snap.HadBlockRecordChange && ent is BlockReference && !snap.OldBlockRecordId.IsNull && !snap.OldBlockRecordId.IsErased)
                             {
-                                try { ((BlockReference)ent).BlockTableRecord = snap.OldBlockRecordId; } catch { }
+                                try { ((BlockReference)ent).BlockTableRecord = snap.OldBlockRecordId; } catch (System.Exception __swallowed53) { CadDiagnosticLog.Warn("CadToolExecutor:L3548", __swallowed53); }
                             }
                             if (snap.HadBlockRotation && ent is BlockReference)
                                 ((BlockReference)ent).Rotation = snap.OldBlockRotation;
@@ -3588,14 +3593,14 @@ namespace AIEngineer.AutoCAD
                                         new TypedValue((int)DxfCode.ExtendedDataRegAppName, snap.OldPanelXDataRegApp),
                                         new TypedValue((int)DxfCode.ExtendedDataAsciiString, snap.OldPanelXDataAscii));
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed54) { CadDiagnosticLog.Warn("CadToolExecutor:L3591", __swallowed54); }
                             }
 
-                            try { ent.RecordGraphicsModified(true); } catch { }
+                            try { ent.RecordGraphicsModified(true); } catch (System.Exception __swallowed55) { CadDiagnosticLog.Warn("CadToolExecutor:L3594", __swallowed55); }
                             restoredModified++;
                             cRestored++;
                         }
-                        catch { }
+                        catch (System.Exception __swallowed56) { CadDiagnosticLog.Warn("CadToolExecutor:L3598", __swallowed56); }
                     }
 
                     for (int i = entry.BlockRecordRenames.Count - 1; i >= 0; i--)
@@ -3612,7 +3617,7 @@ namespace AIEngineer.AutoCAD
                                 cRenamed++;
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed57) { CadDiagnosticLog.Warn("CadToolExecutor:L3615", __swallowed57); }
                     }
 
                     for (int i = entry.CreatedBlockRecordIds.Count - 1; i >= 0; i--)
@@ -3629,7 +3634,7 @@ namespace AIEngineer.AutoCAD
                                 cErasedBlocks++;
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed58) { CadDiagnosticLog.Warn("CadToolExecutor:L3632", __swallowed58); }
                     }
 
                     undoneSummaries.Add(new Dictionary<string, object>
@@ -3786,7 +3791,7 @@ namespace AIEngineer.AutoCAD
                                 else { Extents3d c = srcExt.Value; c.AddExtents(ex); srcExt = c; }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed59) { CadDiagnosticLog.Warn("CadToolExecutor:L3789", __swallowed59); }
                     }
 
                     if (!string.IsNullOrEmpty(autoOutside) || (!hasExplicitDxDy && count == 1))
@@ -3804,7 +3809,7 @@ namespace AIEngineer.AutoCAD
                                     else { Extents3d c = allDrawingExt.Value; c.AddExtents(aex); allDrawingExt = c; }
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed60) { CadDiagnosticLog.Warn("CadToolExecutor:L3807", __swallowed60); }
                         }
 
                         if (allDrawingExt.HasValue && srcExt.HasValue)
@@ -3825,7 +3830,7 @@ namespace AIEngineer.AutoCAD
                         else if (!hasExplicitDxDy)
                         {
                             double uPerM = 1000.0;
-                            try { uPerM = Convert.ToDouble(GetUnitsInfo(db)["units_per_m"], CultureInfo.InvariantCulture); } catch { }
+                            try { uPerM = Convert.ToDouble(GetUnitsInfo(db)["units_per_m"], CultureInfo.InvariantCulture); } catch (System.Exception __swallowed61) { CadDiagnosticLog.Warn("CadToolExecutor:L3828", __swallowed61); }
                             dx = uPerM;
                             dy = 0.0;
                         }
@@ -3862,7 +3867,7 @@ namespace AIEngineer.AutoCAD
                                     else { Extents3d c = copiedExt.Value; c.AddExtents(cex); copiedExt = c; }
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed62) { CadDiagnosticLog.Warn("CadToolExecutor:L3865", __swallowed62); }
                         }
                     }
 
@@ -3927,7 +3932,7 @@ namespace AIEngineer.AutoCAD
 
                 if ((zoom || selectCopied) && copiedObjectIds.Count > 0 && !db.TileMode)
                 {
-                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch { }
+                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch (System.Exception __swallowed63) { CadDiagnosticLog.Warn("CadToolExecutor:L3930", __swallowed63); }
                 }
                 if (zoom && copiedExt.HasValue)
                 {
@@ -3939,7 +3944,7 @@ namespace AIEngineer.AutoCAD
                 }
                 if (selectCopied && copiedObjectIds.Count > 0)
                 {
-                    try { Application.SetSystemVariable("PICKFIRST", 1); } catch { }
+                    try { Application.SetSystemVariable("PICKFIRST", 1); } catch (System.Exception __swallowed64) { CadDiagnosticLog.Warn("CadToolExecutor:L3942", __swallowed64); }
                     doc.Editor.SetImpliedSelection(copiedObjectIds.ToArray());
                 }
                 doc.Editor.UpdateScreen();
@@ -4148,7 +4153,7 @@ namespace AIEngineer.AutoCAD
                                     else { Extents3d cur = srcExt.Value; cur.AddExtents(ex); srcExt = cur; }
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed65) { CadDiagnosticLog.Warn("CadToolExecutor:L4151", __swallowed65); }
                         }
 
                         if (srcObjectIds.Count == 0)
@@ -4230,7 +4235,7 @@ namespace AIEngineer.AutoCAD
                                 Extents3d bex = br.GeometricExtents;
                                 if (IsFiniteBounds(bex)) targetExt = bex;
                             }
-                            catch { }
+                            catch (System.Exception __swallowed66) { CadDiagnosticLog.Warn("CadToolExecutor:L4233", __swallowed66); }
                         }
 
                         if (replaceSelection)
@@ -4312,8 +4317,8 @@ namespace AIEngineer.AutoCAD
 
                 if (finalSelectIds.Count > 0)
                 {
-                    try { Application.SetSystemVariable("PICKFIRST", 1); } catch { }
-                    try { doc.Editor.SetImpliedSelection(finalSelectIds.ToArray()); } catch { }
+                    try { Application.SetSystemVariable("PICKFIRST", 1); } catch (System.Exception __swallowed67) { CadDiagnosticLog.Warn("CadToolExecutor:L4315", __swallowed67); }
+                    try { doc.Editor.SetImpliedSelection(finalSelectIds.ToArray()); } catch (System.Exception __swallowed68) { CadDiagnosticLog.Warn("CadToolExecutor:L4316", __swallowed68); }
                 }
                 doc.Editor.UpdateScreen();
             }
@@ -4360,7 +4365,7 @@ namespace AIEngineer.AutoCAD
                     if (cloned == null) continue;
                     if (shiftToLocal != Matrix3d.Identity)
                     {
-                        try { cloned.TransformBy(shiftToLocal); } catch { }
+                        try { cloned.TransformBy(shiftToLocal); } catch (System.Exception __swallowed69) { CadDiagnosticLog.Warn("CadToolExecutor:L4363", __swallowed69); }
                     }
                     if (colorByBlock)
                         cloned.Color = Color.FromColorIndex(ColorMethod.ByBlock, 0);
@@ -4368,7 +4373,7 @@ namespace AIEngineer.AutoCAD
                 }
                 if (clonedCount > 0) return clonedCount;
             }
-            catch { }
+            catch (System.Exception __swallowed70) { CadDiagnosticLog.Warn("CadToolExecutor:L4371", __swallowed70); }
 
             // Fallback per-entity Clone() if DeepCloneObjects encounters non-clonable reactors
             foreach (ObjectId sid in sourceIds)
@@ -4381,7 +4386,7 @@ namespace AIEngineer.AutoCAD
                     if (clone == null) continue;
                     if (shiftToLocal != Matrix3d.Identity)
                     {
-                        try { clone.TransformBy(shiftToLocal); } catch { }
+                        try { clone.TransformBy(shiftToLocal); } catch (System.Exception __swallowed71) { CadDiagnosticLog.Warn("CadToolExecutor:L4384", __swallowed71); }
                     }
                     if (colorByBlock)
                         clone.Color = Color.FromColorIndex(ColorMethod.ByBlock, 0);
@@ -4390,7 +4395,7 @@ namespace AIEngineer.AutoCAD
                     CloneAttributesIfBlock(tr, src, clone, shiftToLocal, null, colorByBlock ? (int?)0 : null);
                     clonedCount++;
                 }
-                catch { }
+                catch (System.Exception __swallowed72) { CadDiagnosticLog.Warn("CadToolExecutor:L4393", __swallowed72); }
             }
             return clonedCount;
         }
@@ -4598,7 +4603,7 @@ namespace AIEngineer.AutoCAD
             {
                 if (!db.TileMode)
                 {
-                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch { }
+                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch (System.Exception __swallowed73) { CadDiagnosticLog.Warn("CadToolExecutor:L4601", __swallowed73); }
                 }
 
                 using (Transaction tr = db.TransactionManager.StartTransaction())
@@ -4682,7 +4687,7 @@ namespace AIEngineer.AutoCAD
                                     if (templateIdSet.Add(id)) templateIdsOrdered.Add(id);
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed74) { CadDiagnosticLog.Warn("CadToolExecutor:L4685", __swallowed74); }
                         }
                     }
 
@@ -4737,7 +4742,7 @@ namespace AIEngineer.AutoCAD
                                 else { Extents3d cur = tplExt.Value; cur.AddExtents(ex); tplExt = cur; }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed75) { CadDiagnosticLog.Warn("CadToolExecutor:L4740", __swallowed75); }
                     }
 
                     if (templateShapes.Count == 0 || !tplExt.HasValue)
@@ -4923,8 +4928,8 @@ namespace AIEngineer.AutoCAD
 
                         if (selectConverted && selectAllIds.Count > 0)
                         {
-                            try { Application.SetSystemVariable("PICKFIRST", 1); } catch { }
-                            try { doc.Editor.SetImpliedSelection(selectAllIds.ToArray()); } catch { }
+                            try { Application.SetSystemVariable("PICKFIRST", 1); } catch (System.Exception __swallowed76) { CadDiagnosticLog.Warn("CadToolExecutor:L4926", __swallowed76); }
+                            try { doc.Editor.SetImpliedSelection(selectAllIds.ToArray()); } catch (System.Exception __swallowed77) { CadDiagnosticLog.Warn("CadToolExecutor:L4927", __swallowed77); }
                         }
                         doc.Editor.UpdateScreen();
                     }
@@ -5010,7 +5015,7 @@ namespace AIEngineer.AutoCAD
                                     else { Extents3d cur = convertedExt.Value; cur.AddExtents(bex); convertedExt = cur; }
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed78) { CadDiagnosticLog.Warn("CadToolExecutor:L5013", __swallowed78); }
 
                             if (eraseOriginals)
                             {
@@ -5076,8 +5081,8 @@ namespace AIEngineer.AutoCAD
 
                         if (selectConverted && createdEntityIds.Count > 0)
                         {
-                            try { Application.SetSystemVariable("PICKFIRST", 1); } catch { }
-                            try { doc.Editor.SetImpliedSelection(createdEntityIds.ToArray()); } catch { }
+                            try { Application.SetSystemVariable("PICKFIRST", 1); } catch (System.Exception __swallowed79) { CadDiagnosticLog.Warn("CadToolExecutor:L5079", __swallowed79); }
+                            try { doc.Editor.SetImpliedSelection(createdEntityIds.ToArray()); } catch (System.Exception __swallowed80) { CadDiagnosticLog.Warn("CadToolExecutor:L5080", __swallowed80); }
                         }
                         doc.Editor.UpdateScreen();
                     }
@@ -5193,7 +5198,7 @@ namespace AIEngineer.AutoCAD
                         rawBulges.Add(pl.GetBulgeAt(i));
                     }
                     double lenHint = 0.0;
-                    try { lenHint = pl.Length; } catch { }
+                    try { lenHint = pl.Length; } catch (System.Exception __swallowed81) { CadDiagnosticLog.Warn("CadToolExecutor:L5196", __swallowed81); }
                     return FinalizePolyShape(gs, rawPts, rawBulges, pl.Closed, lenHint);
                 }
                 if (ent is Polyline2d)
@@ -5210,7 +5215,7 @@ namespace AIEngineer.AutoCAD
                     }
                     if (rawPts.Count < 2) return null;
                     double lenHint = 0.0;
-                    try { lenHint = pl2d.Length; } catch { }
+                    try { lenHint = pl2d.Length; } catch (System.Exception __swallowed82) { CadDiagnosticLog.Warn("CadToolExecutor:L5213", __swallowed82); }
                     return FinalizePolyShape(gs, rawPts, rawBulges, pl2d.Closed, lenHint);
                 }
                 if (ent is Circle)
@@ -5331,7 +5336,7 @@ namespace AIEngineer.AutoCAD
                     gs.Category = GeomCat.Spline;
                     gs.Closed = sp.Closed;
                     double len = 0.0;
-                    try { len = sp.GetDistanceAtParameter(sp.EndParam); } catch { }
+                    try { len = sp.GetDistanceAtParameter(sp.EndParam); } catch (System.Exception __swallowed83) { CadDiagnosticLog.Warn("CadToolExecutor:L5334", __swallowed83); }
                     List<Point2d> samples = new List<Point2d>();
                     if (len > 1e-6)
                     {
@@ -5344,7 +5349,7 @@ namespace AIEngineer.AutoCAD
                                 Point3d p = sp.GetPointAtDist(Math.Min(len, Math.Max(0.0, d)));
                                 samples.Add(new Point2d(p.X, p.Y));
                             }
-                            catch { }
+                            catch (System.Exception __swallowed84) { CadDiagnosticLog.Warn("CadToolExecutor:L5347", __swallowed84); }
                         }
                     }
                     if (samples.Count < 2)
@@ -5368,7 +5373,7 @@ namespace AIEngineer.AutoCAD
                     Hatch ht = (Hatch)ent;
                     gs.Category = GeomCat.Hatch;
                     gs.TextOrPattern = (ht.PatternName ?? "").ToUpperInvariant();
-                    try { gs.Area = Math.Abs(ht.Area); } catch { }
+                    try { gs.Area = Math.Abs(ht.Area); } catch (System.Exception __swallowed85) { CadDiagnosticLog.Warn("CadToolExecutor:L5371", __swallowed85); }
                     List<Point2d> loopSamples = new List<Point2d>();
                     try
                     {
@@ -5397,7 +5402,7 @@ namespace AIEngineer.AutoCAD
                             if (loopSamples.Count >= 48) break;
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed86) { CadDiagnosticLog.Warn("CadToolExecutor:L5400", __swallowed86); }
                     Extents3d hex = ht.GeometricExtents;
                     if (!IsFiniteBounds(hex)) return null;
                     if (loopSamples.Count == 0)
@@ -5440,7 +5445,7 @@ namespace AIEngineer.AutoCAD
                             gs.FeatureSpan = Math.Max(1e-4, Math.Sqrt(bw * bw + bh * bh));
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed87) { CadDiagnosticLog.Warn("CadToolExecutor:L5443", __swallowed87); }
                     gs.TotalLength = gs.FeatureSpan;
                     gs.LongestP0 = gs.Center;
                     gs.LongestP1 = new Point2d(gs.Center.X + gs.MajorDir.X, gs.Center.Y + gs.MajorDir.Y);
@@ -5469,7 +5474,7 @@ namespace AIEngineer.AutoCAD
                             gs.FeatureSpan = Math.Max(gs.FeatureSpan, Math.Sqrt(tw * tw + th * th));
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed88) { CadDiagnosticLog.Warn("CadToolExecutor:L5472", __swallowed88); }
                     gs.TotalLength = dt.Height;
                     return gs;
                 }
@@ -5495,12 +5500,12 @@ namespace AIEngineer.AutoCAD
                             gs.FeatureSpan = Math.Max(gs.FeatureSpan, Math.Sqrt(tw * tw + th * th));
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed89) { CadDiagnosticLog.Warn("CadToolExecutor:L5498", __swallowed89); }
                     gs.TotalLength = mt.TextHeight;
                     return gs;
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed90) { CadDiagnosticLog.Warn("CadToolExecutor:L5503", __swallowed90); }
             return null;
         }
 
@@ -7596,7 +7601,7 @@ namespace AIEngineer.AutoCAD
                         else { Extents3d cur = res.Value; cur.AddExtents(ex); res = cur; }
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed91) { CadDiagnosticLog.Warn("CadToolExecutor:L7599", __swallowed91); }
             }
             return res;
         }
@@ -7647,7 +7652,7 @@ namespace AIEngineer.AutoCAD
                     if (b.Y > bMaxY) bMaxY = b.Y;
 
                     double bulge = 0.0;
-                    try { bulge = pl.GetBulgeAt(i); } catch { }
+                    try { bulge = pl.GetBulgeAt(i); } catch (System.Exception __swallowed92) { CadDiagnosticLog.Warn("CadToolExecutor:L7650", __swallowed92); }
                     if (Math.Abs(bulge) > 1e-4)
                     {
                         try
@@ -7669,7 +7674,7 @@ namespace AIEngineer.AutoCAD
                             }
                             continue;
                         }
-                        catch { }
+                        catch (System.Exception __swallowed93) { CadDiagnosticLog.Warn("CadToolExecutor:L7672", __swallowed93); }
                     }
                     grid.AddSegment(a.X, a.Y, b.X, b.Y, strokePad);
                     segBudget--;
@@ -7813,7 +7818,7 @@ namespace AIEngineer.AutoCAD
                                                  Math.Max(ac1.X, ac2.X) + boxPad, Math.Max(ac1.Y, ac2.Y) + boxPad);
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed94) { CadDiagnosticLog.Warn("CadToolExecutor:L7816", __swallowed94); }
                         }
                         return;
                     }
@@ -7844,7 +7849,7 @@ namespace AIEngineer.AutoCAD
                     segBudget--;
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed95) { CadDiagnosticLog.Warn("CadToolExecutor:L7847", __swallowed95); }
         }
 
         private static List<Entity> CreateLeaderEntities(
@@ -7880,12 +7885,12 @@ namespace AIEngineer.AutoCAD
             mt.TextHeight = textH;
             mt.Width = Math.Max(textH * 8.0, GetDouble(item, "width", 0.0));
             mt.Contents = EscapeMTextPlain(text);
-            try { mt.BackgroundFill = true; mt.UseBackgroundColor = true; mt.BackgroundScaleFactor = 1.15; } catch { }
+            try { mt.BackgroundFill = true; mt.UseBackgroundColor = true; mt.BackgroundScaleFactor = 1.15; } catch (System.Exception __swallowed96) { CadDiagnosticLog.Warn("CadToolExecutor:L7883", __swallowed96); }
             mt.Attachment = AttachmentPoint.BottomCenter;
             mt.Location = new Point3d(labelPt.X, labelPt.Y + textH * 0.22, 0.0);
 
             double textW = textH * Math.Max(4.0, text.Length * 0.65);
-            try { if (mt.ActualWidth > 1e-4) textW = mt.ActualWidth; } catch { }
+            try { if (mt.ActualWidth > 1e-4) textW = mt.ActualWidth; } catch (System.Exception __swallowed97) { CadDiagnosticLog.Warn("CadToolExecutor:L7888", __swallowed97); }
 
             double shelfHalf = textW * 0.52 + textH * 0.35;
             double shelfY = labelPt.Y;
@@ -7911,7 +7916,7 @@ namespace AIEngineer.AutoCAD
                     Autodesk.AutoCAD.Colors.ColorMethod.ByAci, aci);
             }
             ldr.DimensionStyle = db.Dimstyle;
-            try { ldr.Dimldrblk = ObjectId.Null; } catch { }
+            try { ldr.Dimldrblk = ObjectId.Null; } catch (System.Exception __swallowed98) { CadDiagnosticLog.Warn("CadToolExecutor:L7914", __swallowed98); }
             ldr.HasArrowHead = true;
             ldr.IsSplined = false;
             ldr.Dimasz = Math.Max(1e-4, arrowLen);
@@ -8262,7 +8267,7 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed99) { CadDiagnosticLog.Warn("CadToolExecutor:L8265", __swallowed99); }
         }
 
         private static List<string> GetValidCachedUserCurveHandles(Database db)
@@ -8289,7 +8294,7 @@ namespace AIEngineer.AutoCAD
                     tr.Commit();
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed100) { CadDiagnosticLog.Warn("CadToolExecutor:L8292", __swallowed100); }
             return result;
         }
 
@@ -8543,7 +8548,7 @@ namespace AIEngineer.AutoCAD
                 );
                 ldr.XData = rb;
             }
-            catch { }
+            catch (System.Exception __swallowed101) { CadDiagnosticLog.Warn("CadToolExecutor:L8546", __swallowed101); }
         }
 
         private static bool ReadCoordLeaderXData(
@@ -8629,7 +8634,7 @@ namespace AIEngineer.AutoCAD
                     return false;
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed102) { CadDiagnosticLog.Warn("CadToolExecutor:L8632", __swallowed102); }
 
             TrySetFocusToDwgView(doc);
 
@@ -8899,7 +8904,7 @@ namespace AIEngineer.AutoCAD
                                 ownerBr = candidateBlocks[b];
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed103) { CadDiagnosticLog.Warn("CadToolExecutor:L8902", __swallowed103); }
                     }
                 }
                 if (ownerBr == null)
@@ -8960,7 +8965,7 @@ namespace AIEngineer.AutoCAD
                     return false;
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed104) { CadDiagnosticLog.Warn("CadToolExecutor:L8963", __swallowed104); }
 
             Database db = doc.Database;
             Editor ed = doc.Editor;
@@ -9073,8 +9078,8 @@ namespace AIEngineer.AutoCAD
                     Extents3d ex = br.GeometricExtents;
                     if (IsFiniteBounds(ex)) sampleExt = ex;
                 }
-                catch { }
-                try { br.Highlight(); highlighted = true; } catch { }
+                catch (System.Exception __swallowed105) { CadDiagnosticLog.Warn("CadToolExecutor:L9076", __swallowed105); }
+                try { br.Highlight(); highlighted = true; } catch (System.Exception __swallowed106) { CadDiagnosticLog.Warn("CadToolExecutor:L9077", __swallowed106); }
                 tr.Commit();
             }
 
@@ -9082,7 +9087,7 @@ namespace AIEngineer.AutoCAD
             {
                 if (sampleExt.HasValue)
                 {
-                    try { ZoomToExtents3d(doc, sampleExt.Value, 2.2); } catch { }
+                    try { ZoomToExtents3d(doc, sampleExt.Value, 2.2); } catch (System.Exception __swallowed107) { CadDiagnosticLog.Warn("CadToolExecutor:L9085", __swallowed107); }
                 }
 
                 TrySetFocusToDwgView(doc);
@@ -9139,7 +9144,7 @@ namespace AIEngineer.AutoCAD
                             tr.Commit();
                         }
                     }
-                    catch { }
+                    catch (System.Exception __swallowed108) { CadDiagnosticLog.Warn("CadToolExecutor:L9142", __swallowed108); }
                 }
             }
 
@@ -9199,7 +9204,7 @@ namespace AIEngineer.AutoCAD
             {
                 if (!db.TileMode)
                 {
-                    try { LayoutManager.Current.CurrentLayout = "Model"; } catch { }
+                    try { LayoutManager.Current.CurrentLayout = "Model"; } catch (System.Exception __swallowed109) { CadDiagnosticLog.Warn("CadToolExecutor:L9202", __swallowed109); }
                 }
                 string pickErr;
                 if (!PromptPickBlockSamplePoints(
@@ -9216,7 +9221,7 @@ namespace AIEngineer.AutoCAD
             {
                 if (!db.TileMode)
                 {
-                    try { LayoutManager.Current.CurrentLayout = "Model"; } catch { }
+                    try { LayoutManager.Current.CurrentLayout = "Model"; } catch (System.Exception __swallowed110) { CadDiagnosticLog.Warn("CadToolExecutor:L9219", __swallowed110); }
                 }
                 ObjectId pickedLdrId;
                 string pickLdrErr;
@@ -9310,7 +9315,7 @@ namespace AIEngineer.AutoCAD
             {
                 if (zoom && !db.TileMode)
                 {
-                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch { }
+                    try { LayoutManager.Current.CurrentLayout = "Model"; switchedToModel = true; } catch (System.Exception __swallowed111) { CadDiagnosticLog.Warn("CadToolExecutor:L9313", __swallowed111); }
                 }
 
                 using (Transaction tr = db.TransactionManager.StartTransaction())
@@ -9514,7 +9519,7 @@ namespace AIEngineer.AutoCAD
                                         me.Erase(true);
                                         erasedIds.Add(mid);
                                     }
-                                    catch { }
+                                    catch (System.Exception __swallowed112) { CadDiagnosticLog.Warn("CadToolExecutor:L9517", __swallowed112); }
                                 }
                             }
                         }
@@ -9540,7 +9545,7 @@ namespace AIEngineer.AutoCAD
                                     else { Extents3d c = mainDrawingExt.Value; c.AddExtents(ex); mainDrawingExt = c; }
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed113) { CadDiagnosticLog.Warn("CadToolExecutor:L9543", __swallowed113); }
                         }
 
                         if (!targetIdSet.Contains(mid)) continue;
@@ -9829,7 +9834,7 @@ namespace AIEngineer.AutoCAD
                             if (probeMt.ActualWidth > 1e-4) measW = probeMt.ActualWidth;
                             if (probeMt.ActualHeight > 1e-4) measH = probeMt.ActualHeight;
                         }
-                        catch { }
+                        catch (System.Exception __swallowed114) { CadDiagnosticLog.Warn("CadToolExecutor:L9832", __swallowed114); }
                         probeMt.Dispose();
 
                         double padX = textH * 0.36;
@@ -9862,7 +9867,7 @@ namespace AIEngineer.AutoCAD
                                                      tex.MaxPoint.X + bpad, tex.MaxPoint.Y + bpad);
                                     }
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed115) { CadDiagnosticLog.Warn("CadToolExecutor:L9865", __swallowed115); }
                                 continue;
                             }
                             FeedObstacleEntity(tr, me, Matrix3d.Identity, grid, medSpan, dwgSpan, strokePad, 0, ref segBudget);
@@ -10025,7 +10030,7 @@ namespace AIEngineer.AutoCAD
                             ldr.Layer = safeCalloutLayer;
                             ldr.ColorIndex = (short)arrowColorIdx;
                             ldr.DimensionStyle = db.Dimstyle;
-                            try { ldr.Dimldrblk = ObjectId.Null; } catch { }
+                            try { ldr.Dimldrblk = ObjectId.Null; } catch (System.Exception __swallowed116) { CadDiagnosticLog.Warn("CadToolExecutor:L10028", __swallowed116); }
                             ldr.HasArrowHead = true;
                             ldr.IsSplined = false;
                             ldr.Dimclrd = Autodesk.AutoCAD.Colors.Color.FromColorIndex(
@@ -10051,7 +10056,7 @@ namespace AIEngineer.AutoCAD
                             mt.Contents = EscapeMTextPlain(item.LabelText);
                             mt.Attachment = AttachmentPoint.BottomCenter;
                             mt.Location = new Point3d(item.TextCenterX, item.ShelfY + itemSo, 0.0);
-                            try { mt.BackgroundFill = true; mt.UseBackgroundColor = true; mt.BackgroundScaleFactor = 1.15; } catch { }
+                            try { mt.BackgroundFill = true; mt.UseBackgroundColor = true; mt.BackgroundScaleFactor = 1.15; } catch (System.Exception __swallowed117) { CadDiagnosticLog.Warn("CadToolExecutor:L10054", __swallowed117); }
                             ObjectId midText = ms.AppendEntity(mt);
                             tr.AddNewlyCreatedDBObject(mt, true);
                             createdIds.Add(midText);
@@ -10605,7 +10610,7 @@ namespace AIEngineer.AutoCAD
                     if (!string.IsNullOrWhiteSpace(mt.Text))
                         return Regex.Replace(mt.Text.Replace("\r\n", " ").Replace("\r", " ").Replace("\n", " "), @"\s+", " ").Trim();
                 }
-                catch { }
+                catch (System.Exception __swallowed118) { CadDiagnosticLog.Warn("CadToolExecutor:L10608", __swallowed118); }
                 return CleanCadTextValue(mt.Contents);
             }
             DBText dt = ent as DBText;
@@ -11162,7 +11167,7 @@ namespace AIEngineer.AutoCAD
                                         Height = th > 1e-9 ? th : 2.5
                                     });
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed119) { CadDiagnosticLog.Warn("CadToolExecutor:L11165", __swallowed119); }
                             }
                             else if (ent is BlockReference)
                             {
@@ -11444,2646 +11449,2592 @@ namespace AIEngineer.AutoCAD
             return Math.Max(textH * 2.4, units * textH);
         }
 
-		private static Dictionary<string, object> ImportExcelTable(Document doc, Dictionary<string, object> args)
-		{
-			Database database = doc.Database;
-			string text = GetStr(args, "file_path") ?? GetStr(args, "path") ?? GetStr(args, "excel_path");
-			bool @bool = GetBool(args, "browse", false);
-			string str = GetStr(args, "sheet_name");
-			string str2 = GetStr(args, "title");
-			bool bool2 = GetBool(args, "has_header", true);
-			bool bool3 = GetBool(args, "use_autocad_table", false);
-			string requestedLayer = GetStr(args, "layer") ?? "_AI_EXCEL_TABLE";
-			bool bool4 = GetBool(args, "replace_existing", false);
-			string text2 = (GetStr(args, "position") ?? "outside_right").Trim().ToLowerInvariant();
-			double[] array = GetDoubleArray(args, "insert_at") ?? GetDoubleArray(args, "position");
-			double? nullableDouble = GetNullableDouble(args, "gap");
-			double? nullableDouble2 = GetNullableDouble(args, "text_height");
-			int maxRows = Math.Max(1, Math.Min(500, GetInt(args, "max_rows", 250)));
-			int maxCols = Math.Max(1, Math.Min(40, GetInt(args, "max_cols", 25)));
-			bool bool5 = GetBool(args, "zoom", true);
-			string text3 = (GetStr(args, "zoom_mode") ?? "table").Trim().ToLowerInvariant();
-			if (@bool || string.IsNullOrWhiteSpace(text))
-			{
-				string initialDir = null;
-				try
-				{
-					if (!string.IsNullOrWhiteSpace(doc.Name) && Path.IsPathRooted(doc.Name))
-					{
-						initialDir = Path.GetDirectoryName(doc.Name);
-					}
-				}
-				catch
-				{
-				}
-				string text4 = ExcelTableInterop.BrowseOpenSpreadsheetPath(initialDir);
-				if (string.IsNullOrWhiteSpace(text4))
-				{
-					return Err("لم يتم تحديد ملف Excel للاستيراد (تم إلغاء نافذة الاختيار أو لم ي\u064fمر\u0651ر file_path).");
-				}
-				text = text4;
-			}
-			if (!File.Exists(text))
-			{
-				return Err("ملف Excel المطلوب غير موجود: " + text);
-			}
-			ExcelSheetData excelSheetData = ExcelTableInterop.ReadSpreadsheet(text, str, maxRows, maxCols);
-			List<string> list = new List<string>(excelSheetData.Headers ?? new List<string>());
-			List<List<string>> list2 = new List<List<string>>();
-			if (bool2)
-			{
-				if (excelSheetData.Rows != null)
-				{
-					for (int i = 0; i < excelSheetData.Rows.Count; i++)
-					{
-						list2.Add(new List<string>(excelSheetData.Rows[i]));
-					}
-				}
-			}
-			else
-			{
-				if (list.Count > 0)
-				{
-					list2.Add(list);
-				}
-				if (excelSheetData.Rows != null)
-				{
-					for (int i = 0; i < excelSheetData.Rows.Count; i++)
-					{
-						list2.Add(new List<string>(excelSheetData.Rows[i]));
-					}
-				}
-				list = new List<string>();
-			}
-			int count = list.Count;
-			for (int i = 0; i < list2.Count; i++)
-			{
-				if (list2[i].Count > count)
-				{
-					count = list2[i].Count;
-				}
-			}
-			if (count == 0 || (list.Count == 0 && list2.Count == 0))
-			{
-				return Err("ملف Excel فارغ أو لا يحتوي على صفوف بيانات قابلة للرسم في الورقة المختارة.");
-			}
-			while (list.Count < count && bool2)
-			{
-				list.Add("");
-			}
-			for (int i = 0; i < list2.Count; i++)
-			{
-				while (list2[i].Count < count)
-				{
-					list2[i].Add("");
-				}
-			}
-			bool flag = ExcelTableInterop.IsSpreadsheetArabic(excelSheetData);
-			string text5 = str2;
-			if (text5 == null)
-			{
-				text5 = ((!string.IsNullOrWhiteSpace(excelSheetData.Title)) ? excelSheetData.Title : (Path.GetFileNameWithoutExtension(text) + " (" + (excelSheetData.SheetName ?? "Sheet1") + ")"));
-			}
-			bool flag2 = false;
-			try
-			{
-				if (!database.TileMode)
-				{
-					database.TileMode = true;
-					flag2 = true;
-				}
-			}
-			catch
-			{
-			}
-			List<ObjectId> list3 = new List<ObjectId>();
-			List<ObjectId> list4 = new List<ObjectId>();
-			Extents3d? extents3d = null;
-			string text6 = "";
-			double num = 2.5;
-			using (doc.LockDocument())
-			{
-				using (Transaction transaction = database.TransactionManager.StartTransaction())
-				{
-					BlockTable blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
-					BlockTableRecord blockTableRecord = (BlockTableRecord)transaction.GetObject(blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
-					Dictionary<string, bool> layerHiddenFlags = BuildLayerHiddenMap(database, transaction);
-					text6 = EnsureLayerSafe(database, transaction, requestedLayer, 7, "Continuous");
-					if (bool4)
-					{
-						foreach (ObjectId item in blockTableRecord)
-						{
-							Entity entity = transaction.GetObject(item, OpenMode.ForRead) as Entity;
-							if (!(entity == null) && !entity.IsErased && string.Equals(entity.Layer, text6, StringComparison.OrdinalIgnoreCase))
-							{
-								Entity entity2 = (Entity)transaction.GetObject(item, OpenMode.ForWrite);
-								entity2.Erase();
-								list3.Add(item);
-							}
-						}
-					}
-					Extents3d? extents3d2 = null;
-					foreach (ObjectId item2 in blockTableRecord)
-					{
-						Entity entity3 = transaction.GetObject(item2, OpenMode.ForRead) as Entity;
-						if (entity3 == null || entity3.IsErased || IsAiAnnotationLayer(entity3.Layer) || !IsEntityVisible(entity3, layerHiddenFlags))
-						{
-							continue;
-						}
-						try
-						{
-							Extents3d geometricExtents = entity3.GeometricExtents;
-							if (IsFiniteBounds(geometricExtents))
-							{
-								if (!extents3d2.HasValue)
-								{
-									extents3d2 = geometricExtents;
-									continue;
-								}
-								Extents3d value = extents3d2.Value;
-								value.AddExtents(geometricExtents);
-								extents3d2 = value;
-							}
-						}
-						catch
-						{
-						}
-					}
-					Extents3d? extents3d3 = CollectLayerExtents(blockTableRecord, transaction, "_AI_BLOCK_LEGEND");
-					Extents3d? extents3d4 = CollectLayerExtents(blockTableRecord, transaction, "_AI_COORD_TABLE");
-					Extents3d? extents3d5 = (bool4 ? null : CollectLayerExtents(blockTableRecord, transaction, text6));
-					double num2 = (extents3d2.HasValue ? Math.Max(1.0, extents3d2.Value.MaxPoint.X - extents3d2.Value.MinPoint.X) : 200.0);
-					double num3 = (extents3d2.HasValue ? Math.Max(1.0, extents3d2.Value.MaxPoint.Y - extents3d2.Value.MinPoint.Y) : 140.0);
-					double num4 = Math.Max(num2, num3);
-					double num5 = Convert.ToDouble(GetUnitsInfo(database)["units_per_cm"], CultureInfo.InvariantCulture);
-					if (nullableDouble2.HasValue && nullableDouble2.Value > 1E-06)
-					{
-						num = nullableDouble2.Value;
-					}
-					else
-					{
-						double val = ((num4 > 1.0) ? Math.Max(0.45 * num5, num4 * 0.0115) : (2.5 * num5));
-						num = Math.Min(Math.Max(val, 0.25 * num5), Math.Max(5.0 * num5, num3 * 0.055));
-					}
-					double num6 = num * 2.55;
-					double num7 = ((!string.IsNullOrWhiteSpace(text5)) ? (num * 3.1) : 0.0);
-					double num8 = ((bool2 && list.Count > 0) ? (num * 2.75) : 0.0);
-					double[] array2 = new double[count];
-					for (int j = 0; j < count; j++)
-					{
-						double num9 = num * 4.5;
-						if (bool2 && j < list.Count)
-						{
-							num9 = Math.Max(num9, MeasureTextSpanInUnits(list[j], num * 1.05));
-						}
-						for (int i = 0; i < list2.Count; i++)
-						{
-							string text7 = list2[i][j];
-							num9 = Math.Max(num9, MeasureTextSpanInUnits(text7, num));
-						}
-						array2[j] = Math.Min(num * 38.0, num9 + num * 2.2);
-					}
-					double num10 = 0.0;
-					for (int j = 0; j < count; j++)
-					{
-						num10 += array2[j];
-					}
-					if (!string.IsNullOrWhiteSpace(text5))
-					{
-						double num11 = MeasureTextSpanInUnits(text5, num * 1.15) + num * 3.0;
-						if (num11 > num10 && num10 > 1E-06)
-						{
-							double num12 = num11 / num10;
-							num10 = num11;
-							for (int j = 0; j < count; j++)
-							{
-								array2[j] *= num12;
-							}
-						}
-					}
-					double num13 = num7 + num8 + (double)list2.Count * num6;
-					double num14 = ((nullableDouble.HasValue && nullableDouble.Value > 0.0) ? nullableDouble.Value : Math.Max(num10 * 0.06, num2 * 0.06));
-					double num15 = 0.0;
-					double num16 = num13;
-					if (array != null && array.Length >= 2)
-					{
-						num15 = array[0];
-						num16 = array[1];
-					}
-					else if (extents3d2.HasValue)
-					{
-						Extents3d value2 = extents3d2.Value;
-						if (text2 == "outside_left" || text2 == "left")
-						{
-							num15 = value2.MinPoint.X - num14 - num10;
-							num16 = value2.MaxPoint.Y;
-						}
-						else if (text2 == "outside_top" || text2 == "top")
-						{
-							num15 = value2.MinPoint.X;
-							num16 = value2.MaxPoint.Y + num14 + num13;
-						}
-						else if (text2 == "outside_bottom" || text2 == "bottom")
-						{
-							num15 = value2.MinPoint.X;
-							num16 = value2.MinPoint.Y - num14;
-						}
-						else
-						{
-							num15 = value2.MaxPoint.X + num14;
-							num16 = value2.MaxPoint.Y;
-						}
-					}
-					List<Extents3d> list5 = new List<Extents3d>();
-					if (extents3d3.HasValue && IsFiniteBounds(extents3d3.Value))
-					{
-						list5.Add(extents3d3.Value);
-					}
-					if (extents3d4.HasValue && IsFiniteBounds(extents3d4.Value))
-					{
-						list5.Add(extents3d4.Value);
-					}
-					if (extents3d5.HasValue && IsFiniteBounds(extents3d5.Value))
-					{
-						list5.Add(extents3d5.Value);
-					}
-					if (array == null && list5.Count > 0)
-					{
-						for (int k = 0; k < list5.Count + 2; k++)
-						{
-							bool flag3 = false;
-							double num17 = num15;
-							double num18 = num16;
-							double num19 = num15 + num10;
-							double num20 = num16 - num13;
-							for (int l = 0; l < list5.Count; l++)
-							{
-								Extents3d extents3d6 = list5[l];
-								if (RectsOverlap(num17 - num14 * 0.2, num20 - num14 * 0.2, num19 + num14 * 0.2, num18 + num14 * 0.2, extents3d6.MinPoint.X, extents3d6.MinPoint.Y, extents3d6.MaxPoint.X, extents3d6.MaxPoint.Y))
-								{
-									num16 = extents3d6.MinPoint.Y - num14 * 0.65;
-									flag3 = true;
-									break;
-								}
-							}
-							if (!flag3)
-							{
-								break;
-							}
-						}
-					}
-					if (bool3)
-					{
-						Table table = new Table();
-						table.Layer = text6;
-						table.TableStyle = database.Tablestyle;
-						int numRows = ((num7 > 0.0) ? 1 : 0) + ((num8 > 0.0) ? 1 : 0) + list2.Count;
-						table.SetSize(numRows, count);
-						table.Position = new Point3d(num15, num16, 0.0);
-						for (int j = 0; j < count; j++)
-						{
-							int num21 = (flag ? (count - 1 - j) : j);
-							table.Columns[j].Width = array2[num21];
-						}
-						int num22 = 0;
-						if (num7 > 0.0)
-						{
-							table.Rows[num22].Height = num7;
-							if (count > 1)
-							{
-								table.MergeCells(CellRange.Create(table, num22, 0, num22, count - 1));
-							}
-							table.Cells[num22, 0].TextString = text5;
-							table.Cells[num22, 0].TextHeight = num * 1.15;
-							table.Cells[num22, 0].Alignment = CellAlignment.MiddleCenter;
-							num22++;
-						}
-						if (num8 > 0.0)
-						{
-							table.Rows[num22].Height = num8;
-							for (int j = 0; j < count; j++)
-							{
-								int num21 = (flag ? (count - 1 - j) : j);
-								table.Cells[num22, j].TextString = list[num21] ?? "";
-								table.Cells[num22, j].TextHeight = num * 1.05;
-								table.Cells[num22, j].Alignment = CellAlignment.MiddleCenter;
-							}
-							num22++;
-						}
-						for (int m = 0; m < list2.Count; m++)
-						{
-							table.Rows[num22].Height = num6;
-							for (int j = 0; j < count; j++)
-							{
-								int num21 = (flag ? (count - 1 - j) : j);
-								table.Cells[num22, j].TextString = list2[m][num21] ?? "";
-								table.Cells[num22, j].TextHeight = num;
-								table.Cells[num22, j].Alignment = CellAlignment.MiddleCenter;
-							}
-							num22++;
-						}
-						table.GenerateLayout();
-						blockTableRecord.AppendEntity(table);
-						transaction.AddNewlyCreatedDBObject(table, true);
-						list4.Add(table.ObjectId);
-						try
-						{
-							Extents3d geometricExtents2 = table.GeometricExtents;
-							if (IsFiniteBounds(geometricExtents2))
-							{
-								extents3d = geometricExtents2;
-							}
-						}
-						catch
-						{
-						}
-					}
-					else
-					{
-						ObjectId unicodeStyleId = EnsureUnicodeTextStyle(database, transaction);
-						double num23 = num15;
-						double num24 = num15 + num10;
-						double num25 = num16;
-						double y = num16 - num13;
-						Extents3d extents3d7 = new Extents3d(new Point3d(num23, y, 0.0), new Point3d(num24, num25, 0.0));
-						Autodesk.AutoCAD.DatabaseServices.Polyline polyline = CreateFramePolyline(extents3d7, text6, 7);
-						polyline.ConstantWidth = num * 0.06;
-						blockTableRecord.AppendEntity(polyline);
-						transaction.AddNewlyCreatedDBObject(polyline, true);
-						list4.Add(polyline.ObjectId);
-						extents3d = extents3d7;
-						double[] array3 = new double[count];
-						double[] array4 = new double[count];
-						double num26 = num23;
-						for (int n = 0; n < count; n++)
-						{
-							int num21 = (flag ? (count - 1 - n) : n);
-							array3[n] = num26;
-							array4[n] = array2[num21];
-							num26 += array4[n];
-						}
-						double num27 = num25;
-						if (num7 > 0.0)
-						{
-							double num28 = num27 - num7;
-							MText mText = CreateLegendCellMText(blockTableRecord, transaction, unicodeStyleId, text5, (num23 + num24) * 0.5, (num27 + num28) * 0.5, num10, num7, num * 1.15, num7, AttachmentPoint.MiddleCenter, 2, text6);
-							list4.Add(mText.ObjectId);
-							Line line = new Line(new Point3d(num23, num28, 0.0), new Point3d(num24, num28, 0.0));
-							line.Layer = text6;
-							line.ColorIndex = 7;
-							blockTableRecord.AppendEntity(line);
-							transaction.AddNewlyCreatedDBObject(line, true);
-							list4.Add(line.ObjectId);
-							num27 = num28;
-						}
-						double y2 = num27;
-						if (num8 > 0.0)
-						{
-							double num28 = num27 - num8;
-							for (int n = 0; n < count; n++)
-							{
-								int num21 = (flag ? (count - 1 - n) : n);
-								string rawText = list[num21] ?? "";
-								double centerX = array3[n] + array4[n] * 0.5;
-								MText mText2 = CreateLegendCellMText(blockTableRecord, transaction, unicodeStyleId, rawText, centerX, (num27 + num28) * 0.5, array4[n], num8, num * 1.02, num8, AttachmentPoint.MiddleCenter, 4, text6);
-								list4.Add(mText2.ObjectId);
-							}
-							Line line = new Line(new Point3d(num23, num28, 0.0), new Point3d(num24, num28, 0.0));
-							line.Layer = text6;
-							line.ColorIndex = 7;
-							blockTableRecord.AppendEntity(line);
-							transaction.AddNewlyCreatedDBObject(line, true);
-							list4.Add(line.ObjectId);
-							num27 = num28;
-						}
-						for (int m = 0; m < list2.Count; m++)
-						{
-							double num28 = num27 - num6;
-							for (int n = 0; n < count; n++)
-							{
-								int num21 = (flag ? (count - 1 - n) : n);
-								string rawText2 = list2[m][num21] ?? "";
-								double centerX = array3[n] + array4[n] * 0.5;
-								MText mText3 = CreateLegendCellMText(blockTableRecord, transaction, unicodeStyleId, rawText2, centerX, (num27 + num28) * 0.5, array4[n], num6, num, num6, AttachmentPoint.MiddleCenter, 7, text6);
-								list4.Add(mText3.ObjectId);
-							}
-							if (m < list2.Count - 1)
-							{
-								Line line2 = new Line(new Point3d(num23, num28, 0.0), new Point3d(num24, num28, 0.0));
-								line2.Layer = text6;
-								line2.ColorIndex = 8;
-								blockTableRecord.AppendEntity(line2);
-								transaction.AddNewlyCreatedDBObject(line2, true);
-								list4.Add(line2.ObjectId);
-							}
-							num27 = num28;
-						}
-						for (int n = 1; n < count; n++)
-						{
-							double x = array3[n];
-							Line line3 = new Line(new Point3d(x, y2, 0.0), new Point3d(x, y, 0.0));
-							line3.Layer = text6;
-							line3.ColorIndex = 8;
-							blockTableRecord.AppendEntity(line3);
-							transaction.AddNewlyCreatedDBObject(line3, true);
-							list4.Add(line3.ObjectId);
-						}
-					}
-					database.UpdateExt(true);
-					transaction.Commit();
-				}
-				if (list4.Count > 0 || list3.Count > 0)
-				{
-					CadUndoEntry cadUndoEntry = new CadUndoEntry();
-					cadUndoEntry.ToolName = "import_excel_table";
-					cadUndoEntry.Summary = "Imported Excel table (" + Path.GetFileName(text) + ", " + list2.Count.ToString(CultureInfo.InvariantCulture) + " rows)";
-					cadUndoEntry.ErasedIds.AddRange(list3);
-					cadUndoEntry.CreatedIds.AddRange(list4);
-					PushUndoEntry(doc, cadUndoEntry);
-				}
-				if (bool5 && extents3d.HasValue && IsFiniteBounds(extents3d.Value))
-				{
-					if (text3 == "both" || text3 == "all")
-					{
-						ZoomToExtents3d(doc, extents3d.Value, 1.35);
-					}
-					else
-					{
-						ZoomToExtents3d(doc, extents3d.Value, 1.15);
-					}
-				}
-				else
-				{
-					doc.Editor.Regen();
-				}
-				doc.Editor.UpdateScreen();
-			}
-			Dictionary<string, object> dictionary = new Dictionary<string, object>();
-			dictionary.Add("file_path", text);
-			dictionary.Add("sheet_name", excelSheetData.SheetName ?? "");
-			dictionary.Add("available_sheets", excelSheetData.AvailableSheets ?? new List<string>());
-			dictionary.Add("title", text5 ?? "");
-			dictionary.Add("headers", list);
-			dictionary.Add("row_count", list2.Count);
-			dictionary.Add("column_count", count);
-			dictionary.Add("layer", text6);
-			dictionary.Add("table_mode", bool3 ? "autocad_table" : "unicode_grid");
-			dictionary.Add("arabic_rtl", flag);
-			dictionary.Add("text_height", Round(num));
-			dictionary.Add("created_count", list4.Count);
-			dictionary.Add("erased_count", list3.Count);
-			dictionary.Add("switched_to_model", flag2);
-			dictionary.Add("undo_history_steps", GetUndoHistoryCount(doc));
-			Dictionary<string, object> dictionary2 = dictionary;
-			if (extents3d.HasValue)
-			{
-				dictionary2["table_bounds"] = new double[4]
-				{
-					Round(extents3d.Value.MinPoint.X),
-					Round(extents3d.Value.MinPoint.Y),
-					Round(extents3d.Value.MaxPoint.X),
-					Round(extents3d.Value.MaxPoint.Y)
-				};
-			}
-			return Ok(dictionary2);
-		}
+        private static Dictionary<string, object> ImportExcelTable(Document doc, Dictionary<string, object> args)
+        {
+            Database database = doc.Database;
+            string text = GetStr(args, "file_path") ?? GetStr(args, "path") ?? GetStr(args, "excel_path");
+            bool @bool = GetBool(args, "browse", false);
+            string str = GetStr(args, "sheet_name");
+            string str2 = GetStr(args, "title");
+            bool bool2 = GetBool(args, "has_header", true);
+            bool bool3 = GetBool(args, "use_autocad_table", false);
+            string requestedLayer = GetStr(args, "layer") ?? "_AI_EXCEL_TABLE";
+            bool bool4 = GetBool(args, "replace_existing", false);
+            string text2 = (GetStr(args, "position") ?? "outside_right").Trim().ToLowerInvariant();
+            double[] array = GetDoubleArray(args, "insert_at") ?? GetDoubleArray(args, "position");
+            double? nullableDouble = GetNullableDouble(args, "gap");
+            double? nullableDouble2 = GetNullableDouble(args, "text_height");
+            int maxRows = Math.Max(1, Math.Min(500, GetInt(args, "max_rows", 250)));
+            int maxCols = Math.Max(1, Math.Min(40, GetInt(args, "max_cols", 25)));
+            bool bool5 = GetBool(args, "zoom", true);
+            string text3 = (GetStr(args, "zoom_mode") ?? "table").Trim().ToLowerInvariant();
+            if (@bool || string.IsNullOrWhiteSpace(text))
+            {
+                string initialDir = null;
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(doc.Name) && Path.IsPathRooted(doc.Name))
+                    {
+                        initialDir = Path.GetDirectoryName(doc.Name);
+                    }
+                }
+                catch (System.Exception __swallowed120) { CadDiagnosticLog.Warn("CadToolExecutor:L11476", __swallowed120); }
+                string text4 = ExcelTableInterop.BrowseOpenSpreadsheetPath(initialDir);
+                if (string.IsNullOrWhiteSpace(text4))
+                {
+                    return Err("لم يتم تحديد ملف Excel للاستيراد (تم إلغاء نافذة الاختيار أو لم ي\u064fمر\u0651ر file_path).");
+                }
+                text = text4;
+            }
+            if (!File.Exists(text))
+            {
+                return Err("ملف Excel المطلوب غير موجود: " + text);
+            }
+            ExcelSheetData excelSheetData = ExcelTableInterop.ReadSpreadsheet(text, str, maxRows, maxCols);
+            List<string> list = new List<string>(excelSheetData.Headers ?? new List<string>());
+            List<List<string>> list2 = new List<List<string>>();
+            if (bool2)
+            {
+                if (excelSheetData.Rows != null)
+                {
+                    for (int i = 0; i < excelSheetData.Rows.Count; i++)
+                    {
+                        list2.Add(new List<string>(excelSheetData.Rows[i]));
+                    }
+                }
+            }
+            else
+            {
+                if (list.Count > 0)
+                {
+                    list2.Add(list);
+                }
+                if (excelSheetData.Rows != null)
+                {
+                    for (int i = 0; i < excelSheetData.Rows.Count; i++)
+                    {
+                        list2.Add(new List<string>(excelSheetData.Rows[i]));
+                    }
+                }
+                list = new List<string>();
+            }
+            int count = list.Count;
+            for (int i = 0; i < list2.Count; i++)
+            {
+                if (list2[i].Count > count)
+                {
+                    count = list2[i].Count;
+                }
+            }
+            if (count == 0 || (list.Count == 0 && list2.Count == 0))
+            {
+                return Err("ملف Excel فارغ أو لا يحتوي على صفوف بيانات قابلة للرسم في الورقة المختارة.");
+            }
+            while (list.Count < count && bool2)
+            {
+                list.Add("");
+            }
+            for (int i = 0; i < list2.Count; i++)
+            {
+                while (list2[i].Count < count)
+                {
+                    list2[i].Add("");
+                }
+            }
+            bool flag = ExcelTableInterop.IsSpreadsheetArabic(excelSheetData);
+            string text5 = str2;
+            if (text5 == null)
+            {
+                text5 = ((!string.IsNullOrWhiteSpace(excelSheetData.Title)) ? excelSheetData.Title : (Path.GetFileNameWithoutExtension(text) + " (" + (excelSheetData.SheetName ?? "Sheet1") + ")"));
+            }
+            bool flag2 = false;
+            try
+            {
+                if (!database.TileMode)
+                {
+                    database.TileMode = true;
+                    flag2 = true;
+                }
+            }
+            catch (System.Exception __swallowed121) { CadDiagnosticLog.Warn("CadToolExecutor:L11556", __swallowed121); }
+            List<ObjectId> list3 = new List<ObjectId>();
+            List<ObjectId> list4 = new List<ObjectId>();
+            Extents3d? extents3d = null;
+            string text6 = "";
+            double num = 2.5;
+            using (doc.LockDocument())
+            {
+                using (Transaction transaction = database.TransactionManager.StartTransaction())
+                {
+                    BlockTable blockTable = (BlockTable)transaction.GetObject(database.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord blockTableRecord = (BlockTableRecord)transaction.GetObject(blockTable[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    Dictionary<string, bool> layerHiddenFlags = BuildLayerHiddenMap(database, transaction);
+                    text6 = EnsureLayerSafe(database, transaction, requestedLayer, 7, "Continuous");
+                    if (bool4)
+                    {
+                        foreach (ObjectId item in blockTableRecord)
+                        {
+                            Entity entity = transaction.GetObject(item, OpenMode.ForRead) as Entity;
+                            if (!(entity == null) && !entity.IsErased && string.Equals(entity.Layer, text6, StringComparison.OrdinalIgnoreCase))
+                            {
+                                Entity entity2 = (Entity)transaction.GetObject(item, OpenMode.ForWrite);
+                                entity2.Erase();
+                                list3.Add(item);
+                            }
+                        }
+                    }
+                    Extents3d? extents3d2 = null;
+                    foreach (ObjectId item2 in blockTableRecord)
+                    {
+                        Entity entity3 = transaction.GetObject(item2, OpenMode.ForRead) as Entity;
+                        if (entity3 == null || entity3.IsErased || IsAiAnnotationLayer(entity3.Layer) || !IsEntityVisible(entity3, layerHiddenFlags))
+                        {
+                            continue;
+                        }
+                        try
+                        {
+                            Extents3d geometricExtents = entity3.GeometricExtents;
+                            if (IsFiniteBounds(geometricExtents))
+                            {
+                                if (!extents3d2.HasValue)
+                                {
+                                    extents3d2 = geometricExtents;
+                                    continue;
+                                }
+                                Extents3d value = extents3d2.Value;
+                                value.AddExtents(geometricExtents);
+                                extents3d2 = value;
+                            }
+                        }
+                        catch (System.Exception __swallowed122) { CadDiagnosticLog.Warn("CadToolExecutor:L11608", __swallowed122); }
+                    }
+                    Extents3d? extents3d3 = CollectLayerExtents(blockTableRecord, transaction, "_AI_BLOCK_LEGEND");
+                    Extents3d? extents3d4 = CollectLayerExtents(blockTableRecord, transaction, "_AI_COORD_TABLE");
+                    Extents3d? extents3d5 = (bool4 ? null : CollectLayerExtents(blockTableRecord, transaction, text6));
+                    double num2 = (extents3d2.HasValue ? Math.Max(1.0, extents3d2.Value.MaxPoint.X - extents3d2.Value.MinPoint.X) : 200.0);
+                    double num3 = (extents3d2.HasValue ? Math.Max(1.0, extents3d2.Value.MaxPoint.Y - extents3d2.Value.MinPoint.Y) : 140.0);
+                    double num4 = Math.Max(num2, num3);
+                    double num5 = Convert.ToDouble(GetUnitsInfo(database)["units_per_cm"], CultureInfo.InvariantCulture);
+                    if (nullableDouble2.HasValue && nullableDouble2.Value > 1E-06)
+                    {
+                        num = nullableDouble2.Value;
+                    }
+                    else
+                    {
+                        double val = ((num4 > 1.0) ? Math.Max(0.45 * num5, num4 * 0.0115) : (2.5 * num5));
+                        num = Math.Min(Math.Max(val, 0.25 * num5), Math.Max(5.0 * num5, num3 * 0.055));
+                    }
+                    double num6 = num * 2.55;
+                    double num7 = ((!string.IsNullOrWhiteSpace(text5)) ? (num * 3.1) : 0.0);
+                    double num8 = ((bool2 && list.Count > 0) ? (num * 2.75) : 0.0);
+                    double[] array2 = new double[count];
+                    for (int j = 0; j < count; j++)
+                    {
+                        double num9 = num * 4.5;
+                        if (bool2 && j < list.Count)
+                        {
+                            num9 = Math.Max(num9, MeasureTextSpanInUnits(list[j], num * 1.05));
+                        }
+                        for (int i = 0; i < list2.Count; i++)
+                        {
+                            string text7 = list2[i][j];
+                            num9 = Math.Max(num9, MeasureTextSpanInUnits(text7, num));
+                        }
+                        array2[j] = Math.Min(num * 38.0, num9 + num * 2.2);
+                    }
+                    double num10 = 0.0;
+                    for (int j = 0; j < count; j++)
+                    {
+                        num10 += array2[j];
+                    }
+                    if (!string.IsNullOrWhiteSpace(text5))
+                    {
+                        double num11 = MeasureTextSpanInUnits(text5, num * 1.15) + num * 3.0;
+                        if (num11 > num10 && num10 > 1E-06)
+                        {
+                            double num12 = num11 / num10;
+                            num10 = num11;
+                            for (int j = 0; j < count; j++)
+                            {
+                                array2[j] *= num12;
+                            }
+                        }
+                    }
+                    double num13 = num7 + num8 + (double)list2.Count * num6;
+                    double num14 = ((nullableDouble.HasValue && nullableDouble.Value > 0.0) ? nullableDouble.Value : Math.Max(num10 * 0.06, num2 * 0.06));
+                    double num15 = 0.0;
+                    double num16 = num13;
+                    if (array != null && array.Length >= 2)
+                    {
+                        num15 = array[0];
+                        num16 = array[1];
+                    }
+                    else if (extents3d2.HasValue)
+                    {
+                        Extents3d value2 = extents3d2.Value;
+                        if (text2 == "outside_left" || text2 == "left")
+                        {
+                            num15 = value2.MinPoint.X - num14 - num10;
+                            num16 = value2.MaxPoint.Y;
+                        }
+                        else if (text2 == "outside_top" || text2 == "top")
+                        {
+                            num15 = value2.MinPoint.X;
+                            num16 = value2.MaxPoint.Y + num14 + num13;
+                        }
+                        else if (text2 == "outside_bottom" || text2 == "bottom")
+                        {
+                            num15 = value2.MinPoint.X;
+                            num16 = value2.MinPoint.Y - num14;
+                        }
+                        else
+                        {
+                            num15 = value2.MaxPoint.X + num14;
+                            num16 = value2.MaxPoint.Y;
+                        }
+                    }
+                    List<Extents3d> list5 = new List<Extents3d>();
+                    if (extents3d3.HasValue && IsFiniteBounds(extents3d3.Value))
+                    {
+                        list5.Add(extents3d3.Value);
+                    }
+                    if (extents3d4.HasValue && IsFiniteBounds(extents3d4.Value))
+                    {
+                        list5.Add(extents3d4.Value);
+                    }
+                    if (extents3d5.HasValue && IsFiniteBounds(extents3d5.Value))
+                    {
+                        list5.Add(extents3d5.Value);
+                    }
+                    if (array == null && list5.Count > 0)
+                    {
+                        for (int k = 0; k < list5.Count + 2; k++)
+                        {
+                            bool flag3 = false;
+                            double num17 = num15;
+                            double num18 = num16;
+                            double num19 = num15 + num10;
+                            double num20 = num16 - num13;
+                            for (int l = 0; l < list5.Count; l++)
+                            {
+                                Extents3d extents3d6 = list5[l];
+                                if (RectsOverlap(num17 - num14 * 0.2, num20 - num14 * 0.2, num19 + num14 * 0.2, num18 + num14 * 0.2, extents3d6.MinPoint.X, extents3d6.MinPoint.Y, extents3d6.MaxPoint.X, extents3d6.MaxPoint.Y))
+                                {
+                                    num16 = extents3d6.MinPoint.Y - num14 * 0.65;
+                                    flag3 = true;
+                                    break;
+                                }
+                            }
+                            if (!flag3)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    if (bool3)
+                    {
+                        Table table = new Table();
+                        table.Layer = text6;
+                        table.TableStyle = database.Tablestyle;
+                        int numRows = ((num7 > 0.0) ? 1 : 0) + ((num8 > 0.0) ? 1 : 0) + list2.Count;
+                        table.SetSize(numRows, count);
+                        table.Position = new Point3d(num15, num16, 0.0);
+                        for (int j = 0; j < count; j++)
+                        {
+                            int num21 = (flag ? (count - 1 - j) : j);
+                            table.Columns[j].Width = array2[num21];
+                        }
+                        int num22 = 0;
+                        if (num7 > 0.0)
+                        {
+                            table.Rows[num22].Height = num7;
+                            if (count > 1)
+                            {
+                                table.MergeCells(CellRange.Create(table, num22, 0, num22, count - 1));
+                            }
+                            table.Cells[num22, 0].TextString = text5;
+                            table.Cells[num22, 0].TextHeight = num * 1.15;
+                            table.Cells[num22, 0].Alignment = CellAlignment.MiddleCenter;
+                            num22++;
+                        }
+                        if (num8 > 0.0)
+                        {
+                            table.Rows[num22].Height = num8;
+                            for (int j = 0; j < count; j++)
+                            {
+                                int num21 = (flag ? (count - 1 - j) : j);
+                                table.Cells[num22, j].TextString = list[num21] ?? "";
+                                table.Cells[num22, j].TextHeight = num * 1.05;
+                                table.Cells[num22, j].Alignment = CellAlignment.MiddleCenter;
+                            }
+                            num22++;
+                        }
+                        for (int m = 0; m < list2.Count; m++)
+                        {
+                            table.Rows[num22].Height = num6;
+                            for (int j = 0; j < count; j++)
+                            {
+                                int num21 = (flag ? (count - 1 - j) : j);
+                                table.Cells[num22, j].TextString = list2[m][num21] ?? "";
+                                table.Cells[num22, j].TextHeight = num;
+                                table.Cells[num22, j].Alignment = CellAlignment.MiddleCenter;
+                            }
+                            num22++;
+                        }
+                        table.GenerateLayout();
+                        blockTableRecord.AppendEntity(table);
+                        transaction.AddNewlyCreatedDBObject(table, true);
+                        list4.Add(table.ObjectId);
+                        try
+                        {
+                            Extents3d geometricExtents2 = table.GeometricExtents;
+                            if (IsFiniteBounds(geometricExtents2))
+                            {
+                                extents3d = geometricExtents2;
+                            }
+                        }
+                        catch (System.Exception __swallowed123) { CadDiagnosticLog.Warn("CadToolExecutor:L11797", __swallowed123); }
+                    }
+                    else
+                    {
+                        ObjectId unicodeStyleId = EnsureUnicodeTextStyle(database, transaction);
+                        double num23 = num15;
+                        double num24 = num15 + num10;
+                        double num25 = num16;
+                        double y = num16 - num13;
+                        Extents3d extents3d7 = new Extents3d(new Point3d(num23, y, 0.0), new Point3d(num24, num25, 0.0));
+                        Autodesk.AutoCAD.DatabaseServices.Polyline polyline = CreateFramePolyline(extents3d7, text6, 7);
+                        polyline.ConstantWidth = num * 0.06;
+                        blockTableRecord.AppendEntity(polyline);
+                        transaction.AddNewlyCreatedDBObject(polyline, true);
+                        list4.Add(polyline.ObjectId);
+                        extents3d = extents3d7;
+                        double[] array3 = new double[count];
+                        double[] array4 = new double[count];
+                        double num26 = num23;
+                        for (int n = 0; n < count; n++)
+                        {
+                            int num21 = (flag ? (count - 1 - n) : n);
+                            array3[n] = num26;
+                            array4[n] = array2[num21];
+                            num26 += array4[n];
+                        }
+                        double num27 = num25;
+                        if (num7 > 0.0)
+                        {
+                            double num28 = num27 - num7;
+                            MText mText = CreateLegendCellMText(blockTableRecord, transaction, unicodeStyleId, text5, (num23 + num24) * 0.5, (num27 + num28) * 0.5, num10, num7, num * 1.15, num7, AttachmentPoint.MiddleCenter, 2, text6);
+                            list4.Add(mText.ObjectId);
+                            Line line = new Line(new Point3d(num23, num28, 0.0), new Point3d(num24, num28, 0.0));
+                            line.Layer = text6;
+                            line.ColorIndex = 7;
+                            blockTableRecord.AppendEntity(line);
+                            transaction.AddNewlyCreatedDBObject(line, true);
+                            list4.Add(line.ObjectId);
+                            num27 = num28;
+                        }
+                        double y2 = num27;
+                        if (num8 > 0.0)
+                        {
+                            double num28 = num27 - num8;
+                            for (int n = 0; n < count; n++)
+                            {
+                                int num21 = (flag ? (count - 1 - n) : n);
+                                string rawText = list[num21] ?? "";
+                                double centerX = array3[n] + array4[n] * 0.5;
+                                MText mText2 = CreateLegendCellMText(blockTableRecord, transaction, unicodeStyleId, rawText, centerX, (num27 + num28) * 0.5, array4[n], num8, num * 1.02, num8, AttachmentPoint.MiddleCenter, 4, text6);
+                                list4.Add(mText2.ObjectId);
+                            }
+                            Line line = new Line(new Point3d(num23, num28, 0.0), new Point3d(num24, num28, 0.0));
+                            line.Layer = text6;
+                            line.ColorIndex = 7;
+                            blockTableRecord.AppendEntity(line);
+                            transaction.AddNewlyCreatedDBObject(line, true);
+                            list4.Add(line.ObjectId);
+                            num27 = num28;
+                        }
+                        for (int m = 0; m < list2.Count; m++)
+                        {
+                            double num28 = num27 - num6;
+                            for (int n = 0; n < count; n++)
+                            {
+                                int num21 = (flag ? (count - 1 - n) : n);
+                                string rawText2 = list2[m][num21] ?? "";
+                                double centerX = array3[n] + array4[n] * 0.5;
+                                MText mText3 = CreateLegendCellMText(blockTableRecord, transaction, unicodeStyleId, rawText2, centerX, (num27 + num28) * 0.5, array4[n], num6, num, num6, AttachmentPoint.MiddleCenter, 7, text6);
+                                list4.Add(mText3.ObjectId);
+                            }
+                            if (m < list2.Count - 1)
+                            {
+                                Line line2 = new Line(new Point3d(num23, num28, 0.0), new Point3d(num24, num28, 0.0));
+                                line2.Layer = text6;
+                                line2.ColorIndex = 8;
+                                blockTableRecord.AppendEntity(line2);
+                                transaction.AddNewlyCreatedDBObject(line2, true);
+                                list4.Add(line2.ObjectId);
+                            }
+                            num27 = num28;
+                        }
+                        for (int n = 1; n < count; n++)
+                        {
+                            double x = array3[n];
+                            Line line3 = new Line(new Point3d(x, y2, 0.0), new Point3d(x, y, 0.0));
+                            line3.Layer = text6;
+                            line3.ColorIndex = 8;
+                            blockTableRecord.AppendEntity(line3);
+                            transaction.AddNewlyCreatedDBObject(line3, true);
+                            list4.Add(line3.ObjectId);
+                        }
+                    }
+                    database.UpdateExt(true);
+                    transaction.Commit();
+                }
+                if (list4.Count > 0 || list3.Count > 0)
+                {
+                    CadUndoEntry cadUndoEntry = new CadUndoEntry();
+                    cadUndoEntry.ToolName = "import_excel_table";
+                    cadUndoEntry.Summary = "Imported Excel table (" + Path.GetFileName(text) + ", " + list2.Count.ToString(CultureInfo.InvariantCulture) + " rows)";
+                    cadUndoEntry.ErasedIds.AddRange(list3);
+                    cadUndoEntry.CreatedIds.AddRange(list4);
+                    PushUndoEntry(doc, cadUndoEntry);
+                }
+                if (bool5 && extents3d.HasValue && IsFiniteBounds(extents3d.Value))
+                {
+                    if (text3 == "both" || text3 == "all")
+                    {
+                        ZoomToExtents3d(doc, extents3d.Value, 1.35);
+                    }
+                    else
+                    {
+                        ZoomToExtents3d(doc, extents3d.Value, 1.15);
+                    }
+                }
+                else
+                {
+                    doc.Editor.Regen();
+                }
+                doc.Editor.UpdateScreen();
+            }
+            Dictionary<string, object> dictionary = new Dictionary<string, object>();
+            dictionary.Add("file_path", text);
+            dictionary.Add("sheet_name", excelSheetData.SheetName ?? "");
+            dictionary.Add("available_sheets", excelSheetData.AvailableSheets ?? new List<string>());
+            dictionary.Add("title", text5 ?? "");
+            dictionary.Add("headers", list);
+            dictionary.Add("row_count", list2.Count);
+            dictionary.Add("column_count", count);
+            dictionary.Add("layer", text6);
+            dictionary.Add("table_mode", bool3 ? "autocad_table" : "unicode_grid");
+            dictionary.Add("arabic_rtl", flag);
+            dictionary.Add("text_height", Round(num));
+            dictionary.Add("created_count", list4.Count);
+            dictionary.Add("erased_count", list3.Count);
+            dictionary.Add("switched_to_model", flag2);
+            dictionary.Add("undo_history_steps", GetUndoHistoryCount(doc));
+            Dictionary<string, object> dictionary2 = dictionary;
+            if (extents3d.HasValue)
+            {
+                dictionary2["table_bounds"] = new double[4]
+                {
+                    Round(extents3d.Value.MinPoint.X),
+                    Round(extents3d.Value.MinPoint.Y),
+                    Round(extents3d.Value.MaxPoint.X),
+                    Round(extents3d.Value.MaxPoint.Y)
+                };
+            }
+            return Ok(dictionary2);
+        }
 
-		private static Dictionary<string, object> ManageLayers(Document doc, Dictionary<string, object> args)
-		{
-			string text = (GetStr(args, "action") ?? "list").Trim().ToLowerInvariant();
-			string str = GetStr(args, "name");
-			int? nullableInt = GetNullableInt(args, "color_index");
-			string str2 = GetStr(args, "linetype");
-			Database database = doc.Database;
-			List<object> list = new List<object>();
-			using (doc.LockDocument())
-			{
-				using (Transaction transaction = database.TransactionManager.StartTransaction())
-				{
-					LayerTable layerTable = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
-					if (text == "list")
-					{
-						foreach (ObjectId item in layerTable)
-						{
-							LayerTableRecord layerTableRecord = transaction.GetObject(item, OpenMode.ForRead) as LayerTableRecord;
-							if (!(layerTableRecord == null))
-							{
-								list.Add(new Dictionary<string, object>
-								{
-									{ "name", layerTableRecord.Name },
-									{
-										"color_index",
-										(int)layerTableRecord.Color.ColorIndex
-									},
-									{ "is_off", layerTableRecord.IsOff },
-									{ "is_frozen", layerTableRecord.IsFrozen },
-									{ "is_locked", layerTableRecord.IsLocked }
-								});
-							}
-						}
-						transaction.Commit();
-						Dictionary<string, object> dictionary = new Dictionary<string, object>();
-						dictionary.Add("layers", list);
-						return Ok(dictionary);
-					}
-					if (string.IsNullOrWhiteSpace(str))
-					{
-						return Err("'name' is required for layer action '" + text + "'.");
-					}
-					string text2 = SanitizeSymbolName(str);
-					if (text == "create" || text == "update")
-					{
-						string text3 = EnsureLayerSafe(database, transaction, text2, nullableInt.HasValue ? new short?(ClampColor(nullableInt.Value)) : null, str2);
-						LayerTableRecord layerTableRecord = (LayerTableRecord)transaction.GetObject(layerTable[text3], OpenMode.ForWrite);
-						if (args.ContainsKey("is_off"))
-						{
-							layerTableRecord.IsOff = GetBool(args, "is_off", false);
-						}
-						if (args.ContainsKey("is_frozen") && database.Clayer != layerTableRecord.ObjectId)
-						{
-							layerTableRecord.IsFrozen = GetBool(args, "is_frozen", false);
-						}
-						if (args.ContainsKey("is_locked"))
-						{
-							layerTableRecord.IsLocked = GetBool(args, "is_locked", false);
-						}
-						transaction.Commit();
-						doc.Editor.Regen();
-						doc.Editor.UpdateScreen();
-						Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
-						dictionary2.Add("layer", text3);
-						dictionary2.Add("action", text);
-						return Ok(dictionary2);
-					}
-					if (text == "set_current")
-					{
-						string text3 = EnsureLayerSafe(database, transaction, text2, nullableInt.HasValue ? new short?(ClampColor(nullableInt.Value)) : null, str2);
-						database.Clayer = layerTable[text3];
-						transaction.Commit();
-						Dictionary<string, object> dictionary3 = new Dictionary<string, object>();
-						dictionary3.Add("active_layer", text3);
-						return Ok(dictionary3);
-					}
-					if (text == "delete")
-					{
-						if (string.Equals(text2, "0", StringComparison.OrdinalIgnoreCase) || string.Equals(text2, "Defpoints", StringComparison.OrdinalIgnoreCase))
-						{
-							return Err("Cannot delete system layer '" + text2 + "'.");
-						}
-						if (!layerTable.Has(text2))
-						{
-							return Err("Layer '" + text2 + "' does not exist.");
-						}
-						ObjectId objectId = layerTable[text2];
-						if (database.Clayer == objectId)
-						{
-							return Err("Cannot delete the currently active layer '" + text2 + "'. Switch active layer first.");
-						}
-						LayerTableRecord layerTableRecord = (LayerTableRecord)transaction.GetObject(objectId, OpenMode.ForWrite);
-						layerTableRecord.Erase(true);
-						transaction.Commit();
-						Dictionary<string, object> dictionary4 = new Dictionary<string, object>();
-						dictionary4.Add("deleted_layer", text2);
-						return Ok(dictionary4);
-					}
-					return Err("Unsupported manage_layers action: " + text);
-				}
-			}
-		}
+        private static Dictionary<string, object> ManageLayers(Document doc, Dictionary<string, object> args)
+        {
+            string text = (GetStr(args, "action") ?? "list").Trim().ToLowerInvariant();
+            string str = GetStr(args, "name");
+            int? nullableInt = GetNullableInt(args, "color_index");
+            string str2 = GetStr(args, "linetype");
+            Database database = doc.Database;
+            List<object> list = new List<object>();
+            using (doc.LockDocument())
+            {
+                using (Transaction transaction = database.TransactionManager.StartTransaction())
+                {
+                    LayerTable layerTable = (LayerTable)transaction.GetObject(database.LayerTableId, OpenMode.ForRead);
+                    if (text == "list")
+                    {
+                        foreach (ObjectId item in layerTable)
+                        {
+                            LayerTableRecord layerTableRecord = transaction.GetObject(item, OpenMode.ForRead) as LayerTableRecord;
+                            if (!(layerTableRecord == null))
+                            {
+                                list.Add(new Dictionary<string, object>
+                                {
+                                    { "name", layerTableRecord.Name },
+                                    {
+                                        "color_index",
+                                        (int)layerTableRecord.Color.ColorIndex
+                                    },
+                                    { "is_off", layerTableRecord.IsOff },
+                                    { "is_frozen", layerTableRecord.IsFrozen },
+                                    { "is_locked", layerTableRecord.IsLocked }
+                                });
+                            }
+                        }
+                        transaction.Commit();
+                        Dictionary<string, object> dictionary = new Dictionary<string, object>();
+                        dictionary.Add("layers", list);
+                        return Ok(dictionary);
+                    }
+                    if (string.IsNullOrWhiteSpace(str))
+                    {
+                        return Err("'name' is required for layer action '" + text + "'.");
+                    }
+                    string text2 = SanitizeSymbolName(str);
+                    if (text == "create" || text == "update")
+                    {
+                        string text3 = EnsureLayerSafe(database, transaction, text2, nullableInt.HasValue ? new short?(ClampColor(nullableInt.Value)) : null, str2);
+                        LayerTableRecord layerTableRecord = (LayerTableRecord)transaction.GetObject(layerTable[text3], OpenMode.ForWrite);
+                        if (args.ContainsKey("is_off"))
+                        {
+                            layerTableRecord.IsOff = GetBool(args, "is_off", false);
+                        }
+                        if (args.ContainsKey("is_frozen") && database.Clayer != layerTableRecord.ObjectId)
+                        {
+                            layerTableRecord.IsFrozen = GetBool(args, "is_frozen", false);
+                        }
+                        if (args.ContainsKey("is_locked"))
+                        {
+                            layerTableRecord.IsLocked = GetBool(args, "is_locked", false);
+                        }
+                        transaction.Commit();
+                        doc.Editor.Regen();
+                        doc.Editor.UpdateScreen();
+                        Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
+                        dictionary2.Add("layer", text3);
+                        dictionary2.Add("action", text);
+                        return Ok(dictionary2);
+                    }
+                    if (text == "set_current")
+                    {
+                        string text3 = EnsureLayerSafe(database, transaction, text2, nullableInt.HasValue ? new short?(ClampColor(nullableInt.Value)) : null, str2);
+                        database.Clayer = layerTable[text3];
+                        transaction.Commit();
+                        Dictionary<string, object> dictionary3 = new Dictionary<string, object>();
+                        dictionary3.Add("active_layer", text3);
+                        return Ok(dictionary3);
+                    }
+                    if (text == "delete")
+                    {
+                        if (string.Equals(text2, "0", StringComparison.OrdinalIgnoreCase) || string.Equals(text2, "Defpoints", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return Err("Cannot delete system layer '" + text2 + "'.");
+                        }
+                        if (!layerTable.Has(text2))
+                        {
+                            return Err("Layer '" + text2 + "' does not exist.");
+                        }
+                        ObjectId objectId = layerTable[text2];
+                        if (database.Clayer == objectId)
+                        {
+                            return Err("Cannot delete the currently active layer '" + text2 + "'. Switch active layer first.");
+                        }
+                        LayerTableRecord layerTableRecord = (LayerTableRecord)transaction.GetObject(objectId, OpenMode.ForWrite);
+                        layerTableRecord.Erase(true);
+                        transaction.Commit();
+                        Dictionary<string, object> dictionary4 = new Dictionary<string, object>();
+                        dictionary4.Add("deleted_layer", text2);
+                        return Ok(dictionary4);
+                    }
+                    return Err("Unsupported manage_layers action: " + text);
+                }
+            }
+        }
 
-		private static Dictionary<string, object> MeasureAndCompare(Document doc, Dictionary<string, object> args)
-		{
-			string text = (GetStr(args, "mode") ?? "distance").Trim().ToLowerInvariant();
-			Database database = doc.Database;
-			using (doc.LockDocument())
-			{
-				using (Transaction transaction = database.TransactionManager.StartTransaction())
-				{
-					if (text == "distance")
-					{
-						string str = GetStr(args, "handle_a");
-						string str2 = GetStr(args, "handle_b");
-						if (!string.IsNullOrEmpty(str) && !string.IsNullOrEmpty(str2))
-						{
-							ObjectId id = ResolveHandle(database, str);
-							ObjectId id2 = ResolveHandle(database, str2);
-							if (id.IsNull || id2.IsNull)
-							{
-								return Err("One or both entity handles were not found.");
-							}
-							Entity entity = transaction.GetObject(id, OpenMode.ForRead) as Entity;
-							Entity entity2 = transaction.GetObject(id2, OpenMode.ForRead) as Entity;
-							if (entity == null || entity2 == null)
-							{
-								return Err("Handle does not refer to an Entity.");
-							}
-							Extents3d geometricExtents = entity.GeometricExtents;
-							Extents3d geometricExtents2 = entity2.GeometricExtents;
-							Point2d point2d = new Point2d((geometricExtents.MinPoint.X + geometricExtents.MaxPoint.X) / 2.0, (geometricExtents.MinPoint.Y + geometricExtents.MaxPoint.Y) / 2.0);
-							Point2d point2d2 = new Point2d((geometricExtents2.MinPoint.X + geometricExtents2.MaxPoint.X) / 2.0, (geometricExtents2.MinPoint.Y + geometricExtents2.MaxPoint.Y) / 2.0);
-							double num = point2d2.X - point2d.X;
-							double num2 = point2d2.Y - point2d.Y;
-							double v = Math.Sqrt(num * num + num2 * num2);
-							double num3 = Math.Max(0.0, Math.Max(geometricExtents2.MinPoint.X - geometricExtents.MaxPoint.X, geometricExtents.MinPoint.X - geometricExtents2.MaxPoint.X));
-							double num4 = Math.Max(0.0, Math.Max(geometricExtents2.MinPoint.Y - geometricExtents.MaxPoint.Y, geometricExtents.MinPoint.Y - geometricExtents2.MaxPoint.Y));
-							double v2 = Math.Sqrt(num3 * num3 + num4 * num4);
-							bool flag = !(geometricExtents.MaxPoint.X < geometricExtents2.MinPoint.X) && !(geometricExtents2.MaxPoint.X < geometricExtents.MinPoint.X) && !(geometricExtents.MaxPoint.Y < geometricExtents2.MinPoint.Y) && !(geometricExtents2.MaxPoint.Y < geometricExtents.MinPoint.Y);
-							transaction.Commit();
-							Dictionary<string, object> dictionary = new Dictionary<string, object>();
-							dictionary.Add("center_a", Pt2(point2d.X, point2d.Y));
-							dictionary.Add("center_b", Pt2(point2d2.X, point2d2.Y));
-							dictionary.Add("dx", Round(num));
-							dictionary.Add("dy", Round(num2));
-							dictionary.Add("center_distance", Round(v));
-							dictionary.Add("clear_gap_x", Round(num3));
-							dictionary.Add("clear_gap_y", Round(num4));
-							dictionary.Add("clear_bbox_gap", Round(v2));
-							dictionary.Add("bboxes_overlap", flag);
-							return Ok(dictionary);
-						}
-						double[] doubleArray = GetDoubleArray(args, "p1");
-						double[] doubleArray2 = GetDoubleArray(args, "p2");
-						if (doubleArray == null || doubleArray.Length < 2 || doubleArray2 == null || doubleArray2.Length < 2)
-						{
-							return Err("Provide either ('handle_a' & 'handle_b') or ('p1' & 'p2').");
-						}
-						double num5 = doubleArray2[0] - doubleArray[0];
-						double num6 = doubleArray2[1] - doubleArray[1];
-						transaction.Commit();
-						Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
-						dictionary2.Add("dx", Round(num5));
-						dictionary2.Add("dy", Round(num6));
-						dictionary2.Add("distance", Round(Math.Sqrt(num5 * num5 + num6 * num6)));
-						return Ok(dictionary2);
-					}
-					Dictionary<string, object> dictionary3 = ComputeGroupStats(database, transaction, GetStringList(args, "handles_a"), GetStr(args, "layer_a"));
-					if (text == "entities_summary")
-					{
-						transaction.Commit();
-						return Ok(dictionary3);
-					}
-					Dictionary<string, object> value = ComputeGroupStats(database, transaction, GetStringList(args, "handles_b"), GetStr(args, "layer_b"));
-					transaction.Commit();
-					Dictionary<string, object> dictionary4 = new Dictionary<string, object>();
-					dictionary4.Add("group_a", dictionary3);
-					dictionary4.Add("group_b", value);
-					return Ok(dictionary4);
-				}
-			}
-		}
+        private static Dictionary<string, object> MeasureAndCompare(Document doc, Dictionary<string, object> args)
+        {
+            string text = (GetStr(args, "mode") ?? "distance").Trim().ToLowerInvariant();
+            Database database = doc.Database;
+            using (doc.LockDocument())
+            {
+                using (Transaction transaction = database.TransactionManager.StartTransaction())
+                {
+                    if (text == "distance")
+                    {
+                        string str = GetStr(args, "handle_a");
+                        string str2 = GetStr(args, "handle_b");
+                        if (!string.IsNullOrEmpty(str) && !string.IsNullOrEmpty(str2))
+                        {
+                            ObjectId id = ResolveHandle(database, str);
+                            ObjectId id2 = ResolveHandle(database, str2);
+                            if (id.IsNull || id2.IsNull)
+                            {
+                                return Err("One or both entity handles were not found.");
+                            }
+                            Entity entity = transaction.GetObject(id, OpenMode.ForRead) as Entity;
+                            Entity entity2 = transaction.GetObject(id2, OpenMode.ForRead) as Entity;
+                            if (entity == null || entity2 == null)
+                            {
+                                return Err("Handle does not refer to an Entity.");
+                            }
+                            Extents3d geometricExtents = entity.GeometricExtents;
+                            Extents3d geometricExtents2 = entity2.GeometricExtents;
+                            Point2d point2d = new Point2d((geometricExtents.MinPoint.X + geometricExtents.MaxPoint.X) / 2.0, (geometricExtents.MinPoint.Y + geometricExtents.MaxPoint.Y) / 2.0);
+                            Point2d point2d2 = new Point2d((geometricExtents2.MinPoint.X + geometricExtents2.MaxPoint.X) / 2.0, (geometricExtents2.MinPoint.Y + geometricExtents2.MaxPoint.Y) / 2.0);
+                            double num = point2d2.X - point2d.X;
+                            double num2 = point2d2.Y - point2d.Y;
+                            double v = Math.Sqrt(num * num + num2 * num2);
+                            double num3 = Math.Max(0.0, Math.Max(geometricExtents2.MinPoint.X - geometricExtents.MaxPoint.X, geometricExtents.MinPoint.X - geometricExtents2.MaxPoint.X));
+                            double num4 = Math.Max(0.0, Math.Max(geometricExtents2.MinPoint.Y - geometricExtents.MaxPoint.Y, geometricExtents.MinPoint.Y - geometricExtents2.MaxPoint.Y));
+                            double v2 = Math.Sqrt(num3 * num3 + num4 * num4);
+                            bool flag = !(geometricExtents.MaxPoint.X < geometricExtents2.MinPoint.X) && !(geometricExtents2.MaxPoint.X < geometricExtents.MinPoint.X) && !(geometricExtents.MaxPoint.Y < geometricExtents2.MinPoint.Y) && !(geometricExtents2.MaxPoint.Y < geometricExtents.MinPoint.Y);
+                            transaction.Commit();
+                            Dictionary<string, object> dictionary = new Dictionary<string, object>();
+                            dictionary.Add("center_a", Pt2(point2d.X, point2d.Y));
+                            dictionary.Add("center_b", Pt2(point2d2.X, point2d2.Y));
+                            dictionary.Add("dx", Round(num));
+                            dictionary.Add("dy", Round(num2));
+                            dictionary.Add("center_distance", Round(v));
+                            dictionary.Add("clear_gap_x", Round(num3));
+                            dictionary.Add("clear_gap_y", Round(num4));
+                            dictionary.Add("clear_bbox_gap", Round(v2));
+                            dictionary.Add("bboxes_overlap", flag);
+                            return Ok(dictionary);
+                        }
+                        double[] doubleArray = GetDoubleArray(args, "p1");
+                        double[] doubleArray2 = GetDoubleArray(args, "p2");
+                        if (doubleArray == null || doubleArray.Length < 2 || doubleArray2 == null || doubleArray2.Length < 2)
+                        {
+                            return Err("Provide either ('handle_a' & 'handle_b') or ('p1' & 'p2').");
+                        }
+                        double num5 = doubleArray2[0] - doubleArray[0];
+                        double num6 = doubleArray2[1] - doubleArray[1];
+                        transaction.Commit();
+                        Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
+                        dictionary2.Add("dx", Round(num5));
+                        dictionary2.Add("dy", Round(num6));
+                        dictionary2.Add("distance", Round(Math.Sqrt(num5 * num5 + num6 * num6)));
+                        return Ok(dictionary2);
+                    }
+                    Dictionary<string, object> dictionary3 = ComputeGroupStats(database, transaction, GetStringList(args, "handles_a"), GetStr(args, "layer_a"));
+                    if (text == "entities_summary")
+                    {
+                        transaction.Commit();
+                        return Ok(dictionary3);
+                    }
+                    Dictionary<string, object> value = ComputeGroupStats(database, transaction, GetStringList(args, "handles_b"), GetStr(args, "layer_b"));
+                    transaction.Commit();
+                    Dictionary<string, object> dictionary4 = new Dictionary<string, object>();
+                    dictionary4.Add("group_a", dictionary3);
+                    dictionary4.Add("group_b", value);
+                    return Ok(dictionary4);
+                }
+            }
+        }
 
-		private static Dictionary<string, object> DuplicateDrawing(Document doc, Dictionary<string, object> args)
-		{
-			string text = (GetStr(args, "mode") ?? "in_drawing").Trim().ToLowerInvariant();
-			if (text == "dwg_file")
-			{
-				string text2 = GetStr(args, "file_path");
-				if (string.IsNullOrWhiteSpace(text2))
-				{
-					string text3 = DrawingExecutionCommands.ResolveOutputDirectory(doc, "output");
-					Directory.CreateDirectory(text3);
-					string text4 = Path.GetFileNameWithoutExtension(doc.Name ?? "drawing");
-					if (string.IsNullOrWhiteSpace(text4))
-					{
-						text4 = "drawing";
-					}
-					text2 = Path.Combine(text3, text4 + "_copy_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + ".dwg");
-				}
-				else
-				{
-					string directoryName = Path.GetDirectoryName(text2);
-					if (!string.IsNullOrEmpty(directoryName))
-					{
-						Directory.CreateDirectory(directoryName);
-					}
-				}
-				Database database = doc.Database;
-				ObjectIdCollection objectIdCollection = new ObjectIdCollection();
-				using (doc.LockDocument())
-				{
-					using (Transaction transaction = database.TransactionManager.StartTransaction())
-					{
-						BlockTableRecord blockTableRecord = (BlockTableRecord)transaction.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(database), OpenMode.ForRead);
-						foreach (ObjectId item2 in blockTableRecord)
-						{
-							objectIdCollection.Add(item2);
-						}
-						transaction.Commit();
-					}
-					if (objectIdCollection.Count == 0)
-					{
-						return Err("Active drawing is empty; nothing to export.");
-					}
-					using (Database database2 = database.Wblock(objectIdCollection, Point3d.Origin))
-					{
-						database2.SaveAs(text2, DwgVersion.Current);
-					}
-				}
-				Dictionary<string, object> dictionary = new Dictionary<string, object>();
-				dictionary.Add("saved_path", text2);
-				dictionary.Add("entity_count", objectIdCollection.Count);
-				return Ok(dictionary);
-			}
-			if (GetBool(args, "as_block", false))
-			{
-				string description;
-				bool isClarification;
-				string errorMessage;
-				if (!DrawingExecutionCommands.DuplicateActiveDrawing(doc, GetStr(args, "direction") ?? "right", out description, out isClarification, out errorMessage))
-				{
-					return Err(errorMessage);
-				}
-				Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
-				dictionary2.Add("description", description);
-				return Ok(dictionary2);
-			}
-			string text5 = (GetStr(args, "direction") ?? "right").Trim().ToLowerInvariant();
-			double? nullableDouble = GetNullableDouble(args, "gap");
-			string str = GetStr(args, "layer");
-			Database database3 = doc.Database;
-			List<string> list = new List<string>();
-			List<ObjectId> list2 = new List<ObjectId>();
-			double x = 0.0;
-			double y = 0.0;
-			using (doc.LockDocument())
-			{
-				using (Transaction transaction = database3.TransactionManager.StartTransaction())
-				{
-					string text6 = ((!string.IsNullOrEmpty(str)) ? EnsureLayerSafe(database3, transaction, str, null, null) : null);
-					BlockTableRecord blockTableRecord = (BlockTableRecord)transaction.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(database3), OpenMode.ForWrite);
-					List<Entity> list3 = new List<Entity>();
-					Extents3d? extents3d = null;
-					foreach (ObjectId item3 in blockTableRecord)
-					{
-						Entity entity = transaction.GetObject(item3, OpenMode.ForRead) as Entity;
-						if (entity == null || entity is Autodesk.AutoCAD.DatabaseServices.Viewport)
-						{
-							continue;
-						}
-						list3.Add(entity);
-						try
-						{
-							Extents3d geometricExtents = entity.GeometricExtents;
-							if (!extents3d.HasValue)
-							{
-								extents3d = geometricExtents;
-								continue;
-							}
-							Extents3d value = extents3d.Value;
-							value.AddExtents(geometricExtents);
-							extents3d = value;
-						}
-						catch
-						{
-						}
-					}
-					if (list3.Count == 0)
-					{
-						return Err("Active drawing is empty; there are no entities to duplicate.");
-					}
-					double num = (extents3d.HasValue ? Math.Max(100.0, extents3d.Value.MaxPoint.X - extents3d.Value.MinPoint.X) : 1000.0);
-					double num2 = (extents3d.HasValue ? Math.Max(100.0, extents3d.Value.MaxPoint.Y - extents3d.Value.MinPoint.Y) : 1000.0);
-					double num3 = (nullableDouble.HasValue ? nullableDouble.Value : Math.Max(Math.Max(num, num2) * 0.25, 250.0));
-					switch (text5)
-					{
-					case "left":
-						x = 0.0 - (num + num3);
-						break;
-					case "up":
-						y = num2 + num3;
-						break;
-					case "down":
-						y = 0.0 - (num2 + num3);
-						break;
-					default:
-						x = num + num3;
-						break;
-					}
-					Matrix3d matrix3d = Matrix3d.Displacement(new Vector3d(x, y, 0.0));
-					foreach (Entity item4 in list3)
-					{
-						Entity entity2 = item4.Clone() as Entity;
-						if (!(entity2 == null))
-						{
-							entity2.TransformBy(matrix3d);
-							if (!string.IsNullOrEmpty(text6))
-							{
-								entity2.Layer = text6;
-							}
-							ObjectId item = blockTableRecord.AppendEntity(entity2);
-							transaction.AddNewlyCreatedDBObject(entity2, true);
-							CloneAttributesIfBlock(transaction, item4, entity2, matrix3d, text6, null);
-							list2.Add(item);
-							list.Add(entity2.Handle.ToString());
-						}
-					}
-					database3.UpdateExt(true);
-					transaction.Commit();
-				}
-			}
-			if (list2.Count > 0)
-			{
-				CadUndoEntry cadUndoEntry = new CadUndoEntry();
-				cadUndoEntry.ToolName = "duplicate_drawing";
-				cadUndoEntry.Summary = "Duplicated drawing (" + list2.Count.ToString(CultureInfo.InvariantCulture) + " entities)";
-				cadUndoEntry.CreatedIds.AddRange(list2);
-				PushUndoEntry(doc, cadUndoEntry);
-			}
-			DrawingExecutionCommands.ZoomExtents(doc);
-			Dictionary<string, object> dictionary3 = new Dictionary<string, object>();
-			dictionary3.Add("copied_count", list.Count);
-			dictionary3.Add("shift", Pt2(x, y));
-			dictionary3.Add("copied_handles", list);
-			return Ok(dictionary3);
-		}
+        private static Dictionary<string, object> DuplicateDrawing(Document doc, Dictionary<string, object> args)
+        {
+            string text = (GetStr(args, "mode") ?? "in_drawing").Trim().ToLowerInvariant();
+            if (text == "dwg_file")
+            {
+                string text2 = GetStr(args, "file_path");
+                if (string.IsNullOrWhiteSpace(text2))
+                {
+                    string text3 = DrawingExecutionCommands.ResolveOutputDirectory(doc, "output");
+                    Directory.CreateDirectory(text3);
+                    string text4 = Path.GetFileNameWithoutExtension(doc.Name ?? "drawing");
+                    if (string.IsNullOrWhiteSpace(text4))
+                    {
+                        text4 = "drawing";
+                    }
+                    text2 = Path.Combine(text3, text4 + "_copy_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + ".dwg");
+                }
+                else
+                {
+                    string directoryName = Path.GetDirectoryName(text2);
+                    if (!string.IsNullOrEmpty(directoryName))
+                    {
+                        Directory.CreateDirectory(directoryName);
+                    }
+                }
+                Database database = doc.Database;
+                ObjectIdCollection objectIdCollection = new ObjectIdCollection();
+                using (doc.LockDocument())
+                {
+                    using (Transaction transaction = database.TransactionManager.StartTransaction())
+                    {
+                        BlockTableRecord blockTableRecord = (BlockTableRecord)transaction.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(database), OpenMode.ForRead);
+                        foreach (ObjectId item2 in blockTableRecord)
+                        {
+                            objectIdCollection.Add(item2);
+                        }
+                        transaction.Commit();
+                    }
+                    if (objectIdCollection.Count == 0)
+                    {
+                        return Err("Active drawing is empty; nothing to export.");
+                    }
+                    using (Database database2 = database.Wblock(objectIdCollection, Point3d.Origin))
+                    {
+                        database2.SaveAs(text2, DwgVersion.Current);
+                    }
+                }
+                Dictionary<string, object> dictionary = new Dictionary<string, object>();
+                dictionary.Add("saved_path", text2);
+                dictionary.Add("entity_count", objectIdCollection.Count);
+                return Ok(dictionary);
+            }
+            if (GetBool(args, "as_block", false))
+            {
+                string description;
+                bool isClarification;
+                string errorMessage;
+                if (!DrawingExecutionCommands.DuplicateActiveDrawing(doc, GetStr(args, "direction") ?? "right", out description, out isClarification, out errorMessage))
+                {
+                    return Err(errorMessage);
+                }
+                Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
+                dictionary2.Add("description", description);
+                return Ok(dictionary2);
+            }
+            string text5 = (GetStr(args, "direction") ?? "right").Trim().ToLowerInvariant();
+            double? nullableDouble = GetNullableDouble(args, "gap");
+            string str = GetStr(args, "layer");
+            Database database3 = doc.Database;
+            List<string> list = new List<string>();
+            List<ObjectId> list2 = new List<ObjectId>();
+            double x = 0.0;
+            double y = 0.0;
+            using (doc.LockDocument())
+            {
+                using (Transaction transaction = database3.TransactionManager.StartTransaction())
+                {
+                    string text6 = ((!string.IsNullOrEmpty(str)) ? EnsureLayerSafe(database3, transaction, str, null, null) : null);
+                    BlockTableRecord blockTableRecord = (BlockTableRecord)transaction.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(database3), OpenMode.ForWrite);
+                    List<Entity> list3 = new List<Entity>();
+                    Extents3d? extents3d = null;
+                    foreach (ObjectId item3 in blockTableRecord)
+                    {
+                        Entity entity = transaction.GetObject(item3, OpenMode.ForRead) as Entity;
+                        if (entity == null || entity is Autodesk.AutoCAD.DatabaseServices.Viewport)
+                        {
+                            continue;
+                        }
+                        list3.Add(entity);
+                        try
+                        {
+                            Extents3d geometricExtents = entity.GeometricExtents;
+                            if (!extents3d.HasValue)
+                            {
+                                extents3d = geometricExtents;
+                                continue;
+                            }
+                            Extents3d value = extents3d.Value;
+                            value.AddExtents(geometricExtents);
+                            extents3d = value;
+                        }
+                        catch (System.Exception __swallowed124) { CadDiagnosticLog.Warn("CadToolExecutor:L12236", __swallowed124); }
+                    }
+                    if (list3.Count == 0)
+                    {
+                        return Err("Active drawing is empty; there are no entities to duplicate.");
+                    }
+                    double num = (extents3d.HasValue ? Math.Max(100.0, extents3d.Value.MaxPoint.X - extents3d.Value.MinPoint.X) : 1000.0);
+                    double num2 = (extents3d.HasValue ? Math.Max(100.0, extents3d.Value.MaxPoint.Y - extents3d.Value.MinPoint.Y) : 1000.0);
+                    double num3 = (nullableDouble.HasValue ? nullableDouble.Value : Math.Max(Math.Max(num, num2) * 0.25, 250.0));
+                    switch (text5)
+                    {
+                    case "left":
+                        x = 0.0 - (num + num3);
+                        break;
+                    case "up":
+                        y = num2 + num3;
+                        break;
+                    case "down":
+                        y = 0.0 - (num2 + num3);
+                        break;
+                    default:
+                        x = num + num3;
+                        break;
+                    }
+                    Matrix3d matrix3d = Matrix3d.Displacement(new Vector3d(x, y, 0.0));
+                    foreach (Entity item4 in list3)
+                    {
+                        Entity entity2 = item4.Clone() as Entity;
+                        if (!(entity2 == null))
+                        {
+                            entity2.TransformBy(matrix3d);
+                            if (!string.IsNullOrEmpty(text6))
+                            {
+                                entity2.Layer = text6;
+                            }
+                            ObjectId item = blockTableRecord.AppendEntity(entity2);
+                            transaction.AddNewlyCreatedDBObject(entity2, true);
+                            CloneAttributesIfBlock(transaction, item4, entity2, matrix3d, text6, null);
+                            list2.Add(item);
+                            list.Add(entity2.Handle.ToString());
+                        }
+                    }
+                    database3.UpdateExt(true);
+                    transaction.Commit();
+                }
+            }
+            if (list2.Count > 0)
+            {
+                CadUndoEntry cadUndoEntry = new CadUndoEntry();
+                cadUndoEntry.ToolName = "duplicate_drawing";
+                cadUndoEntry.Summary = "Duplicated drawing (" + list2.Count.ToString(CultureInfo.InvariantCulture) + " entities)";
+                cadUndoEntry.CreatedIds.AddRange(list2);
+                PushUndoEntry(doc, cadUndoEntry);
+            }
+            DrawingExecutionCommands.ZoomExtents(doc);
+            Dictionary<string, object> dictionary3 = new Dictionary<string, object>();
+            dictionary3.Add("copied_count", list.Count);
+            dictionary3.Add("shift", Pt2(x, y));
+            dictionary3.Add("copied_handles", list);
+            return Ok(dictionary3);
+        }
 
-		private static Dictionary<string, object> ZoomView(Document doc, Dictionary<string, object> args)
-		{
-			string text = (GetStr(args, "mode") ?? "extents").Trim().ToLowerInvariant();
-			Database database = doc.Database;
-			bool flag = false;
-			using (doc.LockDocument())
-			{
-				if (!database.TileMode)
-				{
-					try
-					{
-						LayoutManager.Current.CurrentLayout = "Model";
-						flag = true;
-					}
-					catch
-					{
-					}
-				}
-				if (text == "extents")
-				{
-					DrawingExecutionCommands.ZoomExtents(doc);
-					Dictionary<string, object> dictionary = new Dictionary<string, object>();
-					dictionary.Add("zoomed", "extents");
-					dictionary.Add("switched_to_model", flag);
-					return Ok(dictionary);
-				}
-				Extents3d? extents3d = null;
-				if (text == "window")
-				{
-					double[] doubleArray = GetDoubleArray(args, "bbox");
-					if (doubleArray == null || doubleArray.Length < 4)
-					{
-						return Err("'bbox': [minX, minY, maxX, maxY] required.");
-					}
-					double x = Math.Min(doubleArray[0], doubleArray[2]);
-					double x2 = Math.Max(doubleArray[0], doubleArray[2]);
-					double y = Math.Min(doubleArray[1], doubleArray[3]);
-					double y2 = Math.Max(doubleArray[1], doubleArray[3]);
-					extents3d = new Extents3d(new Point3d(x, y, 0.0), new Point3d(x2, y2, 0.0));
-				}
-				else if (text == "handles")
-				{
-					List<string> stringList = GetStringList(args, "handles");
-					using (Transaction transaction = database.TransactionManager.StartTransaction())
-					{
-						foreach (string item in stringList)
-						{
-							ObjectId id = ResolveHandle(database, item);
-							if (id.IsNull || id.IsErased)
-							{
-								continue;
-							}
-							Entity entity = transaction.GetObject(id, OpenMode.ForRead) as Entity;
-							if (entity == null)
-							{
-								continue;
-							}
-							try
-							{
-								Extents3d geometricExtents = entity.GeometricExtents;
-								if (IsFiniteBounds(geometricExtents))
-								{
-									if (!extents3d.HasValue)
-									{
-										extents3d = geometricExtents;
-										continue;
-									}
-									Extents3d value = extents3d.Value;
-									value.AddExtents(geometricExtents);
-									extents3d = value;
-								}
-							}
-							catch
-							{
-							}
-						}
-						transaction.Commit();
-					}
-				}
-				if (!extents3d.HasValue)
-				{
-					DrawingExecutionCommands.ZoomExtents(doc);
-					Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
-					dictionary2.Add("zoomed", "extents_fallback");
-					dictionary2.Add("switched_to_model", flag);
-					return Ok(dictionary2);
-				}
-				ZoomToExtents3d(doc, extents3d.Value, 1.25);
-				Extents3d value2 = extents3d.Value;
-				Dictionary<string, object> dictionary3 = new Dictionary<string, object>();
-				dictionary3.Add("zoomed", text);
-				dictionary3.Add("switched_to_model", flag);
-				dictionary3.Add("bounds", new double[4]
-				{
-					Round(value2.MinPoint.X),
-					Round(value2.MinPoint.Y),
-					Round(value2.MaxPoint.X),
-					Round(value2.MaxPoint.Y)
-				});
-				return Ok(dictionary3);
-			}
-		}
+        private static Dictionary<string, object> ZoomView(Document doc, Dictionary<string, object> args)
+        {
+            string text = (GetStr(args, "mode") ?? "extents").Trim().ToLowerInvariant();
+            Database database = doc.Database;
+            bool flag = false;
+            using (doc.LockDocument())
+            {
+                if (!database.TileMode)
+                {
+                    try
+                    {
+                        LayoutManager.Current.CurrentLayout = "Model";
+                        flag = true;
+                    }
+                    catch (System.Exception __swallowed125) { CadDiagnosticLog.Warn("CadToolExecutor:L12314", __swallowed125); }
+                }
+                if (text == "extents")
+                {
+                    DrawingExecutionCommands.ZoomExtents(doc);
+                    Dictionary<string, object> dictionary = new Dictionary<string, object>();
+                    dictionary.Add("zoomed", "extents");
+                    dictionary.Add("switched_to_model", flag);
+                    return Ok(dictionary);
+                }
+                Extents3d? extents3d = null;
+                if (text == "window")
+                {
+                    double[] doubleArray = GetDoubleArray(args, "bbox");
+                    if (doubleArray == null || doubleArray.Length < 4)
+                    {
+                        return Err("'bbox': [minX, minY, maxX, maxY] required.");
+                    }
+                    double x = Math.Min(doubleArray[0], doubleArray[2]);
+                    double x2 = Math.Max(doubleArray[0], doubleArray[2]);
+                    double y = Math.Min(doubleArray[1], doubleArray[3]);
+                    double y2 = Math.Max(doubleArray[1], doubleArray[3]);
+                    extents3d = new Extents3d(new Point3d(x, y, 0.0), new Point3d(x2, y2, 0.0));
+                }
+                else if (text == "handles")
+                {
+                    List<string> stringList = GetStringList(args, "handles");
+                    using (Transaction transaction = database.TransactionManager.StartTransaction())
+                    {
+                        foreach (string item in stringList)
+                        {
+                            ObjectId id = ResolveHandle(database, item);
+                            if (id.IsNull || id.IsErased)
+                            {
+                                continue;
+                            }
+                            Entity entity = transaction.GetObject(id, OpenMode.ForRead) as Entity;
+                            if (entity == null)
+                            {
+                                continue;
+                            }
+                            try
+                            {
+                                Extents3d geometricExtents = entity.GeometricExtents;
+                                if (IsFiniteBounds(geometricExtents))
+                                {
+                                    if (!extents3d.HasValue)
+                                    {
+                                        extents3d = geometricExtents;
+                                        continue;
+                                    }
+                                    Extents3d value = extents3d.Value;
+                                    value.AddExtents(geometricExtents);
+                                    extents3d = value;
+                                }
+                            }
+                            catch (System.Exception __swallowed126) { CadDiagnosticLog.Warn("CadToolExecutor:L12372", __swallowed126); }
+                        }
+                        transaction.Commit();
+                    }
+                }
+                if (!extents3d.HasValue)
+                {
+                    DrawingExecutionCommands.ZoomExtents(doc);
+                    Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
+                    dictionary2.Add("zoomed", "extents_fallback");
+                    dictionary2.Add("switched_to_model", flag);
+                    return Ok(dictionary2);
+                }
+                ZoomToExtents3d(doc, extents3d.Value, 1.25);
+                Extents3d value2 = extents3d.Value;
+                Dictionary<string, object> dictionary3 = new Dictionary<string, object>();
+                dictionary3.Add("zoomed", text);
+                dictionary3.Add("switched_to_model", flag);
+                dictionary3.Add("bounds", new double[4]
+                {
+                    Round(value2.MinPoint.X),
+                    Round(value2.MinPoint.Y),
+                    Round(value2.MaxPoint.X),
+                    Round(value2.MaxPoint.Y)
+                });
+                return Ok(dictionary3);
+            }
+        }
 
-		private static void ZoomToExtents3d(Document doc, Extents3d targetExt, double paddingFactor)
-		{
-			Extents3d extents3d = targetExt;
-			using (ViewTableRecord viewTableRecord = doc.Editor.GetCurrentView())
-			{
-				Matrix3d matrix3d = Matrix3d.PlaneToWorld(viewTableRecord.ViewDirection);
-				matrix3d = Matrix3d.Displacement(viewTableRecord.Target - Point3d.Origin) * matrix3d;
-				matrix3d = (Matrix3d.Rotation(0.0 - viewTableRecord.ViewTwist, viewTableRecord.ViewDirection, viewTableRecord.Target) * matrix3d).Inverse();
-				extents3d.TransformBy(matrix3d);
-				double num = Math.Max(1.05, paddingFactor);
-				double num2 = Math.Max(0.0001, (extents3d.MaxPoint.X - extents3d.MinPoint.X) * num);
-				double num3 = Math.Max(0.0001, (extents3d.MaxPoint.Y - extents3d.MinPoint.Y) * num);
-				double num4 = viewTableRecord.Width / Math.Max(1E-06, viewTableRecord.Height);
-				if (num2 / num3 > num4)
-				{
-					num3 = num2 / num4;
-				}
-				else
-				{
-					num2 = num3 * num4;
-				}
-				viewTableRecord.Width = num2;
-				viewTableRecord.Height = num3;
-				viewTableRecord.CenterPoint = new Point2d((extents3d.MinPoint.X + extents3d.MaxPoint.X) / 2.0, (extents3d.MinPoint.Y + extents3d.MaxPoint.Y) / 2.0);
-				doc.Editor.SetCurrentView(viewTableRecord);
-			}
-			doc.Editor.Regen();
-			doc.Editor.UpdateScreen();
-		}
+        private static void ZoomToExtents3d(Document doc, Extents3d targetExt, double paddingFactor)
+        {
+            Extents3d extents3d = targetExt;
+            using (ViewTableRecord viewTableRecord = doc.Editor.GetCurrentView())
+            {
+                Matrix3d matrix3d = Matrix3d.PlaneToWorld(viewTableRecord.ViewDirection);
+                matrix3d = Matrix3d.Displacement(viewTableRecord.Target - Point3d.Origin) * matrix3d;
+                matrix3d = (Matrix3d.Rotation(0.0 - viewTableRecord.ViewTwist, viewTableRecord.ViewDirection, viewTableRecord.Target) * matrix3d).Inverse();
+                extents3d.TransformBy(matrix3d);
+                double num = Math.Max(1.05, paddingFactor);
+                double num2 = Math.Max(0.0001, (extents3d.MaxPoint.X - extents3d.MinPoint.X) * num);
+                double num3 = Math.Max(0.0001, (extents3d.MaxPoint.Y - extents3d.MinPoint.Y) * num);
+                double num4 = viewTableRecord.Width / Math.Max(1E-06, viewTableRecord.Height);
+                if (num2 / num3 > num4)
+                {
+                    num3 = num2 / num4;
+                }
+                else
+                {
+                    num2 = num3 * num4;
+                }
+                viewTableRecord.Width = num2;
+                viewTableRecord.Height = num3;
+                viewTableRecord.CenterPoint = new Point2d((extents3d.MinPoint.X + extents3d.MaxPoint.X) / 2.0, (extents3d.MinPoint.Y + extents3d.MaxPoint.Y) / 2.0);
+                doc.Editor.SetCurrentView(viewTableRecord);
+            }
+            doc.Editor.Regen();
+            doc.Editor.UpdateScreen();
+        }
 
-		private static Dictionary<string, object> ExecuteTemplate(Document doc, Dictionary<string, object> args)
-		{
-			string text = (GetStr(args, "template") ?? "").Trim().ToLowerInvariant();
-			string errorMessage;
-			if (text == "apartment_150sqm")
-			{
-				if (!DrawingExecutionCommands.DrawHouseConcept(doc, out errorMessage))
-				{
-					return Err(errorMessage);
-				}
-				Dictionary<string, object> dictionary = new Dictionary<string, object>();
-				dictionary.Add("template", text);
-				dictionary.Add("status", "inserted");
-				return Ok(dictionary);
-			}
-			if (text == "apartment_150sqm_electrical")
-			{
-				if (!DrawingExecutionCommands.DrawElectricalDistribution(doc, out errorMessage))
-				{
-					return Err(errorMessage);
-				}
-				Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
-				dictionary2.Add("template", text);
-				dictionary2.Add("status", "inserted");
-				return Ok(dictionary2);
-			}
-			return Err("Unknown template '" + text + "'. Use 'apartment_150sqm' or 'apartment_150sqm_electrical'.");
-		}
+        private static Dictionary<string, object> ExecuteTemplate(Document doc, Dictionary<string, object> args)
+        {
+            string text = (GetStr(args, "template") ?? "").Trim().ToLowerInvariant();
+            string errorMessage;
+            if (text == "apartment_150sqm")
+            {
+                if (!DrawingExecutionCommands.DrawHouseConcept(doc, out errorMessage))
+                {
+                    return Err(errorMessage);
+                }
+                Dictionary<string, object> dictionary = new Dictionary<string, object>();
+                dictionary.Add("template", text);
+                dictionary.Add("status", "inserted");
+                return Ok(dictionary);
+            }
+            if (text == "apartment_150sqm_electrical")
+            {
+                if (!DrawingExecutionCommands.DrawElectricalDistribution(doc, out errorMessage))
+                {
+                    return Err(errorMessage);
+                }
+                Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
+                dictionary2.Add("template", text);
+                dictionary2.Add("status", "inserted");
+                return Ok(dictionary2);
+            }
+            return Err("Unknown template '" + text + "'. Use 'apartment_150sqm' or 'apartment_150sqm_electrical'.");
+        }
 
-		private static Dictionary<string, object> ApproveOrRollbackPreview(Document doc, Dictionary<string, object> args)
-		{
-			string text = (GetStr(args, "action") ?? "").Trim().ToLowerInvariant();
-			if (text == "approve" || text == "commit")
-			{
-				DrawingExecutionCommands.ApproveReview(doc);
-				Dictionary<string, object> dictionary = new Dictionary<string, object>();
-				dictionary.Add("action", "approved");
-				return Ok(dictionary);
-			}
-			if (text == "rollback" || text == "revert")
-			{
-				DrawingExecutionCommands.RollbackReview(doc);
-				Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
-				dictionary2.Add("action", "rolled_back");
-				return Ok(dictionary2);
-			}
-			return Err("Specify 'action': 'approve' or 'rollback'.");
-		}
+        private static Dictionary<string, object> ApproveOrRollbackPreview(Document doc, Dictionary<string, object> args)
+        {
+            string text = (GetStr(args, "action") ?? "").Trim().ToLowerInvariant();
+            if (text == "approve" || text == "commit")
+            {
+                DrawingExecutionCommands.ApproveReview(doc);
+                Dictionary<string, object> dictionary = new Dictionary<string, object>();
+                dictionary.Add("action", "approved");
+                return Ok(dictionary);
+            }
+            if (text == "rollback" || text == "revert")
+            {
+                DrawingExecutionCommands.RollbackReview(doc);
+                Dictionary<string, object> dictionary2 = new Dictionary<string, object>();
+                dictionary2.Add("action", "rolled_back");
+                return Ok(dictionary2);
+            }
+            return Err("Specify 'action': 'approve' or 'rollback'.");
+        }
 
-		private static string SanitizeSymbolName(string raw)
-		{
-			string text = (raw ?? "LAYER_AI").Trim();
-			char[] array = new char[16]
-			{
-				'<', '>', '/', '\\', '"', ':', ';', '?', '*', '|',
-				',', '=', '`', '\r', '\n', '\t'
-			};
-			char[] array2 = array;
-			char[] array3 = array2;
-			foreach (char oldChar in array3)
-			{
-				text = text.Replace(oldChar, '_');
-			}
-			if (string.IsNullOrWhiteSpace(text))
-			{
-				text = "LAYER_AI";
-			}
-			if (text.Length > 200)
-			{
-				text = text.Substring(0, 200);
-			}
-			return text;
-		}
+        private static string SanitizeSymbolName(string raw)
+        {
+            string text = (raw ?? "LAYER_AI").Trim();
+            char[] array = new char[16]
+            {
+                '<', '>', '/', '\\', '"', ':', ';', '?', '*', '|',
+                ',', '=', '`', '\r', '\n', '\t'
+            };
+            foreach (char oldChar in array)
+            {
+                text = text.Replace(oldChar, '_');
+            }
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                text = "LAYER_AI";
+            }
+            if (text.Length > 200)
+            {
+                text = text.Substring(0, 200);
+            }
+            return text;
+        }
 
-		private static string EnsureLayerSafe(Database db, Transaction tr, string requestedLayer, short? colorIndex, string linetypeName)
-		{
-			string text = SanitizeSymbolName(requestedLayer);
-			LayerTable layerTable = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
-			LayerTableRecord layerTableRecord;
-			if (layerTable.Has(text))
-			{
-				layerTableRecord = (LayerTableRecord)tr.GetObject(layerTable[text], OpenMode.ForWrite);
-				if (colorIndex.HasValue)
-				{
-					layerTableRecord.Color = Color.FromColorIndex(ColorMethod.ByAci, colorIndex.Value);
-				}
-				if (!string.IsNullOrWhiteSpace(linetypeName))
-				{
-					layerTableRecord.LinetypeObjectId = ResolveLinetypeSafe(db, tr, linetypeName);
-				}
-				layerTableRecord.IsOff = false;
-				if (db.Clayer != layerTableRecord.ObjectId)
-				{
-					layerTableRecord.IsFrozen = false;
-				}
-				return layerTableRecord.Name;
-			}
-			layerTable.UpgradeOpen();
-			layerTableRecord = new LayerTableRecord();
-			layerTableRecord.Name = text;
-			layerTableRecord.Color = Color.FromColorIndex(ColorMethod.ByAci, (short)(((int?)colorIndex) ?? (string.Equals(text, "_AI_PREVIEW_REVIEW", StringComparison.OrdinalIgnoreCase) ? 1 : 7)));
-			layerTableRecord.LinetypeObjectId = ResolveLinetypeSafe(db, tr, linetypeName);
-			layerTable.Add(layerTableRecord);
-			tr.AddNewlyCreatedDBObject(layerTableRecord, true);
-			return text;
-		}
+        private static string EnsureLayerSafe(Database db, Transaction tr, string requestedLayer, short? colorIndex, string linetypeName)
+        {
+            string text = SanitizeSymbolName(requestedLayer);
+            LayerTable layerTable = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+            LayerTableRecord layerTableRecord;
+            if (layerTable.Has(text))
+            {
+                layerTableRecord = (LayerTableRecord)tr.GetObject(layerTable[text], OpenMode.ForWrite);
+                if (colorIndex.HasValue)
+                {
+                    layerTableRecord.Color = Color.FromColorIndex(ColorMethod.ByAci, colorIndex.Value);
+                }
+                if (!string.IsNullOrWhiteSpace(linetypeName))
+                {
+                    layerTableRecord.LinetypeObjectId = ResolveLinetypeSafe(db, tr, linetypeName);
+                }
+                layerTableRecord.IsOff = false;
+                if (db.Clayer != layerTableRecord.ObjectId)
+                {
+                    layerTableRecord.IsFrozen = false;
+                }
+                return layerTableRecord.Name;
+            }
+            layerTable.UpgradeOpen();
+            layerTableRecord = new LayerTableRecord();
+            layerTableRecord.Name = text;
+            layerTableRecord.Color = Color.FromColorIndex(ColorMethod.ByAci, (short)(((int?)colorIndex) ?? (string.Equals(text, "_AI_PREVIEW_REVIEW", StringComparison.OrdinalIgnoreCase) ? 1 : 7)));
+            layerTableRecord.LinetypeObjectId = ResolveLinetypeSafe(db, tr, linetypeName);
+            layerTable.Add(layerTableRecord);
+            tr.AddNewlyCreatedDBObject(layerTableRecord, true);
+            return text;
+        }
 
-		private static ObjectId ResolveLinetypeSafe(Database db, Transaction tr, string linetypeName)
-		{
-			if (string.IsNullOrWhiteSpace(linetypeName))
-			{
-				return db.ContinuousLinetype;
-			}
-			LinetypeTable linetypeTable = (LinetypeTable)tr.GetObject(db.LinetypeTableId, OpenMode.ForRead);
-			if (linetypeTable.Has(linetypeName))
-			{
-				return linetypeTable[linetypeName];
-			}
-			try
-			{
-				db.LoadLineTypeFile(linetypeName, "acadiso.lin");
-				if (linetypeTable.Has(linetypeName))
-				{
-					return linetypeTable[linetypeName];
-				}
-			}
-			catch
-			{
-			}
-			try
-			{
-				db.LoadLineTypeFile(linetypeName, "acad.lin");
-				if (linetypeTable.Has(linetypeName))
-				{
-					return linetypeTable[linetypeName];
-				}
-			}
-			catch
-			{
-			}
-			return db.ContinuousLinetype;
-		}
+        private static ObjectId ResolveLinetypeSafe(Database db, Transaction tr, string linetypeName)
+        {
+            if (string.IsNullOrWhiteSpace(linetypeName))
+            {
+                return db.ContinuousLinetype;
+            }
+            LinetypeTable linetypeTable = (LinetypeTable)tr.GetObject(db.LinetypeTableId, OpenMode.ForRead);
+            if (linetypeTable.Has(linetypeName))
+            {
+                return linetypeTable[linetypeName];
+            }
+            try
+            {
+                db.LoadLineTypeFile(linetypeName, "acadiso.lin");
+                if (linetypeTable.Has(linetypeName))
+                {
+                    return linetypeTable[linetypeName];
+                }
+            }
+            catch (System.Exception __swallowed127) { CadDiagnosticLog.Warn("CadToolExecutor:L12557", __swallowed127); }
+            try
+            {
+                db.LoadLineTypeFile(linetypeName, "acad.lin");
+                if (linetypeTable.Has(linetypeName))
+                {
+                    return linetypeTable[linetypeName];
+                }
+            }
+            catch (System.Exception __swallowed128) { CadDiagnosticLog.Warn("CadToolExecutor:L12568", __swallowed128); }
+            return db.ContinuousLinetype;
+        }
 
-		private static Entity CreateSingleEntity(Database db, Transaction tr, BlockTable bt, Dictionary<string, object> item, string layerName, int? defaultColor, out string warning)
-		{
-			warning = null;
-			string text = (GetStr(item, "type") ?? "").Trim().ToLowerInvariant();
-			Entity entity = null;
-			switch (text)
-			{
-			case "circle":
-			{
-				Point3d point3d4 = GetPoint3d(item, "center", Point3d.Origin);
-				double? nullableDouble3 = GetNullableDouble(item, "radius");
-				double? nullableDouble4 = GetNullableDouble(item, "diameter");
-				double double5 = (nullableDouble3.HasValue ? nullableDouble3.Value : (nullableDouble4.HasValue ? (nullableDouble4.Value / 2.0) : 100.0));
-				if (double5 <= 1E-06)
-				{
-					warning = "Skipped circle with non-positive radius.";
-					return null;
-				}
-				entity = new Circle(point3d4, Vector3d.ZAxis, double5);
-				break;
-			}
-			case "line":
-			{
-				Point3d point3d = GetPoint3d(item, "start", Point3d.Origin);
-				Point3d point3d2 = GetPoint3d(item, "end", new Point3d(100.0, 0.0, 0.0));
-				entity = new Line(point3d, point3d2);
-				break;
-			}
-			default:
-				if (!(text == "square"))
-				{
-					if (text == "polyline" || text == "polygon")
-					{
-						List<object> list = AsList(GetObj(item, "points"));
-						if (list.Count < 2)
-						{
-							warning = "Skipped polyline with fewer than 2 points.";
-							return null;
-						}
-						Autodesk.AutoCAD.DatabaseServices.Polyline polyline = new Autodesk.AutoCAD.DatabaseServices.Polyline(list.Count);
-						int num = 0;
-						foreach (object item2 in list)
-						{
-							double[] array = ToDoublePair(item2);
-							if (array != null)
-							{
-								polyline.AddVertexAt(num++, new Point2d(array[0], array[1]), 0.0, 0.0, 0.0);
-							}
-						}
-						if (polyline.NumberOfVertices < 2)
-						{
-							warning = "Skipped polyline with invalid coordinates.";
-							return null;
-						}
-						polyline.Closed = GetBool(item, "closed", text == "polygon");
-						double? nullableDouble = GetNullableDouble(item, "constant_width");
-						if (nullableDouble.HasValue && nullableDouble.Value >= 0.0)
-						{
-							polyline.ConstantWidth = nullableDouble.Value;
-						}
-						entity = polyline;
-						break;
-					}
-					Point3d point3d;
-					Point3d point3d2;
-					Vector3d vector3d;
-					double num2;
-					Vector3d vector3d2;
-					Point3d defPt;
-					Point3d point3d3;
-					string dimensionText;
-					string str;
-					Point3d point3d5;
-					BlockReference blockReference;
-					double[] doubleArray;
-					switch (text)
-					{
-					case "arc":
-					{
-						Point3d point3d4 = GetPoint3d(item, "center", Point3d.Origin);
-						double double5 = GetDouble(item, "radius", 100.0);
-						if (double5 <= 1E-06)
-						{
-							warning = "Skipped arc with non-positive radius.";
-							return null;
-						}
-						double startAngle = GetDouble(item, "start_angle", 0.0) * Math.PI / 180.0;
-						double endAngle = GetDouble(item, "end_angle", 180.0) * Math.PI / 180.0;
-						entity = new Arc(point3d4, double5, startAngle, endAngle);
-						break;
-					}
-					case "ellipse":
-					{
-						Point3d point3d4 = GetPoint3d(item, "center", Point3d.Origin);
-						double num4 = Math.Max(0.001, GetDouble(item, "major_radius", GetDouble(item, "radius_x", 200.0)));
-						double num5 = Math.Max(0.001, GetDouble(item, "minor_radius", GetDouble(item, "radius_y", 100.0)));
-						double rotation = GetDouble(item, "rotation_deg", 0.0) * Math.PI / 180.0;
-						if (num5 > num4)
-						{
-							double num6 = num4;
-							num4 = num5;
-							num5 = num6;
-							rotation += Math.PI / 2.0;
-						}
-						Vector3d majorAxis = new Vector3d(num4 * Math.Cos(rotation), num4 * Math.Sin(rotation), 0.0);
-						double radiusRatio = Math.Max(0.0001, Math.Min(1.0, num5 / num4));
-						entity = new Ellipse(point3d4, Vector3d.ZAxis, majorAxis, radiusRatio, 0.0, Math.PI * 2.0);
-						break;
-					}
-					case "text":
-					{
-						string text3 = GetStr(item, "text") ?? "";
-						if (string.IsNullOrEmpty(text3))
-						{
-							warning = "Skipped empty text.";
-							return null;
-						}
-						point3d5 = GetPoint3d(item, "position", Point3d.Origin);
-						double num3 = Math.Max(0.001, GetDouble(item, "height", 25.0));
-						double rotation = GetDouble(item, "rotation_deg", 0.0) * Math.PI / 180.0;
-						bool flag2 = ContainsNonAscii(text3);
-						bool @bool = GetBool(item, "force_dbtext", false);
-						if (flag2 && !@bool)
-						{
-							MText mText = new MText();
-							mText.SetDatabaseDefaults(db);
-							mText.TextStyleId = EnsureUnicodeTextStyle(db, tr);
-							mText.Contents = EscapeMTextPlain(text3);
-							mText.TextHeight = num3;
-							mText.Width = GetDouble(item, "width", 0.0);
-							mText.Rotation = rotation;
-							switch ((GetStr(item, "align") ?? "center").Trim().ToLowerInvariant())
-							{
-							case "middle_center":
-								mText.Attachment = AttachmentPoint.MiddleCenter;
-								break;
-							case "right":
-								mText.Attachment = AttachmentPoint.BottomRight;
-								break;
-							case "left":
-								mText.Attachment = AttachmentPoint.BottomLeft;
-								break;
-							default:
-								mText.Attachment = AttachmentPoint.BottomCenter;
-								break;
-							}
-							mText.Location = point3d5;
-							entity = mText;
-						}
-						else
-						{
-							DBText dBText = new DBText();
-							dBText.SetDatabaseDefaults(db);
-							dBText.TextStyleId = (flag2 ? EnsureUnicodeTextStyle(db, tr) : db.Textstyle);
-							dBText.TextString = text3;
-							dBText.Height = num3;
-							dBText.Rotation = rotation;
-							dBText.Position = point3d5;
-							entity = dBText;
-						}
-						break;
-					}
-					case "mtext":
-					{
-						string text3 = GetStr(item, "text") ?? "";
-						if (string.IsNullOrEmpty(text3))
-						{
-							warning = "Skipped empty mtext.";
-							return null;
-						}
-						point3d5 = GetPoint3d(item, "position", Point3d.Origin);
-						double num3 = Math.Max(0.001, GetDouble(item, "height", 25.0));
-						MText mText = new MText();
-						mText.SetDatabaseDefaults(db);
-						if (ContainsNonAscii(text3))
-						{
-							mText.TextStyleId = EnsureUnicodeTextStyle(db, tr);
-						}
-						mText.Contents = text3;
-						mText.TextHeight = num3;
-						mText.Width = GetDouble(item, "width", 0.0);
-						mText.Rotation = GetDouble(item, "rotation_deg", 0.0) * Math.PI / 180.0;
-						switch ((GetStr(item, "align") ?? "").Trim().ToLowerInvariant())
-						{
-						case "middle_center":
-							mText.Attachment = AttachmentPoint.MiddleCenter;
-							break;
-						case "center":
-							mText.Attachment = AttachmentPoint.BottomCenter;
-							break;
-						case "right":
-							mText.Attachment = AttachmentPoint.BottomRight;
-							break;
-						case "left":
-							mText.Attachment = AttachmentPoint.BottomLeft;
-							break;
-						}
-						mText.Location = point3d5;
-						entity = mText;
-						break;
-					}
-					default:
-					{
-						switch (text)
-						{
-						case "hatch":
-							break;
-						default:
-							if (!(text == "insert"))
-							{
-								warning = "Unsupported entity type '" + text + "'.";
-								return null;
-							}
-							goto IL_0c74;
-						case "block_reference":
-							goto IL_0c74;
-						case "linear_dimension":
-							goto IL_0e3f;
-						}
-						List<object> list2 = AsList(GetObj(item, "points"));
-						if (list2.Count < 3)
-						{
-							double @double = GetDouble(item, "x", 0.0);
-							double double2 = GetDouble(item, "y", 0.0);
-							double double3 = GetDouble(item, "width", 0.0);
-							double double4 = GetDouble(item, "height", 0.0);
-							if (double3 > 0.0 && double4 > 0.0)
-							{
-								List<object> list3 = new List<object>();
-								list3.Add(new double[2] { @double, double2 });
-								list3.Add(new double[2]
-								{
-									@double + double3,
-									double2
-								});
-								list3.Add(new double[2]
-								{
-									@double + double3,
-									double2 + double4
-								});
-								list3.Add(new double[2]
-								{
-									@double,
-									double2 + double4
-								});
-								list2 = list3;
-							}
-						}
-						if (list2.Count < 3)
-						{
-							warning = "Skipped hatch without 'points' (>=3) or positive 'width'/'height'.";
-							return null;
-						}
-						Point2dCollection point2dCollection = new Point2dCollection();
-						DoubleCollection doubleCollection = new DoubleCollection();
-						foreach (object item3 in list2)
-						{
-							double[] array = ToDoublePair(item3);
-							if (array != null && array.Length >= 2)
-							{
-								point2dCollection.Add(new Point2d(array[0], array[1]));
-								doubleCollection.Add(0.0);
-							}
-						}
-						if (point2dCollection.Count < 3)
-						{
-							warning = "Skipped hatch with fewer than 3 valid vertices.";
-							return null;
-						}
-						if (point2dCollection[0].GetDistanceTo(point2dCollection[point2dCollection.Count - 1]) > 1E-06)
-						{
-							point2dCollection.Add(point2dCollection[0]);
-							doubleCollection.Add(0.0);
-						}
-						Hatch hatch = new Hatch();
-						hatch.SetDatabaseDefaults(db);
-						string text2 = GetStr(item, "pattern_name") ?? "ANSI31";
-						bool flag = string.Equals(text2, "SOLID", StringComparison.OrdinalIgnoreCase);
-						hatch.SetHatchPattern(HatchPatternType.PreDefined, text2);
-						if (!flag)
-						{
-							hatch.PatternScale = Math.Max(0.01, GetDouble(item, "pattern_scale", 1.0));
-						}
-						hatch.Associative = false;
-						hatch.AppendLoop(HatchLoopTypes.Default, point2dCollection, doubleCollection);
-						entity = hatch;
-						break;
-					}
-					case "dimension":
-					case "aligned_dimension":
-						goto IL_0e3f;
-						IL_0e3f:
-						point3d = GetPoint3d(item, "p1", Point3d.Origin);
-						point3d2 = GetPoint3d(item, "p2", new Point3d(100.0, 0.0, 0.0));
-						vector3d = point3d2 - point3d;
-						num2 = Math.Max(10.0, vector3d.Length);
-						vector3d2 = ((vector3d.Length > 1E-06) ? new Vector3d((0.0 - vector3d.Y) / vector3d.Length, vector3d.X / vector3d.Length, 0.0) : Vector3d.YAxis);
-						defPt = new Point3d((point3d.X + point3d2.X) / 2.0 + vector3d2.X * num2 * 0.25, (point3d.Y + point3d2.Y) / 2.0 + vector3d2.Y * num2 * 0.25, 0.0);
-						point3d3 = GetPoint3d(item, "dim_line_point", defPt);
-						dimensionText = GetStr(item, "text_override") ?? "";
-						if (text == "linear_dimension")
-						{
-							double rotation = GetDouble(item, "rotation_deg", 0.0) * Math.PI / 180.0;
-							RotatedDimension rotatedDimension = new RotatedDimension(rotation, point3d, point3d2, point3d3, dimensionText, db.Dimstyle);
-							rotatedDimension.SetDatabaseDefaults(db);
-							entity = rotatedDimension;
-						}
-						else
-						{
-							AlignedDimension alignedDimension = new AlignedDimension(point3d, point3d2, point3d3, dimensionText, db.Dimstyle);
-							alignedDimension.SetDatabaseDefaults(db);
-							entity = alignedDimension;
-						}
-						break;
-						IL_0c74:
-						str = GetStr(item, "block_name");
-						if (string.IsNullOrEmpty(str) || !bt.Has(str))
-						{
-							warning = "Block '" + (str ?? "") + "' does not exist in drawing. Use create_block first or check inspect_drawing.blocks.";
-							return null;
-						}
-						point3d5 = GetPoint3d(item, "position", Point3d.Origin);
-						blockReference = new BlockReference(point3d5, bt[str]);
-						doubleArray = GetDoubleArray(item, "scale");
-						if (doubleArray != null && doubleArray.Length >= 2)
-						{
-							double x = ((Math.Abs(doubleArray[0]) < 1E-06) ? 1.0 : doubleArray[0]);
-							double y = ((Math.Abs(doubleArray[1]) < 1E-06) ? 1.0 : doubleArray[1]);
-							double z = ((doubleArray.Length >= 3 && Math.Abs(doubleArray[2]) >= 1E-06) ? doubleArray[2] : 1.0);
-							blockReference.ScaleFactors = new Scale3d(x, y, z);
-						}
-						else
-						{
-							double? nullableDouble2 = GetNullableDouble(item, "scale");
-							if (nullableDouble2.HasValue && Math.Abs(nullableDouble2.Value) >= 1E-06)
-							{
-								blockReference.ScaleFactors = new Scale3d(nullableDouble2.Value);
-							}
-						}
-						blockReference.Rotation = GetDouble(item, "rotation_deg", 0.0) * Math.PI / 180.0;
-						entity = blockReference;
-						break;
-					}
-					break;
-				}
-				goto case "rect";
-			case "rect":
-			case "rectangle":
-			{
-				double double6 = GetDouble(item, "side", GetDouble(item, "size", GetDouble(item, "length", 500.0)));
-				double num7 = GetDouble(item, "width", double6);
-				double num3 = GetDouble(item, "height", GetDouble(item, "side", GetDouble(item, "size", num7)));
-				double[] doubleArray2 = GetDoubleArray(item, "p1");
-				double[] doubleArray3 = GetDoubleArray(item, "p2");
-				double[] doubleArray4 = GetDoubleArray(item, "center");
-				double num8;
-				double num9;
-				if (doubleArray2 != null && doubleArray2.Length >= 2 && doubleArray3 != null && doubleArray3.Length >= 2)
-				{
-					num8 = Math.Min(doubleArray2[0], doubleArray3[0]);
-					num9 = Math.Min(doubleArray2[1], doubleArray3[1]);
-					num7 = Math.Abs(doubleArray3[0] - doubleArray2[0]);
-					num3 = Math.Abs(doubleArray3[1] - doubleArray2[1]);
-				}
-				else if (doubleArray4 != null && doubleArray4.Length >= 2 && !item.ContainsKey("x") && !item.ContainsKey("y"))
-				{
-					num8 = doubleArray4[0] - num7 / 2.0;
-					num9 = doubleArray4[1] - num3 / 2.0;
-				}
-				else
-				{
-					num8 = GetDouble(item, "x", 0.0);
-					num9 = GetDouble(item, "y", 0.0);
-				}
-				Autodesk.AutoCAD.DatabaseServices.Polyline polyline = new Autodesk.AutoCAD.DatabaseServices.Polyline(4);
-				polyline.AddVertexAt(0, new Point2d(num8, num9), 0.0, 0.0, 0.0);
-				polyline.AddVertexAt(1, new Point2d(num8 + num7, num9), 0.0, 0.0, 0.0);
-				polyline.AddVertexAt(2, new Point2d(num8 + num7, num9 + num3), 0.0, 0.0, 0.0);
-				polyline.AddVertexAt(3, new Point2d(num8, num9 + num3), 0.0, 0.0, 0.0);
-				polyline.Closed = true;
-				double? nullableDouble = GetNullableDouble(item, "constant_width");
-				if (nullableDouble.HasValue && nullableDouble.Value >= 0.0)
-				{
-					polyline.ConstantWidth = nullableDouble.Value;
-				}
-				entity = polyline;
-				break;
-			}
-			}
-			if (entity != null)
-			{
-				entity.Layer = layerName;
-				int? num10 = GetNullableInt(item, "color_index") ?? defaultColor;
-				if (num10.HasValue)
-				{
-					entity.ColorIndex = ClampColor(num10.Value);
-				}
-			}
-			return entity;
-		}
+        private static Entity CreateSingleEntity(Database db, Transaction tr, BlockTable bt, Dictionary<string, object> item, string layerName, int? defaultColor, out string warning)
+        {
+            warning = null;
+            string text = (GetStr(item, "type") ?? "").Trim().ToLowerInvariant();
+            Entity entity = null;
+            switch (text)
+            {
+            case "circle":
+            {
+                Point3d point3d4 = GetPoint3d(item, "center", Point3d.Origin);
+                double? nullableDouble3 = GetNullableDouble(item, "radius");
+                double? nullableDouble4 = GetNullableDouble(item, "diameter");
+                double double5 = (nullableDouble3.HasValue ? nullableDouble3.Value : (nullableDouble4.HasValue ? (nullableDouble4.Value / 2.0) : 100.0));
+                if (double5 <= 1E-06)
+                {
+                    warning = "Skipped circle with non-positive radius.";
+                    return null;
+                }
+                entity = new Circle(point3d4, Vector3d.ZAxis, double5);
+                break;
+            }
+            case "line":
+            {
+                Point3d point3d = GetPoint3d(item, "start", Point3d.Origin);
+                Point3d point3d2 = GetPoint3d(item, "end", new Point3d(100.0, 0.0, 0.0));
+                entity = new Line(point3d, point3d2);
+                break;
+            }
+            default:
+                if (!(text == "square"))
+                {
+                    if (text == "polyline" || text == "polygon")
+                    {
+                        List<object> list = AsList(GetObj(item, "points"));
+                        if (list.Count < 2)
+                        {
+                            warning = "Skipped polyline with fewer than 2 points.";
+                            return null;
+                        }
+                        Autodesk.AutoCAD.DatabaseServices.Polyline polyline = new Autodesk.AutoCAD.DatabaseServices.Polyline(list.Count);
+                        int num = 0;
+                        foreach (object item2 in list)
+                        {
+                            double[] array = ToDoublePair(item2);
+                            if (array != null)
+                            {
+                                polyline.AddVertexAt(num++, new Point2d(array[0], array[1]), 0.0, 0.0, 0.0);
+                            }
+                        }
+                        if (polyline.NumberOfVertices < 2)
+                        {
+                            warning = "Skipped polyline with invalid coordinates.";
+                            return null;
+                        }
+                        polyline.Closed = GetBool(item, "closed", text == "polygon");
+                        double? nullableDouble = GetNullableDouble(item, "constant_width");
+                        if (nullableDouble.HasValue && nullableDouble.Value >= 0.0)
+                        {
+                            polyline.ConstantWidth = nullableDouble.Value;
+                        }
+                        entity = polyline;
+                        break;
+                    }
+                    Point3d point3d;
+                    Point3d point3d2;
+                    Vector3d vector3d;
+                    double num2;
+                    Vector3d vector3d2;
+                    Point3d defPt;
+                    Point3d point3d3;
+                    string dimensionText;
+                    string str;
+                    Point3d point3d5;
+                    BlockReference blockReference;
+                    double[] doubleArray;
+                    switch (text)
+                    {
+                    case "arc":
+                    {
+                        Point3d point3d4 = GetPoint3d(item, "center", Point3d.Origin);
+                        double double5 = GetDouble(item, "radius", 100.0);
+                        if (double5 <= 1E-06)
+                        {
+                            warning = "Skipped arc with non-positive radius.";
+                            return null;
+                        }
+                        double startAngle = GetDouble(item, "start_angle", 0.0) * Math.PI / 180.0;
+                        double endAngle = GetDouble(item, "end_angle", 180.0) * Math.PI / 180.0;
+                        entity = new Arc(point3d4, double5, startAngle, endAngle);
+                        break;
+                    }
+                    case "ellipse":
+                    {
+                        Point3d point3d4 = GetPoint3d(item, "center", Point3d.Origin);
+                        double num4 = Math.Max(0.001, GetDouble(item, "major_radius", GetDouble(item, "radius_x", 200.0)));
+                        double num5 = Math.Max(0.001, GetDouble(item, "minor_radius", GetDouble(item, "radius_y", 100.0)));
+                        double rotation = GetDouble(item, "rotation_deg", 0.0) * Math.PI / 180.0;
+                        if (num5 > num4)
+                        {
+                            double num6 = num4;
+                            num4 = num5;
+                            num5 = num6;
+                            rotation += Math.PI / 2.0;
+                        }
+                        Vector3d majorAxis = new Vector3d(num4 * Math.Cos(rotation), num4 * Math.Sin(rotation), 0.0);
+                        double radiusRatio = Math.Max(0.0001, Math.Min(1.0, num5 / num4));
+                        entity = new Ellipse(point3d4, Vector3d.ZAxis, majorAxis, radiusRatio, 0.0, Math.PI * 2.0);
+                        break;
+                    }
+                    case "text":
+                    {
+                        string text3 = GetStr(item, "text") ?? "";
+                        if (string.IsNullOrEmpty(text3))
+                        {
+                            warning = "Skipped empty text.";
+                            return null;
+                        }
+                        point3d5 = GetPoint3d(item, "position", Point3d.Origin);
+                        double num3 = Math.Max(0.001, GetDouble(item, "height", 25.0));
+                        double rotation = GetDouble(item, "rotation_deg", 0.0) * Math.PI / 180.0;
+                        bool flag2 = ContainsNonAscii(text3);
+                        bool @bool = GetBool(item, "force_dbtext", false);
+                        if (flag2 && !@bool)
+                        {
+                            MText mText = new MText();
+                            mText.SetDatabaseDefaults(db);
+                            mText.TextStyleId = EnsureUnicodeTextStyle(db, tr);
+                            mText.Contents = EscapeMTextPlain(text3);
+                            mText.TextHeight = num3;
+                            mText.Width = GetDouble(item, "width", 0.0);
+                            mText.Rotation = rotation;
+                            switch ((GetStr(item, "align") ?? "center").Trim().ToLowerInvariant())
+                            {
+                            case "middle_center":
+                                mText.Attachment = AttachmentPoint.MiddleCenter;
+                                break;
+                            case "right":
+                                mText.Attachment = AttachmentPoint.BottomRight;
+                                break;
+                            case "left":
+                                mText.Attachment = AttachmentPoint.BottomLeft;
+                                break;
+                            default:
+                                mText.Attachment = AttachmentPoint.BottomCenter;
+                                break;
+                            }
+                            mText.Location = point3d5;
+                            entity = mText;
+                        }
+                        else
+                        {
+                            DBText dBText = new DBText();
+                            dBText.SetDatabaseDefaults(db);
+                            dBText.TextStyleId = (flag2 ? EnsureUnicodeTextStyle(db, tr) : db.Textstyle);
+                            dBText.TextString = text3;
+                            dBText.Height = num3;
+                            dBText.Rotation = rotation;
+                            dBText.Position = point3d5;
+                            entity = dBText;
+                        }
+                        break;
+                    }
+                    case "mtext":
+                    {
+                        string text3 = GetStr(item, "text") ?? "";
+                        if (string.IsNullOrEmpty(text3))
+                        {
+                            warning = "Skipped empty mtext.";
+                            return null;
+                        }
+                        point3d5 = GetPoint3d(item, "position", Point3d.Origin);
+                        double num3 = Math.Max(0.001, GetDouble(item, "height", 25.0));
+                        MText mText = new MText();
+                        mText.SetDatabaseDefaults(db);
+                        if (ContainsNonAscii(text3))
+                        {
+                            mText.TextStyleId = EnsureUnicodeTextStyle(db, tr);
+                        }
+                        mText.Contents = text3;
+                        mText.TextHeight = num3;
+                        mText.Width = GetDouble(item, "width", 0.0);
+                        mText.Rotation = GetDouble(item, "rotation_deg", 0.0) * Math.PI / 180.0;
+                        switch ((GetStr(item, "align") ?? "").Trim().ToLowerInvariant())
+                        {
+                        case "middle_center":
+                            mText.Attachment = AttachmentPoint.MiddleCenter;
+                            break;
+                        case "center":
+                            mText.Attachment = AttachmentPoint.BottomCenter;
+                            break;
+                        case "right":
+                            mText.Attachment = AttachmentPoint.BottomRight;
+                            break;
+                        case "left":
+                            mText.Attachment = AttachmentPoint.BottomLeft;
+                            break;
+                        }
+                        mText.Location = point3d5;
+                        entity = mText;
+                        break;
+                    }
+                    default:
+                    {
+                        switch (text)
+                        {
+                        case "hatch":
+                            break;
+                        default:
+                            if (!(text == "insert"))
+                            {
+                                warning = "Unsupported entity type '" + text + "'.";
+                                return null;
+                            }
+                            goto IL_0c74;
+                        case "block_reference":
+                            goto IL_0c74;
+                        case "linear_dimension":
+                            goto IL_0e3f;
+                        }
+                        List<object> list2 = AsList(GetObj(item, "points"));
+                        if (list2.Count < 3)
+                        {
+                            double @double = GetDouble(item, "x", 0.0);
+                            double double2 = GetDouble(item, "y", 0.0);
+                            double double3 = GetDouble(item, "width", 0.0);
+                            double double4 = GetDouble(item, "height", 0.0);
+                            if (double3 > 0.0 && double4 > 0.0)
+                            {
+                                List<object> list3 = new List<object>();
+                                list3.Add(new double[2] { @double, double2 });
+                                list3.Add(new double[2]
+                                {
+                                    @double + double3,
+                                    double2
+                                });
+                                list3.Add(new double[2]
+                                {
+                                    @double + double3,
+                                    double2 + double4
+                                });
+                                list3.Add(new double[2]
+                                {
+                                    @double,
+                                    double2 + double4
+                                });
+                                list2 = list3;
+                            }
+                        }
+                        if (list2.Count < 3)
+                        {
+                            warning = "Skipped hatch without 'points' (>=3) or positive 'width'/'height'.";
+                            return null;
+                        }
+                        Point2dCollection point2dCollection = new Point2dCollection();
+                        DoubleCollection doubleCollection = new DoubleCollection();
+                        foreach (object item3 in list2)
+                        {
+                            double[] array = ToDoublePair(item3);
+                            if (array != null && array.Length >= 2)
+                            {
+                                point2dCollection.Add(new Point2d(array[0], array[1]));
+                                doubleCollection.Add(0.0);
+                            }
+                        }
+                        if (point2dCollection.Count < 3)
+                        {
+                            warning = "Skipped hatch with fewer than 3 valid vertices.";
+                            return null;
+                        }
+                        if (point2dCollection[0].GetDistanceTo(point2dCollection[point2dCollection.Count - 1]) > 1E-06)
+                        {
+                            point2dCollection.Add(point2dCollection[0]);
+                            doubleCollection.Add(0.0);
+                        }
+                        Hatch hatch = new Hatch();
+                        hatch.SetDatabaseDefaults(db);
+                        string text2 = GetStr(item, "pattern_name") ?? "ANSI31";
+                        bool flag = string.Equals(text2, "SOLID", StringComparison.OrdinalIgnoreCase);
+                        hatch.SetHatchPattern(HatchPatternType.PreDefined, text2);
+                        if (!flag)
+                        {
+                            hatch.PatternScale = Math.Max(0.01, GetDouble(item, "pattern_scale", 1.0));
+                        }
+                        hatch.Associative = false;
+                        hatch.AppendLoop(HatchLoopTypes.Default, point2dCollection, doubleCollection);
+                        entity = hatch;
+                        break;
+                    }
+                    case "dimension":
+                    case "aligned_dimension":
+                        goto IL_0e3f;
+                        IL_0e3f:
+                        point3d = GetPoint3d(item, "p1", Point3d.Origin);
+                        point3d2 = GetPoint3d(item, "p2", new Point3d(100.0, 0.0, 0.0));
+                        vector3d = point3d2 - point3d;
+                        num2 = Math.Max(10.0, vector3d.Length);
+                        vector3d2 = ((vector3d.Length > 1E-06) ? new Vector3d((0.0 - vector3d.Y) / vector3d.Length, vector3d.X / vector3d.Length, 0.0) : Vector3d.YAxis);
+                        defPt = new Point3d((point3d.X + point3d2.X) / 2.0 + vector3d2.X * num2 * 0.25, (point3d.Y + point3d2.Y) / 2.0 + vector3d2.Y * num2 * 0.25, 0.0);
+                        point3d3 = GetPoint3d(item, "dim_line_point", defPt);
+                        dimensionText = GetStr(item, "text_override") ?? "";
+                        if (text == "linear_dimension")
+                        {
+                            double rotation = GetDouble(item, "rotation_deg", 0.0) * Math.PI / 180.0;
+                            RotatedDimension rotatedDimension = new RotatedDimension(rotation, point3d, point3d2, point3d3, dimensionText, db.Dimstyle);
+                            rotatedDimension.SetDatabaseDefaults(db);
+                            entity = rotatedDimension;
+                        }
+                        else
+                        {
+                            AlignedDimension alignedDimension = new AlignedDimension(point3d, point3d2, point3d3, dimensionText, db.Dimstyle);
+                            alignedDimension.SetDatabaseDefaults(db);
+                            entity = alignedDimension;
+                        }
+                        break;
+                        IL_0c74:
+                        str = GetStr(item, "block_name");
+                        if (string.IsNullOrEmpty(str) || !bt.Has(str))
+                        {
+                            warning = "Block '" + (str ?? "") + "' does not exist in drawing. Use create_block first or check inspect_drawing.blocks.";
+                            return null;
+                        }
+                        point3d5 = GetPoint3d(item, "position", Point3d.Origin);
+                        blockReference = new BlockReference(point3d5, bt[str]);
+                        doubleArray = GetDoubleArray(item, "scale");
+                        if (doubleArray != null && doubleArray.Length >= 2)
+                        {
+                            double x = ((Math.Abs(doubleArray[0]) < 1E-06) ? 1.0 : doubleArray[0]);
+                            double y = ((Math.Abs(doubleArray[1]) < 1E-06) ? 1.0 : doubleArray[1]);
+                            double z = ((doubleArray.Length >= 3 && Math.Abs(doubleArray[2]) >= 1E-06) ? doubleArray[2] : 1.0);
+                            blockReference.ScaleFactors = new Scale3d(x, y, z);
+                        }
+                        else
+                        {
+                            double? nullableDouble2 = GetNullableDouble(item, "scale");
+                            if (nullableDouble2.HasValue && Math.Abs(nullableDouble2.Value) >= 1E-06)
+                            {
+                                blockReference.ScaleFactors = new Scale3d(nullableDouble2.Value);
+                            }
+                        }
+                        blockReference.Rotation = GetDouble(item, "rotation_deg", 0.0) * Math.PI / 180.0;
+                        entity = blockReference;
+                        break;
+                    }
+                    break;
+                }
+                goto case "rect";
+            case "rect":
+            case "rectangle":
+            {
+                double double6 = GetDouble(item, "side", GetDouble(item, "size", GetDouble(item, "length", 500.0)));
+                double num7 = GetDouble(item, "width", double6);
+                double num3 = GetDouble(item, "height", GetDouble(item, "side", GetDouble(item, "size", num7)));
+                double[] doubleArray2 = GetDoubleArray(item, "p1");
+                double[] doubleArray3 = GetDoubleArray(item, "p2");
+                double[] doubleArray4 = GetDoubleArray(item, "center");
+                double num8;
+                double num9;
+                if (doubleArray2 != null && doubleArray2.Length >= 2 && doubleArray3 != null && doubleArray3.Length >= 2)
+                {
+                    num8 = Math.Min(doubleArray2[0], doubleArray3[0]);
+                    num9 = Math.Min(doubleArray2[1], doubleArray3[1]);
+                    num7 = Math.Abs(doubleArray3[0] - doubleArray2[0]);
+                    num3 = Math.Abs(doubleArray3[1] - doubleArray2[1]);
+                }
+                else if (doubleArray4 != null && doubleArray4.Length >= 2 && !item.ContainsKey("x") && !item.ContainsKey("y"))
+                {
+                    num8 = doubleArray4[0] - num7 / 2.0;
+                    num9 = doubleArray4[1] - num3 / 2.0;
+                }
+                else
+                {
+                    num8 = GetDouble(item, "x", 0.0);
+                    num9 = GetDouble(item, "y", 0.0);
+                }
+                Autodesk.AutoCAD.DatabaseServices.Polyline polyline = new Autodesk.AutoCAD.DatabaseServices.Polyline(4);
+                polyline.AddVertexAt(0, new Point2d(num8, num9), 0.0, 0.0, 0.0);
+                polyline.AddVertexAt(1, new Point2d(num8 + num7, num9), 0.0, 0.0, 0.0);
+                polyline.AddVertexAt(2, new Point2d(num8 + num7, num9 + num3), 0.0, 0.0, 0.0);
+                polyline.AddVertexAt(3, new Point2d(num8, num9 + num3), 0.0, 0.0, 0.0);
+                polyline.Closed = true;
+                double? nullableDouble = GetNullableDouble(item, "constant_width");
+                if (nullableDouble.HasValue && nullableDouble.Value >= 0.0)
+                {
+                    polyline.ConstantWidth = nullableDouble.Value;
+                }
+                entity = polyline;
+                break;
+            }
+            }
+            if (entity != null)
+            {
+                entity.Layer = layerName;
+                int? num10 = GetNullableInt(item, "color_index") ?? defaultColor;
+                if (num10.HasValue)
+                {
+                    entity.ColorIndex = ClampColor(num10.Value);
+                }
+            }
+            return entity;
+        }
 
-		private static void FinalizeAppendedEntity(Database db, Entity ent, Dictionary<string, object> item)
-		{
-			DBText dBText = ent as DBText;
-			if (dBText != null)
-			{
-				string text = (GetStr(item, "align") ?? "center").Trim().ToLowerInvariant();
-				Point3d point3d = GetPoint3d(item, "position", dBText.Position);
-				if (text == "center" || text == "middle_center")
-				{
-					dBText.HorizontalMode = TextHorizontalMode.TextCenter;
-					dBText.VerticalMode = ((!(text == "middle_center")) ? TextVerticalMode.TextBottom : TextVerticalMode.TextVerticalMid);
-					dBText.AlignmentPoint = point3d;
-					dBText.AdjustAlignment(db);
-				}
-				else if (text == "right")
-				{
-					dBText.HorizontalMode = TextHorizontalMode.TextRight;
-					dBText.AlignmentPoint = point3d;
-					dBText.AdjustAlignment(db);
-				}
-				return;
-			}
-			Hatch hatch = ent as Hatch;
-			if (!(hatch != null))
-			{
-				return;
-			}
-			try
-			{
-				hatch.EvaluateHatch(true);
-			}
-			catch
-			{
-			}
-		}
+        private static void FinalizeAppendedEntity(Database db, Entity ent, Dictionary<string, object> item)
+        {
+            DBText dBText = ent as DBText;
+            if (dBText != null)
+            {
+                string text = (GetStr(item, "align") ?? "center").Trim().ToLowerInvariant();
+                Point3d point3d = GetPoint3d(item, "position", dBText.Position);
+                if (text == "center" || text == "middle_center")
+                {
+                    dBText.HorizontalMode = TextHorizontalMode.TextCenter;
+                    dBText.VerticalMode = ((!(text == "middle_center")) ? TextVerticalMode.TextBottom : TextVerticalMode.TextVerticalMid);
+                    dBText.AlignmentPoint = point3d;
+                    dBText.AdjustAlignment(db);
+                }
+                else if (text == "right")
+                {
+                    dBText.HorizontalMode = TextHorizontalMode.TextRight;
+                    dBText.AlignmentPoint = point3d;
+                    dBText.AdjustAlignment(db);
+                }
+                return;
+            }
+            Hatch hatch = ent as Hatch;
+            if (!(hatch != null))
+            {
+                return;
+            }
+            try
+            {
+                hatch.EvaluateHatch(true);
+            }
+            catch (System.Exception __swallowed129) { CadDiagnosticLog.Warn("CadToolExecutor:L13006", __swallowed129); }
+        }
 
-		private static Point3d GetEntityPositionHint(Entity ent)
-		{
-			if (ent is DBText)
-			{
-				return ((DBText)ent).Position;
-			}
-			if (ent is MText)
-			{
-				return ((MText)ent).Location;
-			}
-			if (ent is BlockReference)
-			{
-				return ((BlockReference)ent).Position;
-			}
-			try
-			{
-				Extents3d geometricExtents = ent.GeometricExtents;
-				return new Point3d((geometricExtents.MinPoint.X + geometricExtents.MaxPoint.X) / 2.0, (geometricExtents.MinPoint.Y + geometricExtents.MaxPoint.Y) / 2.0, 0.0);
-			}
-			catch
-			{
-				return Point3d.Origin;
-			}
-		}
+        private static Point3d GetEntityPositionHint(Entity ent)
+        {
+            if (ent is DBText)
+            {
+                return ((DBText)ent).Position;
+            }
+            if (ent is MText)
+            {
+                return ((MText)ent).Location;
+            }
+            if (ent is BlockReference)
+            {
+                return ((BlockReference)ent).Position;
+            }
+            try
+            {
+                Extents3d geometricExtents = ent.GeometricExtents;
+                return new Point3d((geometricExtents.MinPoint.X + geometricExtents.MaxPoint.X) / 2.0, (geometricExtents.MinPoint.Y + geometricExtents.MaxPoint.Y) / 2.0, 0.0);
+            }
+            catch
+            {
+                return Point3d.Origin;
+            }
+        }
 
-		private static void CloneAttributesIfBlock(Transaction tr, Entity src, Entity clone, Matrix3d disp, string resolvedLayer, int? colorIndex)
-		{
-			BlockReference blockReference = src as BlockReference;
-			BlockReference blockReference2 = clone as BlockReference;
-			if (blockReference == null || blockReference2 == null || blockReference.AttributeCollection == null || blockReference.AttributeCollection.Count == 0)
-			{
-				return;
-			}
-			foreach (ObjectId item in blockReference.AttributeCollection)
-			{
-				try
-				{
-					AttributeReference attributeReference = tr.GetObject(item, OpenMode.ForRead) as AttributeReference;
-					if (attributeReference == null)
-					{
-						continue;
-					}
-					AttributeReference attributeReference2 = attributeReference.Clone() as AttributeReference;
-					if (!(attributeReference2 == null))
-					{
-						if (disp != Matrix3d.Identity)
-						{
-							attributeReference2.TransformBy(disp);
-						}
-						if (!string.IsNullOrEmpty(resolvedLayer))
-						{
-							attributeReference2.Layer = resolvedLayer;
-						}
-						if (colorIndex.HasValue)
-						{
-							attributeReference2.ColorIndex = ClampColor(colorIndex.Value);
-						}
-						blockReference2.AttributeCollection.AppendAttribute(attributeReference2);
-						tr.AddNewlyCreatedDBObject(attributeReference2, true);
-					}
-				}
-				catch
-				{
-				}
-			}
-		}
+        private static void CloneAttributesIfBlock(Transaction tr, Entity src, Entity clone, Matrix3d disp, string resolvedLayer, int? colorIndex)
+        {
+            BlockReference blockReference = src as BlockReference;
+            BlockReference blockReference2 = clone as BlockReference;
+            if (blockReference == null || blockReference2 == null || blockReference.AttributeCollection == null || blockReference.AttributeCollection.Count == 0)
+            {
+                return;
+            }
+            foreach (ObjectId item in blockReference.AttributeCollection)
+            {
+                try
+                {
+                    AttributeReference attributeReference = tr.GetObject(item, OpenMode.ForRead) as AttributeReference;
+                    if (attributeReference == null)
+                    {
+                        continue;
+                    }
+                    AttributeReference attributeReference2 = attributeReference.Clone() as AttributeReference;
+                    if (!(attributeReference2 == null))
+                    {
+                        if (disp != Matrix3d.Identity)
+                        {
+                            attributeReference2.TransformBy(disp);
+                        }
+                        if (!string.IsNullOrEmpty(resolvedLayer))
+                        {
+                            attributeReference2.Layer = resolvedLayer;
+                        }
+                        if (colorIndex.HasValue)
+                        {
+                            attributeReference2.ColorIndex = ClampColor(colorIndex.Value);
+                        }
+                        blockReference2.AttributeCollection.AppendAttribute(attributeReference2);
+                        tr.AddNewlyCreatedDBObject(attributeReference2, true);
+                    }
+                }
+                catch (System.Exception __swallowed130) { CadDiagnosticLog.Warn("CadToolExecutor:L13072", __swallowed130); }
+            }
+        }
 
-		private static void AttachAttributesIfBlock(Transaction tr, BlockTable bt, BlockReference br, Dictionary<string, object> item)
-		{
-			if (br == null)
-			{
-				return;
-			}
-			Dictionary<string, object> dictionary = AsDict(GetObj(item, "attributes"));
-			if (dictionary == null || dictionary.Count == 0)
-			{
-				return;
-			}
-			BlockTableRecord blockTableRecord = tr.GetObject(br.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
-			if (blockTableRecord == null || !blockTableRecord.HasAttributeDefinitions)
-			{
-				return;
-			}
-			foreach (ObjectId item2 in blockTableRecord)
-			{
-				AttributeDefinition attributeDefinition = tr.GetObject(item2, OpenMode.ForRead) as AttributeDefinition;
-				if (!(attributeDefinition == null) && !attributeDefinition.Constant)
-				{
-					AttributeReference attributeReference = new AttributeReference();
-					attributeReference.SetAttributeFromBlock(attributeDefinition, br.BlockTransform);
-					object value;
-					if (dictionary.TryGetValue(attributeDefinition.Tag, out value) && value != null)
-					{
-						attributeReference.TextString = value.ToString();
-					}
-					br.AttributeCollection.AppendAttribute(attributeReference);
-					tr.AddNewlyCreatedDBObject(attributeReference, true);
-				}
-			}
-		}
+        private static void AttachAttributesIfBlock(Transaction tr, BlockTable bt, BlockReference br, Dictionary<string, object> item)
+        {
+            if (br == null)
+            {
+                return;
+            }
+            Dictionary<string, object> dictionary = AsDict(GetObj(item, "attributes"));
+            if (dictionary == null || dictionary.Count == 0)
+            {
+                return;
+            }
+            BlockTableRecord blockTableRecord = tr.GetObject(br.BlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
+            if (blockTableRecord == null || !blockTableRecord.HasAttributeDefinitions)
+            {
+                return;
+            }
+            foreach (ObjectId item2 in blockTableRecord)
+            {
+                AttributeDefinition attributeDefinition = tr.GetObject(item2, OpenMode.ForRead) as AttributeDefinition;
+                if (!(attributeDefinition == null) && !attributeDefinition.Constant)
+                {
+                    AttributeReference attributeReference = new AttributeReference();
+                    attributeReference.SetAttributeFromBlock(attributeDefinition, br.BlockTransform);
+                    object value;
+                    if (dictionary.TryGetValue(attributeDefinition.Tag, out value) && value != null)
+                    {
+                        attributeReference.TextString = value.ToString();
+                    }
+                    br.AttributeCollection.AppendAttribute(attributeReference);
+                    tr.AddNewlyCreatedDBObject(attributeReference, true);
+                }
+            }
+        }
 
-		private static void ApplyEntityEdits(Database db, Transaction tr, Entity ent, Dictionary<string, object> edits)
-		{
-			ApplyEntityEdits(db, tr, ent, edits, null);
-		}
+        private static void ApplyEntityEdits(Database db, Transaction tr, Entity ent, Dictionary<string, object> edits)
+        {
+            ApplyEntityEdits(db, tr, ent, edits, null);
+        }
 
-		private static void ApplyEntityEdits(Database db, Transaction tr, Entity ent, Dictionary<string, object> edits, ModifiedEntitySnapshot snap)
-		{
-			double[] doubleArray = GetDoubleArray(edits, "move");
-			if (doubleArray != null && doubleArray.Length >= 2)
-			{
-				double num = doubleArray[0];
-				double num2 = doubleArray[1];
-				double num3 = ((doubleArray.Length >= 3) ? doubleArray[2] : 0.0);
-				ent.TransformBy(Matrix3d.Displacement(new Vector3d(num, num2, num3)));
-				if (snap != null)
-				{
-					snap.InverseTransforms.Insert(0, Matrix3d.Displacement(new Vector3d(0.0 - num, 0.0 - num2, 0.0 - num3)));
-				}
-			}
-			else if (edits.ContainsKey("move_dx") || edits.ContainsKey("move_dy"))
-			{
-				double num = GetDouble(edits, "move_dx", 0.0);
-				double num2 = GetDouble(edits, "move_dy", 0.0);
-				ent.TransformBy(Matrix3d.Displacement(new Vector3d(num, num2, 0.0)));
-				if (snap != null)
-				{
-					snap.InverseTransforms.Insert(0, Matrix3d.Displacement(new Vector3d(0.0 - num, 0.0 - num2, 0.0)));
-				}
-			}
-			Dictionary<string, object> dictionary = AsDict(GetObj(edits, "rotate"));
-			if (dictionary != null)
-			{
-				Point3d point3d = GetPoint3d(dictionary, "origin", Point3d.Origin);
-				double num4 = GetDouble(dictionary, "angle_deg", 0.0) * Math.PI / 180.0;
-				ent.TransformBy(Matrix3d.Rotation(num4, Vector3d.ZAxis, point3d));
-				if (snap != null)
-				{
-					snap.InverseTransforms.Insert(0, Matrix3d.Rotation(0.0 - num4, Vector3d.ZAxis, point3d));
-				}
-			}
-			else if (edits.ContainsKey("rotation_deg") && ent is BlockReference)
-			{
-				((BlockReference)ent).Rotation = GetDouble(edits, "rotation_deg", 0.0) * Math.PI / 180.0;
-			}
-			Dictionary<string, object> dictionary2 = AsDict(GetObj(edits, "scale"));
-			if (dictionary2 != null)
-			{
-				Point3d point3d = GetPoint3d(dictionary2, "origin", Point3d.Origin);
-				double @double = GetDouble(dictionary2, "factor", 1.0);
-				if (Math.Abs(@double) > 1E-06)
-				{
-					ent.TransformBy(Matrix3d.Scaling(@double, point3d));
-					if (snap != null)
-					{
-						snap.InverseTransforms.Insert(0, Matrix3d.Scaling(1.0 / @double, point3d));
-					}
-				}
-			}
-			Dictionary<string, object> dictionary3 = AsDict(GetObj(edits, "mirror"));
-			if (dictionary3 != null)
-			{
-				Point3d point3d2 = GetPoint3d(dictionary3, "p1", Point3d.Origin);
-				Point3d point3d3 = GetPoint3d(dictionary3, "p2", new Point3d(0.0, 1.0, 0.0));
-				ent.TransformBy(Matrix3d.Mirroring(new Line3d(point3d2, point3d3)));
-				if (snap != null)
-				{
-					snap.InverseTransforms.Insert(0, Matrix3d.Mirroring(new Line3d(point3d2, point3d3)));
-				}
-			}
-			string str = GetStr(edits, "layer");
-			if (!string.IsNullOrEmpty(str))
-			{
-				ent.Layer = EnsureLayerSafe(db, tr, str, null, GetStr(edits, "linetype"));
-			}
-			int? nullableInt = GetNullableInt(edits, "color_index");
-			if (nullableInt.HasValue)
-			{
-				ent.ColorIndex = ClampColor(nullableInt.Value);
-			}
-			Circle circle = ent as Circle;
-			if (circle != null)
-			{
-				double? nullableDouble = GetNullableDouble(edits, "radius");
-				double? nullableDouble2 = GetNullableDouble(edits, "diameter");
-				if (nullableDouble.HasValue && nullableDouble.Value > 1E-06)
-				{
-					circle.Radius = nullableDouble.Value;
-				}
-				else if (nullableDouble2.HasValue && nullableDouble2.Value > 1E-06)
-				{
-					circle.Radius = nullableDouble2.Value / 2.0;
-				}
-				if (edits.ContainsKey("center"))
-				{
-					circle.Center = GetPoint3d(edits, "center", circle.Center);
-				}
-			}
-			Line line = ent as Line;
-			if (line != null)
-			{
-				if (edits.ContainsKey("start"))
-				{
-					line.StartPoint = GetPoint3d(edits, "start", line.StartPoint);
-				}
-				if (edits.ContainsKey("end"))
-				{
-					line.EndPoint = GetPoint3d(edits, "end", line.EndPoint);
-				}
-			}
-			DBText dBText = ent as DBText;
-			if (dBText != null)
-			{
-				string str2 = GetStr(edits, "text");
-				if (str2 != null)
-				{
-					dBText.TextString = str2;
-					if (ContainsNonAscii(str2))
-					{
-						dBText.TextStyleId = EnsureUnicodeTextStyle(db, tr);
-					}
-				}
-				double? nullableDouble3 = GetNullableDouble(edits, "height");
-				if (nullableDouble3.HasValue && nullableDouble3.Value > 1E-06)
-				{
-					dBText.Height = nullableDouble3.Value;
-				}
-			}
-			MText mText = ent as MText;
-			if (mText != null)
-			{
-				string str2 = GetStr(edits, "text");
-				if (str2 != null)
-				{
-					mText.Contents = str2;
-					if (ContainsNonAscii(str2))
-					{
-						mText.TextStyleId = EnsureUnicodeTextStyle(db, tr);
-					}
-				}
-				double? nullableDouble3 = GetNullableDouble(edits, "height");
-				if (nullableDouble3.HasValue && nullableDouble3.Value > 1E-06)
-				{
-					mText.TextHeight = nullableDouble3.Value;
-				}
-			}
-			Autodesk.AutoCAD.DatabaseServices.Polyline polyline = ent as Autodesk.AutoCAD.DatabaseServices.Polyline;
-			if (polyline != null && edits.ContainsKey("closed"))
-			{
-				polyline.Closed = GetBool(edits, "closed", polyline.Closed);
-			}
-		}
+        private static void ApplyEntityEdits(Database db, Transaction tr, Entity ent, Dictionary<string, object> edits, ModifiedEntitySnapshot snap)
+        {
+            double[] doubleArray = GetDoubleArray(edits, "move");
+            if (doubleArray != null && doubleArray.Length >= 2)
+            {
+                double num = doubleArray[0];
+                double num2 = doubleArray[1];
+                double num3 = ((doubleArray.Length >= 3) ? doubleArray[2] : 0.0);
+                ent.TransformBy(Matrix3d.Displacement(new Vector3d(num, num2, num3)));
+                if (snap != null)
+                {
+                    snap.InverseTransforms.Insert(0, Matrix3d.Displacement(new Vector3d(0.0 - num, 0.0 - num2, 0.0 - num3)));
+                }
+            }
+            else if (edits.ContainsKey("move_dx") || edits.ContainsKey("move_dy"))
+            {
+                double num = GetDouble(edits, "move_dx", 0.0);
+                double num2 = GetDouble(edits, "move_dy", 0.0);
+                ent.TransformBy(Matrix3d.Displacement(new Vector3d(num, num2, 0.0)));
+                if (snap != null)
+                {
+                    snap.InverseTransforms.Insert(0, Matrix3d.Displacement(new Vector3d(0.0 - num, 0.0 - num2, 0.0)));
+                }
+            }
+            Dictionary<string, object> dictionary = AsDict(GetObj(edits, "rotate"));
+            if (dictionary != null)
+            {
+                Point3d point3d = GetPoint3d(dictionary, "origin", Point3d.Origin);
+                double num4 = GetDouble(dictionary, "angle_deg", 0.0) * Math.PI / 180.0;
+                ent.TransformBy(Matrix3d.Rotation(num4, Vector3d.ZAxis, point3d));
+                if (snap != null)
+                {
+                    snap.InverseTransforms.Insert(0, Matrix3d.Rotation(0.0 - num4, Vector3d.ZAxis, point3d));
+                }
+            }
+            else if (edits.ContainsKey("rotation_deg") && ent is BlockReference)
+            {
+                ((BlockReference)ent).Rotation = GetDouble(edits, "rotation_deg", 0.0) * Math.PI / 180.0;
+            }
+            Dictionary<string, object> dictionary2 = AsDict(GetObj(edits, "scale"));
+            if (dictionary2 != null)
+            {
+                Point3d point3d = GetPoint3d(dictionary2, "origin", Point3d.Origin);
+                double @double = GetDouble(dictionary2, "factor", 1.0);
+                if (Math.Abs(@double) > 1E-06)
+                {
+                    ent.TransformBy(Matrix3d.Scaling(@double, point3d));
+                    if (snap != null)
+                    {
+                        snap.InverseTransforms.Insert(0, Matrix3d.Scaling(1.0 / @double, point3d));
+                    }
+                }
+            }
+            Dictionary<string, object> dictionary3 = AsDict(GetObj(edits, "mirror"));
+            if (dictionary3 != null)
+            {
+                Point3d point3d2 = GetPoint3d(dictionary3, "p1", Point3d.Origin);
+                Point3d point3d3 = GetPoint3d(dictionary3, "p2", new Point3d(0.0, 1.0, 0.0));
+                ent.TransformBy(Matrix3d.Mirroring(new Line3d(point3d2, point3d3)));
+                if (snap != null)
+                {
+                    snap.InverseTransforms.Insert(0, Matrix3d.Mirroring(new Line3d(point3d2, point3d3)));
+                }
+            }
+            string str = GetStr(edits, "layer");
+            if (!string.IsNullOrEmpty(str))
+            {
+                ent.Layer = EnsureLayerSafe(db, tr, str, null, GetStr(edits, "linetype"));
+            }
+            int? nullableInt = GetNullableInt(edits, "color_index");
+            if (nullableInt.HasValue)
+            {
+                ent.ColorIndex = ClampColor(nullableInt.Value);
+            }
+            Circle circle = ent as Circle;
+            if (circle != null)
+            {
+                double? nullableDouble = GetNullableDouble(edits, "radius");
+                double? nullableDouble2 = GetNullableDouble(edits, "diameter");
+                if (nullableDouble.HasValue && nullableDouble.Value > 1E-06)
+                {
+                    circle.Radius = nullableDouble.Value;
+                }
+                else if (nullableDouble2.HasValue && nullableDouble2.Value > 1E-06)
+                {
+                    circle.Radius = nullableDouble2.Value / 2.0;
+                }
+                if (edits.ContainsKey("center"))
+                {
+                    circle.Center = GetPoint3d(edits, "center", circle.Center);
+                }
+            }
+            Line line = ent as Line;
+            if (line != null)
+            {
+                if (edits.ContainsKey("start"))
+                {
+                    line.StartPoint = GetPoint3d(edits, "start", line.StartPoint);
+                }
+                if (edits.ContainsKey("end"))
+                {
+                    line.EndPoint = GetPoint3d(edits, "end", line.EndPoint);
+                }
+            }
+            DBText dBText = ent as DBText;
+            if (dBText != null)
+            {
+                string str2 = GetStr(edits, "text");
+                if (str2 != null)
+                {
+                    dBText.TextString = str2;
+                    if (ContainsNonAscii(str2))
+                    {
+                        dBText.TextStyleId = EnsureUnicodeTextStyle(db, tr);
+                    }
+                }
+                double? nullableDouble3 = GetNullableDouble(edits, "height");
+                if (nullableDouble3.HasValue && nullableDouble3.Value > 1E-06)
+                {
+                    dBText.Height = nullableDouble3.Value;
+                }
+            }
+            MText mText = ent as MText;
+            if (mText != null)
+            {
+                string str2 = GetStr(edits, "text");
+                if (str2 != null)
+                {
+                    mText.Contents = str2;
+                    if (ContainsNonAscii(str2))
+                    {
+                        mText.TextStyleId = EnsureUnicodeTextStyle(db, tr);
+                    }
+                }
+                double? nullableDouble3 = GetNullableDouble(edits, "height");
+                if (nullableDouble3.HasValue && nullableDouble3.Value > 1E-06)
+                {
+                    mText.TextHeight = nullableDouble3.Value;
+                }
+            }
+            Autodesk.AutoCAD.DatabaseServices.Polyline polyline = ent as Autodesk.AutoCAD.DatabaseServices.Polyline;
+            if (polyline != null && edits.ContainsKey("closed"))
+            {
+                polyline.Closed = GetBool(edits, "closed", polyline.Closed);
+            }
+        }
 
-		private static Dictionary<string, object> ComputeGroupStats(Database db, Transaction tr, List<string> handles, string layerName)
-		{
-			int num = 0;
-			double num2 = 0.0;
-			double num3 = 0.0;
-			Extents3d? extents3d = null;
-			HashSet<string> hashSet = new HashSet<string>(handles, StringComparer.OrdinalIgnoreCase);
-			BlockTableRecord blockTableRecord = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
-			foreach (ObjectId item in blockTableRecord)
-			{
-				Entity entity = tr.GetObject(item, OpenMode.ForRead) as Entity;
-				if (entity == null || (hashSet.Count > 0 && !hashSet.Contains(entity.Handle.ToString())) || (!string.IsNullOrEmpty(layerName) && !string.Equals(entity.Layer, layerName, StringComparison.OrdinalIgnoreCase)))
-				{
-					continue;
-				}
-				num++;
-				try
-				{
-					Extents3d geometricExtents = entity.GeometricExtents;
-					if (!extents3d.HasValue)
-					{
-						extents3d = geometricExtents;
-					}
-					else
-					{
-						Extents3d value = extents3d.Value;
-						value.AddExtents(geometricExtents);
-						extents3d = value;
-					}
-				}
-				catch
-				{
-				}
-				try
-				{
-					if (entity is Circle)
-					{
-						Circle circle = (Circle)entity;
-						num2 += circle.Area;
-						num3 += circle.Circumference;
-					}
-					else if (entity is Line)
-					{
-						num3 += ((Line)entity).Length;
-					}
-					else if (entity is Arc)
-					{
-						num3 += ((Arc)entity).Length;
-					}
-					else if (entity is Autodesk.AutoCAD.DatabaseServices.Polyline)
-					{
-						Autodesk.AutoCAD.DatabaseServices.Polyline polyline = (Autodesk.AutoCAD.DatabaseServices.Polyline)entity;
-						num3 += polyline.Length;
-						if (polyline.Closed)
-						{
-							num2 += Math.Abs(polyline.Area);
-						}
-					}
-					else if (entity is Ellipse)
-					{
-						num2 += Math.Abs(((Ellipse)entity).Area);
-					}
-					else if (entity is Hatch)
-					{
-						num2 += Math.Abs(((Hatch)entity).Area);
-					}
-				}
-				catch
-				{
-				}
-			}
-			Dictionary<string, object> dictionary = new Dictionary<string, object>();
-			dictionary.Add("entity_count", num);
-			dictionary.Add("total_area", Round(num2));
-			dictionary.Add("total_length", Round(num3));
-			Dictionary<string, object> dictionary2 = dictionary;
-			if (extents3d.HasValue)
-			{
-				dictionary2["width"] = Round(extents3d.Value.MaxPoint.X - extents3d.Value.MinPoint.X);
-				dictionary2["height"] = Round(extents3d.Value.MaxPoint.Y - extents3d.Value.MinPoint.Y);
-				dictionary2["min"] = Pt2(extents3d.Value.MinPoint.X, extents3d.Value.MinPoint.Y);
-				dictionary2["max"] = Pt2(extents3d.Value.MaxPoint.X, extents3d.Value.MaxPoint.Y);
-			}
-			return dictionary2;
-		}
+        private static Dictionary<string, object> ComputeGroupStats(Database db, Transaction tr, List<string> handles, string layerName)
+        {
+            int num = 0;
+            double num2 = 0.0;
+            double num3 = 0.0;
+            Extents3d? extents3d = null;
+            HashSet<string> hashSet = new HashSet<string>(handles, StringComparer.OrdinalIgnoreCase);
+            BlockTableRecord blockTableRecord = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+            foreach (ObjectId item in blockTableRecord)
+            {
+                Entity entity = tr.GetObject(item, OpenMode.ForRead) as Entity;
+                if (entity == null || (hashSet.Count > 0 && !hashSet.Contains(entity.Handle.ToString())) || (!string.IsNullOrEmpty(layerName) && !string.Equals(entity.Layer, layerName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+                num++;
+                try
+                {
+                    Extents3d geometricExtents = entity.GeometricExtents;
+                    if (!extents3d.HasValue)
+                    {
+                        extents3d = geometricExtents;
+                    }
+                    else
+                    {
+                        Extents3d value = extents3d.Value;
+                        value.AddExtents(geometricExtents);
+                        extents3d = value;
+                    }
+                }
+                catch (System.Exception __swallowed131) { CadDiagnosticLog.Warn("CadToolExecutor:L13294", __swallowed131); }
+                try
+                {
+                    if (entity is Circle)
+                    {
+                        Circle circle = (Circle)entity;
+                        num2 += circle.Area;
+                        num3 += circle.Circumference;
+                    }
+                    else if (entity is Line)
+                    {
+                        num3 += ((Line)entity).Length;
+                    }
+                    else if (entity is Arc)
+                    {
+                        num3 += ((Arc)entity).Length;
+                    }
+                    else if (entity is Autodesk.AutoCAD.DatabaseServices.Polyline)
+                    {
+                        Autodesk.AutoCAD.DatabaseServices.Polyline polyline = (Autodesk.AutoCAD.DatabaseServices.Polyline)entity;
+                        num3 += polyline.Length;
+                        if (polyline.Closed)
+                        {
+                            num2 += Math.Abs(polyline.Area);
+                        }
+                    }
+                    else if (entity is Ellipse)
+                    {
+                        num2 += Math.Abs(((Ellipse)entity).Area);
+                    }
+                    else if (entity is Hatch)
+                    {
+                        num2 += Math.Abs(((Hatch)entity).Area);
+                    }
+                }
+                catch (System.Exception __swallowed132) { CadDiagnosticLog.Warn("CadToolExecutor:L13331", __swallowed132); }
+            }
+            Dictionary<string, object> dictionary = new Dictionary<string, object>();
+            dictionary.Add("entity_count", num);
+            dictionary.Add("total_area", Round(num2));
+            dictionary.Add("total_length", Round(num3));
+            Dictionary<string, object> dictionary2 = dictionary;
+            if (extents3d.HasValue)
+            {
+                dictionary2["width"] = Round(extents3d.Value.MaxPoint.X - extents3d.Value.MinPoint.X);
+                dictionary2["height"] = Round(extents3d.Value.MaxPoint.Y - extents3d.Value.MinPoint.Y);
+                dictionary2["min"] = Pt2(extents3d.Value.MinPoint.X, extents3d.Value.MinPoint.Y);
+                dictionary2["max"] = Pt2(extents3d.Value.MaxPoint.X, extents3d.Value.MaxPoint.Y);
+            }
+            return dictionary2;
+        }
 
-		private static Dictionary<string, bool> BuildLayerHiddenMap(Database db, Transaction tr)
-		{
-			Dictionary<string, bool> dictionary = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-			LayerTable layerTable = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
-			foreach (ObjectId item in layerTable)
-			{
-				LayerTableRecord layerTableRecord = tr.GetObject(item, OpenMode.ForRead) as LayerTableRecord;
-				if (layerTableRecord != null)
-				{
-					dictionary[layerTableRecord.Name] = layerTableRecord.IsOff || layerTableRecord.IsFrozen;
-				}
-			}
-			return dictionary;
-		}
+        private static Dictionary<string, bool> BuildLayerHiddenMap(Database db, Transaction tr)
+        {
+            Dictionary<string, bool> dictionary = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            LayerTable layerTable = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+            foreach (ObjectId item in layerTable)
+            {
+                LayerTableRecord layerTableRecord = tr.GetObject(item, OpenMode.ForRead) as LayerTableRecord;
+                if (layerTableRecord != null)
+                {
+                    dictionary[layerTableRecord.Name] = layerTableRecord.IsOff || layerTableRecord.IsFrozen;
+                }
+            }
+            return dictionary;
+        }
 
-		private static bool IsEntityVisible(Entity ent, Dictionary<string, bool> layerHiddenFlags)
-		{
-			if (ent == null || !ent.Visible)
-			{
-				return false;
-			}
-			string key = ent.Layer ?? "0";
-			return layerHiddenFlags == null || !layerHiddenFlags.ContainsKey(key) || !layerHiddenFlags[key];
-		}
+        private static bool IsEntityVisible(Entity ent, Dictionary<string, bool> layerHiddenFlags)
+        {
+            if (ent == null || !ent.Visible)
+            {
+                return false;
+            }
+            string key = ent.Layer ?? "0";
+            return layerHiddenFlags == null || !layerHiddenFlags.ContainsKey(key) || !layerHiddenFlags[key];
+        }
 
-		private static List<KeyValuePair<string, ObjectId>> ResolveTargetSpaces(Database db, Transaction tr, string space)
-		{
-			List<KeyValuePair<string, ObjectId>> list = new List<KeyValuePair<string, ObjectId>>();
-			ObjectId blockModelSpaceId = SymbolUtilityServices.GetBlockModelSpaceId(db);
-			if (space == "model" || string.IsNullOrEmpty(space))
-			{
-				list.Add(new KeyValuePair<string, ObjectId>("Model", blockModelSpaceId));
-				return list;
-			}
-			if (space == "all")
-			{
-				list.Add(new KeyValuePair<string, ObjectId>("Model", blockModelSpaceId));
-			}
-			DBDictionary dBDictionary = (DBDictionary)tr.GetObject(db.LayoutDictionaryId, OpenMode.ForRead);
-			foreach (DBDictionaryEntry item in dBDictionary)
-			{
-				if (string.Equals(item.Key, "Model", StringComparison.OrdinalIgnoreCase))
-				{
-					continue;
-				}
-				try
-				{
-					Layout layout = tr.GetObject(item.Value, OpenMode.ForRead) as Layout;
-					if (layout != null && !layout.BlockTableRecordId.IsNull)
-					{
-						list.Add(new KeyValuePair<string, ObjectId>(item.Key, layout.BlockTableRecordId));
-					}
-				}
-				catch
-				{
-				}
-			}
-			if (list.Count == 0)
-			{
-				list.Add(new KeyValuePair<string, ObjectId>("Model", blockModelSpaceId));
-			}
-			return list;
-		}
+        private static List<KeyValuePair<string, ObjectId>> ResolveTargetSpaces(Database db, Transaction tr, string space)
+        {
+            List<KeyValuePair<string, ObjectId>> list = new List<KeyValuePair<string, ObjectId>>();
+            ObjectId blockModelSpaceId = SymbolUtilityServices.GetBlockModelSpaceId(db);
+            if (space == "model" || string.IsNullOrEmpty(space))
+            {
+                list.Add(new KeyValuePair<string, ObjectId>("Model", blockModelSpaceId));
+                return list;
+            }
+            if (space == "all")
+            {
+                list.Add(new KeyValuePair<string, ObjectId>("Model", blockModelSpaceId));
+            }
+            DBDictionary dBDictionary = (DBDictionary)tr.GetObject(db.LayoutDictionaryId, OpenMode.ForRead);
+            foreach (DBDictionaryEntry item in dBDictionary)
+            {
+                if (string.Equals(item.Key, "Model", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                try
+                {
+                    Layout layout = tr.GetObject(item.Value, OpenMode.ForRead) as Layout;
+                    if (layout != null && !layout.BlockTableRecordId.IsNull)
+                    {
+                        list.Add(new KeyValuePair<string, ObjectId>(item.Key, layout.BlockTableRecordId));
+                    }
+                }
+                catch (System.Exception __swallowed133) { CadDiagnosticLog.Warn("CadToolExecutor:L13403", __swallowed133); }
+            }
+            if (list.Count == 0)
+            {
+                list.Add(new KeyValuePair<string, ObjectId>("Model", blockModelSpaceId));
+            }
+            return list;
+        }
 
-		private static bool MatchesPatternOrSubstring(string value, string pattern)
-		{
-			if (string.IsNullOrEmpty(pattern))
-			{
-				return true;
-			}
-			string text = pattern.Trim();
-			if (text == "*" || text == "*.*")
-			{
-				return true;
-			}
-			string text2 = value ?? "";
-			if (text.IndexOf('*') >= 0 || text.IndexOf('?') >= 0)
-			{
-				string pattern2 = "^" + Regex.Escape(text).Replace("\\*", ".*").Replace("\\?", ".") + "$";
-				return Regex.IsMatch(text2, pattern2, RegexOptions.IgnoreCase);
-			}
-			return text2.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
-		}
+        private static bool MatchesPatternOrSubstring(string value, string pattern)
+        {
+            if (string.IsNullOrEmpty(pattern))
+            {
+                return true;
+            }
+            string text = pattern.Trim();
+            if (text == "*" || text == "*.*")
+            {
+                return true;
+            }
+            string text2 = value ?? "";
+            if (text.IndexOf('*') >= 0 || text.IndexOf('?') >= 0)
+            {
+                string pattern2 = "^" + Regex.Escape(text).Replace("\\*", ".*").Replace("\\?", ".") + "$";
+                return Regex.IsMatch(text2, pattern2, RegexOptions.IgnoreCase);
+            }
+            return text2.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
 
-		private static bool EntityMatchesFilters(Transaction tr, Entity ent, HashSet<string> selectedSet, bool selectedOnly, HashSet<string> handleFilter, string layerFilter, string typeFilter, string blockFilter, string textFilter, double[] bbox, bool excludeAnonymous, bool excludeSystem, bool visibleOnly, bool entVisible)
-		{
-			if (visibleOnly && !entVisible)
-			{
-				return false;
-			}
-			string item = ent.Handle.ToString();
-			if (selectedOnly && (selectedSet == null || !selectedSet.Contains(item)))
-			{
-				return false;
-			}
-			if (handleFilter != null && handleFilter.Count > 0 && !handleFilter.Contains(item))
-			{
-				return false;
-			}
-			if (!string.IsNullOrEmpty(layerFilter) && layerFilter.Trim() != "*" && !MatchesPatternOrSubstring(ent.Layer ?? "", layerFilter))
-			{
-				return false;
-			}
-			if (!string.IsNullOrEmpty(typeFilter) && typeFilter.Trim() != "*" && !MatchesPatternOrSubstring(ent.GetType().Name, typeFilter))
-			{
-				return false;
-			}
-			if (excludeSystem && string.IsNullOrEmpty(layerFilter) && IsLegendOrHighlightLayer(ent.Layer))
-			{
-				return false;
-			}
-			BlockReference blockReference = ent as BlockReference;
-			if (blockReference != null)
-			{
-				string text = ResolveBlockName(tr, blockReference);
-				if (excludeAnonymous && IsAnonymousBlockName(text))
-				{
-					return false;
-				}
-				if (excludeSystem && (IsSystemBlockName(text) || string.Equals(ent.Layer, "ASHADE", StringComparison.OrdinalIgnoreCase)))
-				{
-					return false;
-				}
-				if (!string.IsNullOrEmpty(blockFilter) && !MatchesPatternOrSubstring(text, blockFilter))
-				{
-					return false;
-				}
-			}
-			else if (!string.IsNullOrEmpty(blockFilter))
-			{
-				return false;
-			}
-			if (!string.IsNullOrEmpty(textFilter))
-			{
-				string text2 = ExtractEntityText(tr, ent);
-				if (string.IsNullOrEmpty(text2) || text2.IndexOf(textFilter, StringComparison.OrdinalIgnoreCase) < 0)
-				{
-					return false;
-				}
-			}
-			if (bbox != null && bbox.Length >= 4)
-			{
-				try
-				{
-					Extents3d geometricExtents = ent.GeometricExtents;
-					if (!IsFiniteBounds(geometricExtents))
-					{
-						return false;
-					}
-					if (geometricExtents.MaxPoint.X < bbox[0] || geometricExtents.MinPoint.X > bbox[2] || geometricExtents.MaxPoint.Y < bbox[1] || geometricExtents.MinPoint.Y > bbox[3])
-					{
-						return false;
-					}
-				}
-				catch
-				{
-					return false;
-				}
-			}
-			return true;
-		}
+        private static bool EntityMatchesFilters(Transaction tr, Entity ent, HashSet<string> selectedSet, bool selectedOnly, HashSet<string> handleFilter, string layerFilter, string typeFilter, string blockFilter, string textFilter, double[] bbox, bool excludeAnonymous, bool excludeSystem, bool visibleOnly, bool entVisible)
+        {
+            if (visibleOnly && !entVisible)
+            {
+                return false;
+            }
+            string item = ent.Handle.ToString();
+            if (selectedOnly && (selectedSet == null || !selectedSet.Contains(item)))
+            {
+                return false;
+            }
+            if (handleFilter != null && handleFilter.Count > 0 && !handleFilter.Contains(item))
+            {
+                return false;
+            }
+            if (!string.IsNullOrEmpty(layerFilter) && layerFilter.Trim() != "*" && !MatchesPatternOrSubstring(ent.Layer ?? "", layerFilter))
+            {
+                return false;
+            }
+            if (!string.IsNullOrEmpty(typeFilter) && typeFilter.Trim() != "*" && !MatchesPatternOrSubstring(ent.GetType().Name, typeFilter))
+            {
+                return false;
+            }
+            if (excludeSystem && string.IsNullOrEmpty(layerFilter) && IsLegendOrHighlightLayer(ent.Layer))
+            {
+                return false;
+            }
+            BlockReference blockReference = ent as BlockReference;
+            if (blockReference != null)
+            {
+                string text = ResolveBlockName(tr, blockReference);
+                if (excludeAnonymous && IsAnonymousBlockName(text))
+                {
+                    return false;
+                }
+                if (excludeSystem && (IsSystemBlockName(text) || string.Equals(ent.Layer, "ASHADE", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return false;
+                }
+                if (!string.IsNullOrEmpty(blockFilter) && !MatchesPatternOrSubstring(text, blockFilter))
+                {
+                    return false;
+                }
+            }
+            else if (!string.IsNullOrEmpty(blockFilter))
+            {
+                return false;
+            }
+            if (!string.IsNullOrEmpty(textFilter))
+            {
+                string text2 = ExtractEntityText(tr, ent);
+                if (string.IsNullOrEmpty(text2) || text2.IndexOf(textFilter, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    return false;
+                }
+            }
+            if (bbox != null && bbox.Length >= 4)
+            {
+                try
+                {
+                    Extents3d geometricExtents = ent.GeometricExtents;
+                    if (!IsFiniteBounds(geometricExtents))
+                    {
+                        return false;
+                    }
+                    if (geometricExtents.MaxPoint.X < bbox[0] || geometricExtents.MinPoint.X > bbox[2] || geometricExtents.MaxPoint.Y < bbox[1] || geometricExtents.MinPoint.Y > bbox[3])
+                    {
+                        return false;
+                    }
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
 
-		private static Autodesk.AutoCAD.DatabaseServices.Polyline CreateFramePolyline(Extents3d ext, string layerName, short colorIndex)
-		{
-			Autodesk.AutoCAD.DatabaseServices.Polyline polyline = new Autodesk.AutoCAD.DatabaseServices.Polyline(4);
-			polyline.AddVertexAt(0, new Point2d(ext.MinPoint.X, ext.MinPoint.Y), 0.0, 0.0, 0.0);
-			polyline.AddVertexAt(1, new Point2d(ext.MaxPoint.X, ext.MinPoint.Y), 0.0, 0.0, 0.0);
-			polyline.AddVertexAt(2, new Point2d(ext.MaxPoint.X, ext.MaxPoint.Y), 0.0, 0.0, 0.0);
-			polyline.AddVertexAt(3, new Point2d(ext.MinPoint.X, ext.MaxPoint.Y), 0.0, 0.0, 0.0);
-			polyline.Closed = true;
-			polyline.Layer = layerName;
-			polyline.ColorIndex = colorIndex;
-			return polyline;
-		}
+        private static Autodesk.AutoCAD.DatabaseServices.Polyline CreateFramePolyline(Extents3d ext, string layerName, short colorIndex)
+        {
+            Autodesk.AutoCAD.DatabaseServices.Polyline polyline = new Autodesk.AutoCAD.DatabaseServices.Polyline(4);
+            polyline.AddVertexAt(0, new Point2d(ext.MinPoint.X, ext.MinPoint.Y), 0.0, 0.0, 0.0);
+            polyline.AddVertexAt(1, new Point2d(ext.MaxPoint.X, ext.MinPoint.Y), 0.0, 0.0, 0.0);
+            polyline.AddVertexAt(2, new Point2d(ext.MaxPoint.X, ext.MaxPoint.Y), 0.0, 0.0, 0.0);
+            polyline.AddVertexAt(3, new Point2d(ext.MinPoint.X, ext.MaxPoint.Y), 0.0, 0.0, 0.0);
+            polyline.Closed = true;
+            polyline.Layer = layerName;
+            polyline.ColorIndex = colorIndex;
+            return polyline;
+        }
 
-		private static Dictionary<string, object> SerializeEntity(Transaction tr, Entity ent, HashSet<string> selectedSet, bool entVisible)
-		{
-			string text = ent.Handle.ToString();
-			Dictionary<string, object> dictionary = new Dictionary<string, object>();
-			dictionary["handle"] = text;
-			dictionary["type"] = ent.GetType().Name;
-			dictionary["layer"] = ent.Layer ?? "0";
-			dictionary["color_index"] = ent.ColorIndex;
-			dictionary["visible"] = entVisible;
-			if (selectedSet != null && selectedSet.Contains(text))
-			{
-				dictionary["selected"] = true;
-			}
-			try
-			{
-				Extents3d geometricExtents = ent.GeometricExtents;
-				if (IsFiniteBounds(geometricExtents))
-				{
-					dictionary["bounds"] = new double[4]
-					{
-						Round(geometricExtents.MinPoint.X),
-						Round(geometricExtents.MinPoint.Y),
-						Round(geometricExtents.MaxPoint.X),
-						Round(geometricExtents.MaxPoint.Y)
-					};
-					dictionary["center"] = Pt2((geometricExtents.MinPoint.X + geometricExtents.MaxPoint.X) * 0.5, (geometricExtents.MinPoint.Y + geometricExtents.MaxPoint.Y) * 0.5);
-				}
-			}
-			catch
-			{
-			}
-			if (ent is Line)
-			{
-				Line line = (Line)ent;
-				dictionary["start"] = Pt2(line.StartPoint.X, line.StartPoint.Y);
-				dictionary["end"] = Pt2(line.EndPoint.X, line.EndPoint.Y);
-				dictionary["length"] = Round(line.Length);
-				dictionary["angle_deg"] = Round(line.Angle * 180.0 / Math.PI);
-			}
-			else if (ent is Circle)
-			{
-				Circle circle = (Circle)ent;
-				dictionary["center"] = Pt2(circle.Center.X, circle.Center.Y);
-				dictionary["radius"] = Round(circle.Radius);
-				dictionary["diameter"] = Round(circle.Diameter);
-				try
-				{
-					dictionary["area"] = Round(circle.Area);
-				}
-				catch
-				{
-				}
-			}
-			else if (ent is Arc)
-			{
-				Arc arc = (Arc)ent;
-				dictionary["center"] = Pt2(arc.Center.X, arc.Center.Y);
-				dictionary["radius"] = Round(arc.Radius);
-				dictionary["start_angle_deg"] = Round(arc.StartAngle * 180.0 / Math.PI);
-				dictionary["end_angle_deg"] = Round(arc.EndAngle * 180.0 / Math.PI);
-				try
-				{
-					dictionary["length"] = Round(arc.Length);
-				}
-				catch
-				{
-				}
-			}
-			else if (ent is Autodesk.AutoCAD.DatabaseServices.Polyline)
-			{
-				Autodesk.AutoCAD.DatabaseServices.Polyline polyline = (Autodesk.AutoCAD.DatabaseServices.Polyline)ent;
-				dictionary["closed"] = polyline.Closed;
-				dictionary["vertex_count"] = polyline.NumberOfVertices;
-				List<object> list = new List<object>();
-				int num = Math.Min(32, polyline.NumberOfVertices);
-				for (int i = 0; i < num; i++)
-				{
-					Point2d point2dAt = polyline.GetPoint2dAt(i);
-					list.Add(Pt2(point2dAt.X, point2dAt.Y));
-				}
-				dictionary["points"] = list;
-				try
-				{
-					dictionary["length"] = Round(polyline.Length);
-				}
-				catch
-				{
-				}
-				if (polyline.Closed)
-				{
-					try
-					{
-						dictionary["area"] = Round(Math.Abs(polyline.Area));
-					}
-					catch
-					{
-					}
-				}
-			}
-			else if (ent is Ellipse)
-			{
-				Ellipse ellipse = (Ellipse)ent;
-				dictionary["center"] = Pt2(ellipse.Center.X, ellipse.Center.Y);
-				dictionary["major_radius"] = Round(ellipse.MajorRadius);
-				dictionary["minor_radius"] = Round(ellipse.MinorRadius);
-				try
-				{
-					dictionary["area"] = Round(Math.Abs(ellipse.Area));
-				}
-				catch
-				{
-				}
-			}
-			else if (ent is DBText)
-			{
-				DBText dBText = (DBText)ent;
-				dictionary["position"] = Pt2(dBText.Position.X, dBText.Position.Y);
-				dictionary["text"] = dBText.TextString ?? "";
-				dictionary["height"] = Round(dBText.Height);
-			}
-			else if (ent is MText)
-			{
-				MText mText = (MText)ent;
-				dictionary["position"] = Pt2(mText.Location.X, mText.Location.Y);
-				dictionary["text"] = mText.Text ?? "";
-				dictionary["height"] = Round(mText.TextHeight);
-			}
-			else if (ent is BlockReference)
-			{
-				BlockReference blockReference = (BlockReference)ent;
-				object obj7 = (dictionary["block_name"] = ResolveBlockName(tr, blockReference));
-				string blockName = (string)obj7;
-				if (IsAnonymousBlockName(blockName))
-				{
-					dictionary["is_anonymous"] = true;
-				}
-				if (IsSystemBlockName(blockName) || string.Equals(ent.Layer, "ASHADE", StringComparison.OrdinalIgnoreCase))
-				{
-					dictionary["is_system"] = true;
-				}
-				dictionary["position"] = Pt2(blockReference.Position.X, blockReference.Position.Y);
-				dictionary["rotation_deg"] = Round(blockReference.Rotation * 180.0 / Math.PI);
-				dictionary["scale"] = new double[3]
-				{
-					Round(blockReference.ScaleFactors.X),
-					Round(blockReference.ScaleFactors.Y),
-					Round(blockReference.ScaleFactors.Z)
-				};
-				List<object> list2 = new List<object>();
-				foreach (ObjectId item in blockReference.AttributeCollection)
-				{
-					try
-					{
-						AttributeReference attributeReference = tr.GetObject(item, OpenMode.ForRead) as AttributeReference;
-						if (attributeReference != null)
-						{
-							list2.Add(new Dictionary<string, object>
-							{
-								{ "tag", attributeReference.Tag },
-								{
-									"text",
-									attributeReference.TextString ?? ""
-								}
-							});
-						}
-					}
-					catch
-					{
-					}
-				}
-				if (list2.Count > 0)
-				{
-					dictionary["attributes"] = list2;
-				}
-			}
-			else if (ent is Dimension)
-			{
-				Dimension dimension = (Dimension)ent;
-				dictionary["dimension_text"] = dimension.DimensionText ?? "";
-				try
-				{
-					dictionary["measurement"] = Round(dimension.Measurement);
-				}
-				catch
-				{
-				}
-			}
-			else if (ent is Hatch)
-			{
-				Hatch hatch = (Hatch)ent;
-				dictionary["pattern_name"] = hatch.PatternName ?? "";
-				try
-				{
-					dictionary["area"] = Round(Math.Abs(hatch.Area));
-				}
-				catch
-				{
-				}
-			}
-			return dictionary;
-		}
+        private static Dictionary<string, object> SerializeEntity(Transaction tr, Entity ent, HashSet<string> selectedSet, bool entVisible)
+        {
+            string text = ent.Handle.ToString();
+            Dictionary<string, object> dictionary = new Dictionary<string, object>();
+            dictionary["handle"] = text;
+            dictionary["type"] = ent.GetType().Name;
+            dictionary["layer"] = ent.Layer ?? "0";
+            dictionary["color_index"] = ent.ColorIndex;
+            dictionary["visible"] = entVisible;
+            if (selectedSet != null && selectedSet.Contains(text))
+            {
+                dictionary["selected"] = true;
+            }
+            try
+            {
+                Extents3d geometricExtents = ent.GeometricExtents;
+                if (IsFiniteBounds(geometricExtents))
+                {
+                    dictionary["bounds"] = new double[4]
+                    {
+                        Round(geometricExtents.MinPoint.X),
+                        Round(geometricExtents.MinPoint.Y),
+                        Round(geometricExtents.MaxPoint.X),
+                        Round(geometricExtents.MaxPoint.Y)
+                    };
+                    dictionary["center"] = Pt2((geometricExtents.MinPoint.X + geometricExtents.MaxPoint.X) * 0.5, (geometricExtents.MinPoint.Y + geometricExtents.MaxPoint.Y) * 0.5);
+                }
+            }
+            catch (System.Exception __swallowed134) { CadDiagnosticLog.Warn("CadToolExecutor:L13553", __swallowed134); }
+            if (ent is Line)
+            {
+                Line line = (Line)ent;
+                dictionary["start"] = Pt2(line.StartPoint.X, line.StartPoint.Y);
+                dictionary["end"] = Pt2(line.EndPoint.X, line.EndPoint.Y);
+                dictionary["length"] = Round(line.Length);
+                dictionary["angle_deg"] = Round(line.Angle * 180.0 / Math.PI);
+            }
+            else if (ent is Circle)
+            {
+                Circle circle = (Circle)ent;
+                dictionary["center"] = Pt2(circle.Center.X, circle.Center.Y);
+                dictionary["radius"] = Round(circle.Radius);
+                dictionary["diameter"] = Round(circle.Diameter);
+                try
+                {
+                    dictionary["area"] = Round(circle.Area);
+                }
+                catch (System.Exception __swallowed135) { CadDiagnosticLog.Warn("CadToolExecutor:L13574", __swallowed135); }
+            }
+            else if (ent is Arc)
+            {
+                Arc arc = (Arc)ent;
+                dictionary["center"] = Pt2(arc.Center.X, arc.Center.Y);
+                dictionary["radius"] = Round(arc.Radius);
+                dictionary["start_angle_deg"] = Round(arc.StartAngle * 180.0 / Math.PI);
+                dictionary["end_angle_deg"] = Round(arc.EndAngle * 180.0 / Math.PI);
+                try
+                {
+                    dictionary["length"] = Round(arc.Length);
+                }
+                catch (System.Exception __swallowed136) { CadDiagnosticLog.Warn("CadToolExecutor:L13589", __swallowed136); }
+            }
+            else if (ent is Autodesk.AutoCAD.DatabaseServices.Polyline)
+            {
+                Autodesk.AutoCAD.DatabaseServices.Polyline polyline = (Autodesk.AutoCAD.DatabaseServices.Polyline)ent;
+                dictionary["closed"] = polyline.Closed;
+                dictionary["vertex_count"] = polyline.NumberOfVertices;
+                List<object> list = new List<object>();
+                int num = Math.Min(32, polyline.NumberOfVertices);
+                for (int i = 0; i < num; i++)
+                {
+                    Point2d point2dAt = polyline.GetPoint2dAt(i);
+                    list.Add(Pt2(point2dAt.X, point2dAt.Y));
+                }
+                dictionary["points"] = list;
+                try
+                {
+                    dictionary["length"] = Round(polyline.Length);
+                }
+                catch (System.Exception __swallowed137) { CadDiagnosticLog.Warn("CadToolExecutor:L13610", __swallowed137); }
+                if (polyline.Closed)
+                {
+                    try
+                    {
+                        dictionary["area"] = Round(Math.Abs(polyline.Area));
+                    }
+                    catch (System.Exception __swallowed138) { CadDiagnosticLog.Warn("CadToolExecutor:L13619", __swallowed138); }
+                }
+            }
+            else if (ent is Ellipse)
+            {
+                Ellipse ellipse = (Ellipse)ent;
+                dictionary["center"] = Pt2(ellipse.Center.X, ellipse.Center.Y);
+                dictionary["major_radius"] = Round(ellipse.MajorRadius);
+                dictionary["minor_radius"] = Round(ellipse.MinorRadius);
+                try
+                {
+                    dictionary["area"] = Round(Math.Abs(ellipse.Area));
+                }
+                catch (System.Exception __swallowed139) { CadDiagnosticLog.Warn("CadToolExecutor:L13634", __swallowed139); }
+            }
+            else if (ent is DBText)
+            {
+                DBText dBText = (DBText)ent;
+                dictionary["position"] = Pt2(dBText.Position.X, dBText.Position.Y);
+                dictionary["text"] = dBText.TextString ?? "";
+                dictionary["height"] = Round(dBText.Height);
+            }
+            else if (ent is MText)
+            {
+                MText mText = (MText)ent;
+                dictionary["position"] = Pt2(mText.Location.X, mText.Location.Y);
+                dictionary["text"] = mText.Text ?? "";
+                dictionary["height"] = Round(mText.TextHeight);
+            }
+            else if (ent is BlockReference)
+            {
+                BlockReference blockReference = (BlockReference)ent;
+                object obj7 = (dictionary["block_name"] = ResolveBlockName(tr, blockReference));
+                string blockName = (string)obj7;
+                if (IsAnonymousBlockName(blockName))
+                {
+                    dictionary["is_anonymous"] = true;
+                }
+                if (IsSystemBlockName(blockName) || string.Equals(ent.Layer, "ASHADE", StringComparison.OrdinalIgnoreCase))
+                {
+                    dictionary["is_system"] = true;
+                }
+                dictionary["position"] = Pt2(blockReference.Position.X, blockReference.Position.Y);
+                dictionary["rotation_deg"] = Round(blockReference.Rotation * 180.0 / Math.PI);
+                dictionary["scale"] = new double[3]
+                {
+                    Round(blockReference.ScaleFactors.X),
+                    Round(blockReference.ScaleFactors.Y),
+                    Round(blockReference.ScaleFactors.Z)
+                };
+                List<object> list2 = new List<object>();
+                foreach (ObjectId item in blockReference.AttributeCollection)
+                {
+                    try
+                    {
+                        AttributeReference attributeReference = tr.GetObject(item, OpenMode.ForRead) as AttributeReference;
+                        if (attributeReference != null)
+                        {
+                            list2.Add(new Dictionary<string, object>
+                            {
+                                { "tag", attributeReference.Tag },
+                                {
+                                    "text",
+                                    attributeReference.TextString ?? ""
+                                }
+                            });
+                        }
+                    }
+                    catch (System.Exception __swallowed140) { CadDiagnosticLog.Warn("CadToolExecutor:L13691", __swallowed140); }
+                }
+                if (list2.Count > 0)
+                {
+                    dictionary["attributes"] = list2;
+                }
+            }
+            else if (ent is Dimension)
+            {
+                Dimension dimension = (Dimension)ent;
+                dictionary["dimension_text"] = dimension.DimensionText ?? "";
+                try
+                {
+                    dictionary["measurement"] = Round(dimension.Measurement);
+                }
+                catch (System.Exception __swallowed141) { CadDiagnosticLog.Warn("CadToolExecutor:L13708", __swallowed141); }
+            }
+            else if (ent is Hatch)
+            {
+                Hatch hatch = (Hatch)ent;
+                dictionary["pattern_name"] = hatch.PatternName ?? "";
+                try
+                {
+                    dictionary["area"] = Round(Math.Abs(hatch.Area));
+                }
+                catch (System.Exception __swallowed142) { CadDiagnosticLog.Warn("CadToolExecutor:L13720", __swallowed142); }
+            }
+            return dictionary;
+        }
 
-		private static string ResolveBlockName(Transaction tr, BlockReference br)
-		{
-			string name = br.Name;
-			try
-			{
-				if (br.IsDynamicBlock && !br.DynamicBlockTableRecord.IsNull)
-				{
-					BlockTableRecord blockTableRecord = tr.GetObject(br.DynamicBlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
-					if (blockTableRecord != null)
-					{
-						name = blockTableRecord.Name;
-					}
-				}
-			}
-			catch
-			{
-			}
-			return name ?? "";
-		}
+        private static string ResolveBlockName(Transaction tr, BlockReference br)
+        {
+            string name = br.Name;
+            try
+            {
+                if (br.IsDynamicBlock && !br.DynamicBlockTableRecord.IsNull)
+                {
+                    BlockTableRecord blockTableRecord = tr.GetObject(br.DynamicBlockTableRecord, OpenMode.ForRead) as BlockTableRecord;
+                    if (blockTableRecord != null)
+                    {
+                        name = blockTableRecord.Name;
+                    }
+                }
+            }
+            catch (System.Exception __swallowed143) { CadDiagnosticLog.Warn("CadToolExecutor:L13741", __swallowed143); }
+            return name ?? "";
+        }
 
-		private static string ExtractEntityText(Transaction tr, Entity ent)
-		{
-			if (ent is DBText)
-			{
-				return ((DBText)ent).TextString ?? "";
-			}
-			if (ent is MText)
-			{
-				return ((MText)ent).Text ?? "";
-			}
-			if (ent is Dimension)
-			{
-				return ((Dimension)ent).DimensionText ?? "";
-			}
-			if (ent is BlockReference)
-			{
-				BlockReference blockReference = (BlockReference)ent;
-				StringBuilder stringBuilder = new StringBuilder();
-				foreach (ObjectId item in blockReference.AttributeCollection)
-				{
-					try
-					{
-						AttributeReference attributeReference = tr.GetObject(item, OpenMode.ForRead) as AttributeReference;
-						if (attributeReference != null && !string.IsNullOrEmpty(attributeReference.TextString))
-						{
-							stringBuilder.Append(attributeReference.TextString).Append(" ");
-						}
-					}
-					catch
-					{
-					}
-				}
-				return stringBuilder.ToString();
-			}
-			return "";
-		}
+        private static string ExtractEntityText(Transaction tr, Entity ent)
+        {
+            if (ent is DBText)
+            {
+                return ((DBText)ent).TextString ?? "";
+            }
+            if (ent is MText)
+            {
+                return ((MText)ent).Text ?? "";
+            }
+            if (ent is Dimension)
+            {
+                return ((Dimension)ent).DimensionText ?? "";
+            }
+            if (ent is BlockReference)
+            {
+                BlockReference blockReference = (BlockReference)ent;
+                StringBuilder stringBuilder = new StringBuilder();
+                foreach (ObjectId item in blockReference.AttributeCollection)
+                {
+                    try
+                    {
+                        AttributeReference attributeReference = tr.GetObject(item, OpenMode.ForRead) as AttributeReference;
+                        if (attributeReference != null && !string.IsNullOrEmpty(attributeReference.TextString))
+                        {
+                            stringBuilder.Append(attributeReference.TextString).Append(" ");
+                        }
+                    }
+                    catch (System.Exception __swallowed144) { CadDiagnosticLog.Warn("CadToolExecutor:L13775", __swallowed144); }
+                }
+                return stringBuilder.ToString();
+            }
+            return "";
+        }
 
-		internal static List<string> GetSelectedHandleStrings(Document doc)
-		{
-			List<string> list = new List<string>();
-			if (doc == null) return list;
-			try
-			{
-				using (DocumentLock docLock = doc.LockDocument())
-				{
-					PromptSelectionResult promptSelectionResult = doc.Editor.SelectImplied();
-					if (promptSelectionResult != null && promptSelectionResult.Status == PromptStatus.OK && promptSelectionResult.Value != null)
-					{
-						using (Transaction transaction = doc.Database.TransactionManager.StartTransaction())
-						{
-							foreach (SelectedObject item in promptSelectionResult.Value)
-							{
-								if (item != null && !item.ObjectId.IsNull && !item.ObjectId.IsErased)
-								{
-									DBObject @object = transaction.GetObject(item.ObjectId, OpenMode.ForRead);
-									if (@object != null && !@object.IsErased)
-									{
-										list.Add(@object.Handle.ToString());
-									}
-								}
-							}
-							transaction.Commit();
-						}
-					}
-				}
-			}
-			catch
-			{
-			}
-			return list;
-		}
+        internal static List<string> GetSelectedHandleStrings(Document doc)
+        {
+            List<string> list = new List<string>();
+            if (doc == null) return list;
+            try
+            {
+                using (DocumentLock docLock = doc.LockDocument())
+                {
+                    PromptSelectionResult promptSelectionResult = doc.Editor.SelectImplied();
+                    if (promptSelectionResult != null && promptSelectionResult.Status == PromptStatus.OK && promptSelectionResult.Value != null)
+                    {
+                        using (Transaction transaction = doc.Database.TransactionManager.StartTransaction())
+                        {
+                            foreach (SelectedObject item in promptSelectionResult.Value)
+                            {
+                                if (item != null && !item.ObjectId.IsNull && !item.ObjectId.IsErased)
+                                {
+                                    DBObject @object = transaction.GetObject(item.ObjectId, OpenMode.ForRead);
+                                    if (@object != null && !@object.IsErased)
+                                    {
+                                        list.Add(@object.Handle.ToString());
+                                    }
+                                }
+                            }
+                            transaction.Commit();
+                        }
+                    }
+                }
+            }
+            catch (System.Exception __swallowed145) { CadDiagnosticLog.Warn("CadToolExecutor:L13813", __swallowed145); }
+            return list;
+        }
 
-		private static ObjectId ResolveHandle(Database db, string handleStr)
-		{
-			if (string.IsNullOrWhiteSpace(handleStr))
-			{
-				return ObjectId.Null;
-			}
-			try
-			{
-				string text = handleStr.Trim();
-				if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-				{
-					text = text.Substring(2);
-				}
-				long value = Convert.ToInt64(text, 16);
-				Handle objHandle = new Handle(value);
-				return db.GetObjectId(false, objHandle, 0);
-			}
-			catch
-			{
-				return ObjectId.Null;
-			}
-		}
+        private static ObjectId ResolveHandle(Database db, string handleStr)
+        {
+            if (string.IsNullOrWhiteSpace(handleStr))
+            {
+                return ObjectId.Null;
+            }
+            try
+            {
+                string text = handleStr.Trim();
+                if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                {
+                    text = text.Substring(2);
+                }
+                long value = Convert.ToInt64(text, 16);
+                Handle objHandle = new Handle(value);
+                return db.GetObjectId(false, objHandle, 0);
+            }
+            catch
+            {
+                return ObjectId.Null;
+            }
+        }
 
-		private static Dictionary<string, object> GetUnitsInfo(Database db)
-		{
-			UnitsValue insunits = db.Insunits;
-			double v = 10.0;
-			double v2 = 1000.0;
-			switch (insunits)
-			{
-			case UnitsValue.Centimeters:
-				v = 1.0;
-				v2 = 100.0;
-				break;
-			case UnitsValue.Meters:
-				v = 0.01;
-				v2 = 1.0;
-				break;
-			case UnitsValue.Inches:
-				v = 0.39370078740157477;
-				v2 = 39.37007874015748;
-				break;
-			case UnitsValue.Feet:
-				v = 25.0 / 762.0;
-				v2 = 3.2808398950131235;
-				break;
-			}
-			Dictionary<string, object> dictionary = new Dictionary<string, object>();
-			dictionary.Add("code", (int)insunits);
-			dictionary.Add("name", insunits.ToString());
-			dictionary.Add("units_per_cm", Round(v));
-			dictionary.Add("units_per_m", Round(v2));
-			return dictionary;
-		}
+        private static Dictionary<string, object> GetUnitsInfo(Database db)
+        {
+            UnitsValue insunits = db.Insunits;
+            double v = 10.0;
+            double v2 = 1000.0;
+            switch (insunits)
+            {
+            case UnitsValue.Centimeters:
+                v = 1.0;
+                v2 = 100.0;
+                break;
+            case UnitsValue.Meters:
+                v = 0.01;
+                v2 = 1.0;
+                break;
+            case UnitsValue.Inches:
+                v = 0.39370078740157477;
+                v2 = 39.37007874015748;
+                break;
+            case UnitsValue.Feet:
+                v = 25.0 / 762.0;
+                v2 = 3.2808398950131235;
+                break;
+            }
+            Dictionary<string, object> dictionary = new Dictionary<string, object>();
+            dictionary.Add("code", (int)insunits);
+            dictionary.Add("name", insunits.ToString());
+            dictionary.Add("units_per_cm", Round(v));
+            dictionary.Add("units_per_m", Round(v2));
+            return dictionary;
+        }
 
-		private static short ClampColor(int c)
-		{
-			if (c < 0)
-			{
-				return 256;
-			}
-			if (c > 256)
-			{
-				return 256;
-			}
-			return (short)c;
-		}
+        private static short ClampColor(int c)
+        {
+            if (c < 0)
+            {
+                return 256;
+            }
+            if (c > 256)
+            {
+                return 256;
+            }
+            return (short)c;
+        }
 
-		private static double Round(double v)
-		{
-			if (double.IsNaN(v) || double.IsInfinity(v))
-			{
-				return 0.0;
-			}
-			return Math.Round(v, 4);
-		}
+        private static double Round(double v)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v))
+            {
+                return 0.0;
+            }
+            return Math.Round(v, 4);
+        }
 
-		private static double[] Pt2(double x, double y)
-		{
-			return new double[2]
-			{
-				Round(x),
-				Round(y)
-			};
-		}
+        private static double[] Pt2(double x, double y)
+        {
+            return new double[2]
+            {
+                Round(x),
+                Round(y)
+            };
+        }
 
-		private static object GetObj(Dictionary<string, object> d, string key)
-		{
-			if (d == null)
-			{
-				return null;
-			}
-			object value;
-			return d.TryGetValue(key, out value) ? value : null;
-		}
+        private static object GetObj(Dictionary<string, object> d, string key)
+        {
+            if (d == null)
+            {
+                return null;
+            }
+            object value;
+            return d.TryGetValue(key, out value) ? value : null;
+        }
 
-		private static string GetStr(Dictionary<string, object> d, string key)
-		{
-			object obj = GetObj(d, key);
-			return (obj != null) ? obj.ToString() : null;
-		}
+        private static string GetStr(Dictionary<string, object> d, string key)
+        {
+            object obj = GetObj(d, key);
+            return (obj != null) ? obj.ToString() : null;
+        }
 
-		private static bool GetBool(Dictionary<string, object> d, string key, bool defVal)
-		{
-			object obj = GetObj(d, key);
-			if (obj == null)
-			{
-				return defVal;
-			}
-			if (obj is bool)
-			{
-				return (bool)obj;
-			}
-			bool result;
-			if (bool.TryParse(obj.ToString(), out result))
-			{
-				return result;
-			}
-			return defVal;
-		}
+        private static bool GetBool(Dictionary<string, object> d, string key, bool defVal)
+        {
+            object obj = GetObj(d, key);
+            if (obj == null)
+            {
+                return defVal;
+            }
+            if (obj is bool)
+            {
+                return (bool)obj;
+            }
+            bool result;
+            if (bool.TryParse(obj.ToString(), out result))
+            {
+                return result;
+            }
+            return defVal;
+        }
 
-		private static bool? GetNullableBool(Dictionary<string, object> d, string key)
-		{
-			object obj = GetObj(d, key);
-			if (obj == null)
-			{
-				return null;
-			}
-			if (obj is bool)
-			{
-				return (bool)obj;
-			}
-			bool result;
-			if (bool.TryParse(obj.ToString(), out result))
-			{
-				return result;
-			}
-			return null;
-		}
+        private static bool? GetNullableBool(Dictionary<string, object> d, string key)
+        {
+            object obj = GetObj(d, key);
+            if (obj == null)
+            {
+                return null;
+            }
+            if (obj is bool)
+            {
+                return (bool)obj;
+            }
+            bool result;
+            if (bool.TryParse(obj.ToString(), out result))
+            {
+                return result;
+            }
+            return null;
+        }
 
-		private static int GetInt(Dictionary<string, object> d, string key, int defVal)
-		{
-			int? nullableInt = GetNullableInt(d, key);
-			return nullableInt.HasValue ? nullableInt.Value : defVal;
-		}
+        private static int GetInt(Dictionary<string, object> d, string key, int defVal)
+        {
+            int? nullableInt = GetNullableInt(d, key);
+            return nullableInt.HasValue ? nullableInt.Value : defVal;
+        }
 
-		private static int? GetNullableInt(Dictionary<string, object> d, string key)
-		{
-			object obj = GetObj(d, key);
-			if (obj == null)
-			{
-				return null;
-			}
-			try
-			{
-				return Convert.ToInt32(obj, CultureInfo.InvariantCulture);
-			}
-			catch
-			{
-				return null;
-			}
-		}
+        private static int? GetNullableInt(Dictionary<string, object> d, string key)
+        {
+            object obj = GetObj(d, key);
+            if (obj == null)
+            {
+                return null;
+            }
+            try
+            {
+                return Convert.ToInt32(obj, CultureInfo.InvariantCulture);
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
-		private static double GetDouble(Dictionary<string, object> d, string key, double defVal)
-		{
-			double? nullableDouble = GetNullableDouble(d, key);
-			return nullableDouble.HasValue ? nullableDouble.Value : defVal;
-		}
+        private static double GetDouble(Dictionary<string, object> d, string key, double defVal)
+        {
+            double? nullableDouble = GetNullableDouble(d, key);
+            return nullableDouble.HasValue ? nullableDouble.Value : defVal;
+        }
 
-		private static double? GetNullableDouble(Dictionary<string, object> d, string key)
-		{
-			object obj = GetObj(d, key);
-			if (obj == null)
-			{
-				return null;
-			}
-			try
-			{
-				return Convert.ToDouble(obj, CultureInfo.InvariantCulture);
-			}
-			catch
-			{
-				return null;
-			}
-		}
+        private static double? GetNullableDouble(Dictionary<string, object> d, string key)
+        {
+            object obj = GetObj(d, key);
+            if (obj == null)
+            {
+                return null;
+            }
+            try
+            {
+                return Convert.ToDouble(obj, CultureInfo.InvariantCulture);
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
-		private static Dictionary<string, object> AsDict(object o)
-		{
-			return o as Dictionary<string, object>;
-		}
+        private static Dictionary<string, object> AsDict(object o)
+        {
+            return o as Dictionary<string, object>;
+        }
 
-		private static List<object> AsList(object o)
-		{
-			List<object> list = new List<object>();
-			if (o == null || o is string)
-			{
-				return list;
-			}
-			IEnumerable enumerable = o as IEnumerable;
-			if (enumerable != null)
-			{
-				foreach (object item in enumerable)
-				{
-					list.Add(item);
-				}
-			}
-			return list;
-		}
+        private static List<object> AsList(object o)
+        {
+            List<object> list = new List<object>();
+            if (o == null || o is string)
+            {
+                return list;
+            }
+            IEnumerable enumerable = o as IEnumerable;
+            if (enumerable != null)
+            {
+                foreach (object item in enumerable)
+                {
+                    list.Add(item);
+                }
+            }
+            return list;
+        }
 
-		private static List<string> GetStringList(Dictionary<string, object> d, string key)
-		{
-			List<string> list = new List<string>();
-			foreach (object item in AsList(GetObj(d, key)))
-			{
-				if (item != null)
-				{
-					string text = item.ToString().Trim();
-					if (text.Length > 0)
-					{
-						list.Add(text);
-					}
-				}
-			}
-			return list;
-		}
+        private static List<string> GetStringList(Dictionary<string, object> d, string key)
+        {
+            List<string> list = new List<string>();
+            foreach (object item in AsList(GetObj(d, key)))
+            {
+                if (item != null)
+                {
+                    string text = item.ToString().Trim();
+                    if (text.Length > 0)
+                    {
+                        list.Add(text);
+                    }
+                }
+            }
+            return list;
+        }
 
-		private static HashSet<string> GetStringSet(Dictionary<string, object> d, string key)
-		{
-			return new HashSet<string>(GetStringList(d, key), StringComparer.OrdinalIgnoreCase);
-		}
+        private static HashSet<string> GetStringSet(Dictionary<string, object> d, string key)
+        {
+            return new HashSet<string>(GetStringList(d, key), StringComparer.OrdinalIgnoreCase);
+        }
 
-		private static double[] GetDoubleArray(Dictionary<string, object> d, string key)
-		{
-			return ToDoublePair(GetObj(d, key));
-		}
+        private static double[] GetDoubleArray(Dictionary<string, object> d, string key)
+        {
+            return ToDoublePair(GetObj(d, key));
+        }
 
-		private static double[] ToDoublePair(object o)
-		{
-			List<object> list = AsList(o);
-			if (list.Count == 0)
-			{
-				return null;
-			}
-			double[] array = new double[list.Count];
-			for (int i = 0; i < list.Count; i++)
-			{
-				try
-				{
-					array[i] = Convert.ToDouble(list[i], CultureInfo.InvariantCulture);
-				}
-				catch
-				{
-					array[i] = 0.0;
-				}
-			}
-			return array;
-		}
+        private static double[] ToDoublePair(object o)
+        {
+            List<object> list = AsList(o);
+            if (list.Count == 0)
+            {
+                return null;
+            }
+            double[] array = new double[list.Count];
+            for (int i = 0; i < list.Count; i++)
+            {
+                try
+                {
+                    array[i] = Convert.ToDouble(list[i], CultureInfo.InvariantCulture);
+                }
+                catch
+                {
+                    array[i] = 0.0;
+                }
+            }
+            return array;
+        }
 
-		private static Point3d GetPoint3d(Dictionary<string, object> d, string key, Point3d defPt)
-		{
-			double[] array = ToDoublePair(GetObj(d, key));
-			if (array == null || array.Length < 2)
-			{
-				return defPt;
-			}
-			return new Point3d(array[0], array[1], (array.Length >= 3) ? array[2] : 0.0);
-		}
+        private static Point3d GetPoint3d(Dictionary<string, object> d, string key, Point3d defPt)
+        {
+            double[] array = ToDoublePair(GetObj(d, key));
+            if (array == null || array.Length < 2)
+            {
+                return defPt;
+            }
+            return new Point3d(array[0], array[1], (array.Length >= 3) ? array[2] : 0.0);
+        }
     }
 }

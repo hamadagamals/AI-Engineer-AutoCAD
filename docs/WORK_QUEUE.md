@@ -21,21 +21,21 @@ The master vision, operational principles, and multi-LLM/installer requirements 
 
 The owner requested a commercial, in-product AutoCAD/Revit chat with selectable AI providers,
 reviewed drawing actions, and single-active-device email licensing. The proposed architecture
-and staged delivery are in `docs/COMMERCIAL_PRODUCT_BLUEPRINT_AR.md`. The 2026-11-04 C0 audit
-in `docs/COMMERCIAL_C0_AUDIT_2026-11-04_AR.md` is **not** an acceptance claim: the transfer
-copy has 747 passing tests but 39 failures and 8 errors after excluding one collection blocker.
-Complete these independently before C1/provider/licensing implementation:
+and staged delivery are in `docs/COMMERCIAL_PRODUCT_BLUEPRINT_AR.md`.
 
-1. Reconcile the 17 package-manifest hash differences against the real source history, and
-   establish a reproducible Git/build baseline without overwriting later Revit work.
-2. Separate portable unit fixtures from live-project evidence tests; never invent missing
-   Revit/AutoCAD artifacts to satisfy a test.
-3. Resolve the orphan `ProjectConfigError` import, the absent setup-script test expectation,
-   and the API registered-command count 33/34 against documented intended behavior.
-4. Pass the remaining AutoCAD/Operator and Revit live acceptance gates in this queue on
-   Scratch copies, then rerun general tests and clean multi-PC restore/build acceptance.
-5. Only then start C1 typed common context and C2/C3 provider/UI work; keep all existing
-   preview, consent, transaction, backup, and recovery boundaries.
+Resolved in Phases 1–8.2:
+- Git baseline established on `main`, `package_manifest.json` synchronized, `ProjectConfigError` /
+  `test_api.py` / `revit-school` skip-guards reconciled (`pytest` green), `.NET 8` support added
+  for AutoCAD 2025+, `SETUP-AI-ENGINEER.ps1` upgraded to Win32 DPAPI + dynamic `.bundle` staging,
+  cloud egress / destructive-mutation gates & `audit_log.jsonl` enforced in Direct AutoCAD/Revit
+  plugins, and GitHub Actions CI (`.github/workflows/ci.yml`) added.
+
+Remaining commercial milestones before public sale (C4–C7):
+1. Implement C4 commercial licensing & single-active-device email lease service.
+2. Build C5 code-signed Windows Installer (WiX/MSI or InnoSetup) and verify on two clean PCs
+   across AutoCAD 2021–2026 and Revit 2024–2026.
+3. Complete remaining live AutoCAD/Operator and Revit Scratch acceptance checks below and write
+   a commercial supported-feature matrix with legal/engineering review (C7).
 
 ## Active — AutoCAD beta release preparation
 

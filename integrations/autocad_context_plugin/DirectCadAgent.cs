@@ -7,11 +7,10 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Autodesk.AutoCAD.ApplicationServices;
 
@@ -56,21 +55,72 @@ namespace AIEngineer.AutoCAD
         private const string DpapiPrefix = "dpapi:";
         private static readonly byte[] DpapiEntropy = Encoding.UTF8.GetBytes("AI-Engineer.AutoCAD.DirectAiConfig.v1");
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DATA_BLOB
+        {
+            public int cbData;
+            public IntPtr pbData;
+        }
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CryptProtectData(
+            ref DATA_BLOB pDataIn,
+            string szDataDescr,
+            ref DATA_BLOB pOptionalEntropy,
+            IntPtr pvReserved,
+            IntPtr pPromptStruct,
+            int dwFlags,
+            out DATA_BLOB pDataOut);
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CryptUnprotectData(
+            ref DATA_BLOB pDataIn,
+            IntPtr ppszDataDescr,
+            ref DATA_BLOB pOptionalEntropy,
+            IntPtr pvReserved,
+            IntPtr pPromptStruct,
+            int dwFlags,
+            out DATA_BLOB pDataOut);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr LocalFree(IntPtr hMem);
+
         private static string ProtectSecret(string plain)
         {
             string trimmed = (plain ?? "").Trim();
             if (string.IsNullOrEmpty(trimmed)) return "";
+            byte[] plainBytes = Encoding.UTF8.GetBytes(trimmed);
+            DATA_BLOB inBlob = new DATA_BLOB();
+            DATA_BLOB entBlob = new DATA_BLOB();
+            DATA_BLOB outBlob = new DATA_BLOB();
             try
             {
-                byte[] plainBytes = Encoding.UTF8.GetBytes(trimmed);
-                byte[] encBytes = ProtectedData.Protect(plainBytes, DpapiEntropy, DataProtectionScope.CurrentUser);
+                inBlob.cbData = plainBytes.Length;
+                inBlob.pbData = Marshal.AllocHGlobal(plainBytes.Length);
+                Marshal.Copy(plainBytes, 0, inBlob.pbData, plainBytes.Length);
+
+                entBlob.cbData = DpapiEntropy.Length;
+                entBlob.pbData = Marshal.AllocHGlobal(DpapiEntropy.Length);
+                Marshal.Copy(DpapiEntropy, 0, entBlob.pbData, DpapiEntropy.Length);
+
+                if (!CryptProtectData(ref inBlob, null, ref entBlob, IntPtr.Zero, IntPtr.Zero, 0, out outBlob))
+                    return "";
+
+                byte[] encBytes = new byte[outBlob.cbData];
+                Marshal.Copy(outBlob.pbData, encBytes, 0, outBlob.cbData);
                 return DpapiPrefix + Convert.ToBase64String(encBytes);
             }
-            catch
+            catch (Exception ex)
             {
-                // If DPAPI is unavailable in a non-interactive environment, do not crash;
-                // callers still have env-var fallback.
+                CadDiagnosticLog.Warn("DirectAiConfig.ProtectSecret", ex);
                 return "";
+            }
+            finally
+            {
+                Array.Clear(plainBytes, 0, plainBytes.Length);
+                if (inBlob.pbData != IntPtr.Zero) Marshal.FreeHGlobal(inBlob.pbData);
+                if (entBlob.pbData != IntPtr.Zero) Marshal.FreeHGlobal(entBlob.pbData);
+                if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
             }
         }
 
@@ -81,15 +131,39 @@ namespace AIEngineer.AutoCAD
             if (string.IsNullOrEmpty(trimmed)) return "";
             if (trimmed.StartsWith(DpapiPrefix, StringComparison.Ordinal))
             {
+                DATA_BLOB inBlob = new DATA_BLOB();
+                DATA_BLOB entBlob = new DATA_BLOB();
+                DATA_BLOB outBlob = new DATA_BLOB();
                 try
                 {
                     byte[] encBytes = Convert.FromBase64String(trimmed.Substring(DpapiPrefix.Length));
-                    byte[] plainBytes = ProtectedData.Unprotect(encBytes, DpapiEntropy, DataProtectionScope.CurrentUser);
-                    return Encoding.UTF8.GetString(plainBytes).Trim();
+                    inBlob.cbData = encBytes.Length;
+                    inBlob.pbData = Marshal.AllocHGlobal(encBytes.Length);
+                    Marshal.Copy(encBytes, 0, inBlob.pbData, encBytes.Length);
+
+                    entBlob.cbData = DpapiEntropy.Length;
+                    entBlob.pbData = Marshal.AllocHGlobal(DpapiEntropy.Length);
+                    Marshal.Copy(DpapiEntropy, 0, entBlob.pbData, DpapiEntropy.Length);
+
+                    if (!CryptUnprotectData(ref inBlob, IntPtr.Zero, ref entBlob, IntPtr.Zero, IntPtr.Zero, 0, out outBlob))
+                        return "";
+
+                    byte[] plainBytes = new byte[outBlob.cbData];
+                    Marshal.Copy(outBlob.pbData, plainBytes, 0, outBlob.cbData);
+                    string decoded = Encoding.UTF8.GetString(plainBytes).Trim();
+                    Array.Clear(plainBytes, 0, plainBytes.Length);
+                    return decoded;
                 }
-                catch
+                catch (Exception ex)
                 {
+                    CadDiagnosticLog.Warn("DirectAiConfig.UnprotectSecret", ex);
                     return "";
+                }
+                finally
+                {
+                    if (inBlob.pbData != IntPtr.Zero) Marshal.FreeHGlobal(inBlob.pbData);
+                    if (entBlob.pbData != IntPtr.Zero) Marshal.FreeHGlobal(entBlob.pbData);
+                    if (outBlob.pbData != IntPtr.Zero) LocalFree(outBlob.pbData);
                 }
             }
             wasLegacyPlaintext = true;
@@ -140,11 +214,11 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("DirectCadAgent:L217", __swallowed1); }
 
             if (needsEncryptionMigration)
             {
-                try { cfg.Save(); } catch { }
+                try { cfg.Save(); } catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("DirectCadAgent:L221", __swallowed2); }
             }
 
             if (string.IsNullOrWhiteSpace(cfg.GeminiApiKey))
@@ -185,7 +259,7 @@ namespace AIEngineer.AutoCAD
                     JavaScriptSerializer existingSer = new JavaScriptSerializer();
                     existingDisk = existingSer.DeserializeObject(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
                 }
-                catch { }
+                catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("DirectCadAgent:L262", __swallowed3); }
             }
 
             Dictionary<string, object> d = new Dictionary<string, object>();
@@ -225,10 +299,10 @@ namespace AIEngineer.AutoCAD
                     File.Replace(tmpPath, path, null);
                     return;
                 }
-                catch { }
+                catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("DirectCadAgent:L302", __swallowed4); }
             }
             File.Copy(tmpPath, path, true);
-            try { File.Delete(tmpPath); } catch { }
+            try { File.Delete(tmpPath); } catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("DirectCadAgent:L305", __swallowed5); }
         }
 
         public static string NormalizeSortOrderPref(string raw)
@@ -460,6 +534,16 @@ namespace AIEngineer.AutoCAD
 
             saveBtn.Click += delegate
             {
+                try
+                {
+                    _config.OpenAIBaseUrl = CadSafetyGuard.ValidateOpenAIBaseUrl(_openaiBaseUrl.Text);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, ex.Message, "AI-Engineer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    DialogResult = DialogResult.None;
+                    return;
+                }
                 _config.GeminiApiKey = (_geminiKey.Text ?? "").Trim();
                 _config.GeminiModel = (_geminiModel.Text ?? "gemini-3.5-flash").Trim();
                 _config.ClaudeApiKey = (_claudeKey.Text ?? "").Trim();
@@ -467,7 +551,6 @@ namespace AIEngineer.AutoCAD
                 _config.OpenAIApiKey = (_openaiKey.Text ?? "").Trim();
                 _config.OpenAIModel = (_openaiModel.Text ?? "gpt-5.3-codex").Trim();
                 _config.OpenAIApiMode = _openaiMode.SelectedItem != null ? _openaiMode.SelectedItem.ToString() : "responses";
-                _config.OpenAIBaseUrl = string.IsNullOrWhiteSpace(_openaiBaseUrl.Text) ? "https://api.openai.com/v1" : _openaiBaseUrl.Text.Trim().TrimEnd('/');
                 _config.Save();
             };
         }
@@ -534,13 +617,15 @@ namespace AIEngineer.AutoCAD
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
         private string _lastSketchBase64 = null;
         private string _lastSketchMime = null;
+        private bool _cloudEgressApproved = false;
+        private string _cloudEgressDestination = "";
         private static readonly HttpClient _http = CreateSharedHttpClient();
 
         private static HttpClient CreateSharedHttpClient()
         {
-            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
-            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch { } // TLS 1.3 when supported
-            try { ServicePointManager.Expect100Continue = false; } catch { }
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("DirectCadAgent:L626", __swallowed6); }
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("DirectCadAgent:L627", __swallowed7); } // TLS 1.3 when supported
+            try { ServicePointManager.Expect100Continue = false; } catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("DirectCadAgent:L628", __swallowed8); }
             HttpClient client = new HttpClient();
             client.Timeout = TimeSpan.FromSeconds(120);
             return client;
@@ -556,6 +641,113 @@ namespace AIEngineer.AutoCAD
             _history.Clear();
             _lastSketchBase64 = null;
             _lastSketchMime = null;
+        }
+
+        private bool IsCloudProviderDestination(string provider, DirectAiConfig config)
+        {
+            if (provider == DirectAiConfig.ProviderGemini || provider == DirectAiConfig.ProviderClaude)
+                return true;
+            if (provider == DirectAiConfig.ProviderOpenAI)
+            {
+                string safeUrl = CadSafetyGuard.ValidateOpenAIBaseUrl(config != null ? config.OpenAIBaseUrl : null);
+                return !CadSafetyGuard.IsLoopbackUrl(safeUrl);
+            }
+            return false;
+        }
+
+        private void EnsureCloudEgressConsent(
+            Control uiControl, DirectAiConfig config, string provider, string resolvedModel,
+            bool hasSketchImage, bool willCaptureViewport, bool isArabic)
+        {
+            if (!IsCloudProviderDestination(provider, config)) return;
+            string destKey = provider + ":" + resolvedModel;
+            bool hasImageEgress = hasSketchImage || willCaptureViewport;
+            if (_cloudEgressApproved && string.Equals(_cloudEgressDestination, destKey, StringComparison.OrdinalIgnoreCase) && !hasImageEgress)
+                return;
+            if (!Environment.UserInteractive || uiControl == null) return;
+            if (_cloudEgressApproved && string.Equals(_cloudEgressDestination, destKey, StringComparison.OrdinalIgnoreCase) && !willCaptureViewport && !hasSketchImage)
+                return;
+
+            // Ask once per destination for session context egress, and always disclose when attaching a visual snapshot/sketch
+            if (_cloudEgressApproved && !hasImageEgress) return;
+
+            bool approved = false;
+            string msg = isArabic
+                ? ("سيتم إرسال بيانات المخطط وسياق المحادثة إلى مزوّد الذكاء السحابي:\n" +
+                   "• المزود: " + provider + " (" + resolvedModel + ")\n" +
+                   (hasImageEgress ? "• المرفق البصري: لقطة/صورة للمخطط أو الكروكي\n" : "") +
+                   "\nهل توافق على إرسال هذه البيانات في هذه الجلسة؟")
+                : ("Drawing context and conversation data will be sent to the cloud AI provider:\n" +
+                   "• Provider: " + provider + " (" + resolvedModel + ")\n" +
+                   (hasImageEgress ? "• Visual attachment: CAD viewport snapshot / sketch image\n" : "") +
+                   "\nDo you approve sending this data for this session?");
+            string title = isArabic ? "موافقة إرسال البيانات السحابية (Egress Consent)" : "Cloud Data Egress Confirmation";
+            MarshalUi(uiControl, delegate
+            {
+                DialogResult dr = MessageBox.Show(uiControl, msg, title, MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1);
+                approved = (dr == DialogResult.Yes);
+            });
+            if (!approved)
+            {
+                CadAuditLog.Record("autocad", "", provider, resolvedModel, "egress_consent", false, "Engineer declined cloud data egress.");
+                throw new InvalidOperationException(isArabic
+                    ? "تم إلغاء الإرسال السحابي بناءً على قرار المهندس."
+                    : "Cloud transmission cancelled by engineer.");
+            }
+            _cloudEgressApproved = true;
+            _cloudEgressDestination = destKey;
+            CadAuditLog.Record("autocad", "", provider, resolvedModel, "egress_consent", true, "Approved egress (image=" + hasImageEgress + ")");
+        }
+
+        private bool ConfirmDestructiveOrBulkCadTool(
+            Control uiControl, string lowerTool, Dictionary<string, object> toolArgs, bool isArabic)
+        {
+            if (!Environment.UserInteractive || uiControl == null) return true;
+            bool needsConfirm = false;
+            string detail = "";
+            if (lowerTool == "delete_entities")
+            {
+                needsConfirm = true;
+                string layer = toolArgs != null && toolArgs.ContainsKey("layer") && toolArgs["layer"] != null ? toolArgs["layer"].ToString() : "";
+                bool clearRev = toolArgs != null && toolArgs.ContainsKey("clear_review_layer") && toolArgs["clear_review_layer"] is bool && (bool)toolArgs["clear_review_layer"];
+                bool clearHl = toolArgs != null && toolArgs.ContainsKey("clear_highlight_layer") && toolArgs["clear_highlight_layer"] is bool && (bool)toolArgs["clear_highlight_layer"];
+                if (clearRev || clearHl) return true; // Clearing temporary preview/highlight layers is safe
+                detail = !string.IsNullOrEmpty(layer)
+                    ? ("delete_entities (layer: " + layer + ")")
+                    : "delete_entities";
+            }
+            else if (lowerTool == "modify_entities" && toolArgs != null)
+            {
+                bool previewOnly = toolArgs.ContainsKey("preview_only") && toolArgs["preview_only"] is bool && (bool)toolArgs["preview_only"];
+                bool hasBulk = toolArgs.ContainsKey("layer_filter") || toolArgs.ContainsKey("filter_layer") || toolArgs.ContainsKey("filter");
+                if (!previewOnly && hasBulk)
+                {
+                    needsConfirm = true;
+                    detail = "modify_entities (bulk layer/filter mutation)";
+                }
+            }
+            else if (lowerTool == "duplicate_drawing" && toolArgs != null)
+            {
+                bool overwrite = toolArgs.ContainsKey("overwrite") && toolArgs["overwrite"] is bool && (bool)toolArgs["overwrite"];
+                if (overwrite)
+                {
+                    needsConfirm = true;
+                    detail = "duplicate_drawing (overwrite=true)";
+                }
+            }
+            if (!needsConfirm) return true;
+
+            bool confirmed = false;
+            string prompt = isArabic
+                ? ("تنبيه أمان هندسي:\nيطلب المساعد تنفيذ عملية تعديل/حذف حساسة داخل الرسم:\n• الأداة: " + detail + "\n\nهل تؤكد السماح بالتنفيذ؟")
+                : ("Engineering Safety Gate:\nThe AI requests a destructive or bulk mutation inside the drawing:\n• Tool: " + detail + "\n\nApprove execution?");
+            string caption = isArabic ? "تأكيد العملية الحساسة — AI-Engineer" : "Confirm Sensitive CAD Operation";
+            MarshalUi(uiControl, delegate
+            {
+                DialogResult dr = MessageBox.Show(uiControl, prompt, caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                confirmed = (dr == DialogResult.Yes);
+            });
+            return confirmed;
         }
 
         public int TurnCount { get { return _history.Count; } }
@@ -667,13 +859,13 @@ namespace AIEngineer.AutoCAD
                             CadToolExecutor.RecordUserSelectionSnapshot(activeDoc, initialSelectedHandles);
                     }
                 }
-                catch { }
+                catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("DirectCadAgent:L862", __swallowed9); }
                 try
                 {
                     object rawCmd = Autodesk.AutoCAD.ApplicationServices.Application.GetSystemVariable("CMDACTIVE");
                     if (rawCmd != null) initialCmdActive = Convert.ToInt32(rawCmd, CultureInfo.InvariantCulture);
                 }
-                catch { }
+                catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("DirectCadAgent:L868", __swallowed10); }
 
                 if (activeDoc != null && shouldPreCapture && (attachVisualCapture || initialSelectedHandles.Count > 0))
                 {
@@ -708,15 +900,38 @@ namespace AIEngineer.AutoCAD
                                 ". Cyan dashed boxes show selected items and dark-cyan [BlockName] badges label CAD block definitions.]";
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { CadDiagnosticLog.Warn("DirectCadAgent.PreCapture", ex); }
                 }
             });
+            EnsureCloudEgressConsent(
+                uiControl, config, provider, resolvedModel,
+                !string.IsNullOrEmpty(attachedSketchBase64),
+                !string.IsNullOrEmpty(initialImageB64) && string.IsNullOrEmpty(attachedSketchBase64),
+                isArabic);
             bool aiModifiedSelectionInTurn = false;
 
             Func<string, Dictionary<string, object>, Dictionary<string, object>> execToolOnUiThread =
                 delegate(string toolName, Dictionary<string, object> toolArgs)
                 {
                     string lowerTool = (toolName ?? "").Trim().ToLowerInvariant();
+                    if (lowerTool == "draw_entities")
+                    {
+                        if (toolArgs == null) toolArgs = new Dictionary<string, object>();
+                        if (!toolArgs.ContainsKey("preview_only"))
+                            toolArgs["preview_only"] = true;
+                    }
+                    if (!ConfirmDestructiveOrBulkCadTool(uiControl, lowerTool, toolArgs, isArabic))
+                    {
+                        Dictionary<string, object> declined = new Dictionary<string, object>
+                        {
+                            { "ok", false },
+                            { "cancelled_by_user", true },
+                            { "error", isArabic ? "تم رفض العملية الحساسة من قبل المهندس." : "Sensitive CAD mutation declined by engineer." }
+                        };
+                        CadAuditLog.Record("autocad", "", provider, resolvedModel, toolName, false, "Declined by engineer safety gate.");
+                        executedTools.Add(SummarizeToolCall(toolName, declined));
+                        return declined;
+                    }
                     if (lowerTool == "select_entities")
                     {
                         bool isClear = toolArgs != null && toolArgs.ContainsKey("clear") && (toolArgs["clear"] is bool) && (bool)toolArgs["clear"];
@@ -814,15 +1029,49 @@ namespace AIEngineer.AutoCAD
                         });
 
                     Dictionary<string, object> result = null;
+                    string activeDocTitle = "";
                     MarshalUi(uiControl, delegate
                     {
                         Document activeDoc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
+                        if (activeDoc != null) activeDocTitle = activeDoc.Name ?? "";
                         result = CadToolExecutor.ExecuteTool(activeDoc, toolName, toolArgs);
+
+                        // Automatic Visual Self-Audit: after building a sketch floorplan, capture extents so the AI
+                        // visually compares the generated CAD walls/wings/doors directly against the uploaded sketch.
+                        if (sketchTurnActive &&
+                            (lowerTool == "design_architectural_floorplan" || lowerTool == "extract_sketch_from_cad") &&
+                            result != null && result.ContainsKey("ok") && result["ok"] is bool && (bool)result["ok"])
+                        {
+                            string stageVal = result.ContainsKey("stage") && result["stage"] != null ? result["stage"].ToString() : "";
+                            if (stageVal != "validate_only" && !result.ContainsKey("_vision_png_base64"))
+                            {
+                                try
+                                {
+                                    Dictionary<string, object> auditVis = CadToolExecutor.ExecuteTool(
+                                        activeDoc, "capture_visual_view",
+                                        new Dictionary<string, object> { { "scope", "extents" }, { "annotate_block_names", false } });
+                                    if (auditVis != null && auditVis.ContainsKey("_vision_png_base64") && auditVis["_vision_png_base64"] != null)
+                                    {
+                                        result["_vision_png_base64"] = auditVis["_vision_png_base64"];
+                                        result["_vision_mime_type"] = auditVis.ContainsKey("_vision_mime_type") ? auditVis["_vision_mime_type"] : "image/png";
+                                        result["auto_visual_self_audit"] = "Attached rendered CAD floorplan image — compare total_width_m, total_depth_m, wing steps, and rooms against the original hand sketch before finalizing.";
+                                    }
+                                }
+                                catch (Exception visEx) { CadDiagnosticLog.Warn("DirectCadAgent.AutoSketchAudit", visEx); }
+                            }
+                        }
                     });
 
-                    executedTools.Add(SummarizeToolCall(toolName, result));
+                    string summaryText = SummarizeToolCall(toolName, result);
+                    bool toolOk = result != null && result.ContainsKey("ok") && result["ok"] is bool && (bool)result["ok"];
+                    CadAuditLog.Record("autocad", activeDocTitle, provider, resolvedModel, toolName, toolOk, summaryText);
+                    executedTools.Add(summaryText);
                     return result ?? new Dictionary<string, object> { { "ok", false }, { "error", "Tool execution returned null." } };
                 };
+
+            string validatedOpenAIBaseUrl = provider == DirectAiConfig.ProviderOpenAI
+                ? CadSafetyGuard.ValidateOpenAIBaseUrl(config.OpenAIBaseUrl)
+                : config.OpenAIBaseUrl;
 
             string answerText = await Task.Run<string>(delegate
             {
@@ -837,7 +1086,7 @@ namespace AIEngineer.AutoCAD
                 if (provider == DirectAiConfig.ProviderClaude)
                     return RunClaudeLoop(apiKey, resolvedModel, systemPrompt, historySnapshot, effectiveUserMessage, initialImageB64, initialImageMime, execToolOnUiThread, onProgress, uiControl, isArabic);
                 if (provider == DirectAiConfig.ProviderOpenAI)
-                    return RunOpenAILoop(apiKey, resolvedModel, config.OpenAIBaseUrl, config.OpenAIApiMode, systemPrompt, historySnapshot, effectiveUserMessage, initialImageB64, initialImageMime, execToolOnUiThread, onProgress, uiControl, isArabic);
+                    return RunOpenAILoop(apiKey, resolvedModel, validatedOpenAIBaseUrl, config.OpenAIApiMode, systemPrompt, historySnapshot, effectiveUserMessage, initialImageB64, initialImageMime, execToolOnUiThread, onProgress, uiControl, isArabic);
                 throw new InvalidOperationException("Unsupported direct provider: " + provider);
             });
 
@@ -991,6 +1240,7 @@ namespace AIEngineer.AutoCAD
                    n == "audit_electrical_drawing" ||
                    n == "manage_project_legend_db" ||
                    n == "guided_circuit_inventory" ||
+                   n == "electrical_shop_drawing" ||
                    n == "annotate_block_coordinates" ||
                    n == "convert_arrows_to_leaders" ||
                    n == "modify_entities" ||
@@ -1016,6 +1266,7 @@ namespace AIEngineer.AutoCAD
                    n == "lighting_design_engine" ||
                    n == "rebalance_lighting_from_dialux" ||
                    n == "design_architectural_floorplan" ||
+                   n == "extract_sketch_from_cad" ||
                    n == "design_electrical_floorplan" ||
                    n == "export_dialux_stf" ||
                    n == "calculate_lv_electrical" ||
@@ -2430,7 +2681,7 @@ namespace AIEngineer.AutoCAD
                                     string errMsg = GetStr(errObj, "message", "");
                                     if (!string.IsNullOrWhiteSpace(errMsg)) snippet = errMsg;
                                 }
-                                catch { }
+                                catch (System.Exception __swallowed11) { CadDiagnosticLog.Warn("DirectCadAgent:L2657", __swallowed11); }
                                 if (snippet.Length > 700) snippet = snippet.Substring(0, 700);
 
                                 bool isDailyQuota = (code == 429) && (snippet.IndexOf("per day", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -2618,6 +2869,9 @@ namespace AIEngineer.AutoCAD
                 "     * If the engineer asks to distribute lighting fixtures **first before wiring/connections** (`'قبل ما توصل التوصيلات'`), pass `balance_circuits: false` to `lighting_design_engine` so no wires are drawn yet!\n" +
                 "   - **Stage 3 (Switches, Sockets & Clean Circuit Routing):** Call `design_electrical_floorplan` to place switches at door latch sides (bathroom switches outside door per ECP), sockets away from doors/windows, dedicated AC radials, DB panel, and lane-separated non-tangled home-run wiring.\n" +
                 "   - **Stage 4 (Final QA + Visual Check):** Run `audit_electrical_drawing` or `capture_visual_view(scope: 'extents')` to verify zero overlapping labels, zero orphan fixtures, and clean legibility BEFORE telling the engineer it is done.\n" +
+                "6u. INTERACTIVE ELECTRICAL SHOP-DRAWING ROUTING & STANDARD-LENGTH BOQ (`electrical_shop_drawing` + AutoCAD commands `AIENGSHOP` / `AIENGSHOPBOX` / `AIENGSHOPBOQ`):\n" +
+                "   - Use `electrical_shop_drawing` when the engineer asks to discover panels/circuits, list conduit/tray/wire catalogs, route curved conduits (`PVC/UPVC/EMT/IMC/RGS`) or cable trays/ladders with automatic elbow curves, standard `3.0m` stick cutting & couplings (`جلب`), clamps (`شدادات`), snap/split boxes/pull-boxes (`علب كهرباء / ترييح`), smart `Leader` tags, dynamic sync after moving boxes, or cumulative shop-drawing BOQ + Excel export.\n" +
+                "   - Remind the engineer when appropriate that typing **`AIENGSHOP`** (or clicking **`شوب دروينج`** in the palette) starts live rubber-band mouse routing with cascading cursor menus!\n" +
                 "7. SAFE COPYING OUTSIDE LARGE DRAWINGS & FRAMING: Whenever asked to copy elements outside the drawing ('نسخة خارج المخطط') or put ONE frame/box around them ('مربع واحد'), use `copy_entities` with `entity_type: \"BlockReference\"` (or handles/filters), `auto_offset_outside: \"right\"`, `draw_frame: true` + concise `frame_label` if they want one bounding box around all copies, and `select_copied: true` / `zoom: true`.\n" +
                 "8. GEOMETRY PRECISION & SELF-VERIFICATION: When placing shapes side-by-side at a clear distance, inspect the exact `bounds` returned by `draw_entities` and call `measure_and_compare` (mode='distance'); if ANY coordinate or gap differs from what the engineer requested, IMMEDIATELY correct it using `modify_entities` BEFORE giving your final answer!\n" +
                 "9. STRICT TRUTH & NO HALLUCINATION: NEVER invent wattage/VA ratings or panel loads or claim you extracted/invented specs, coordinates/schedules/BOQ, built MV/LV SLD/feeder calculations, calculated/distributed lighting, exported `.stf`/Excel/PDF files, cleaned/purged/compared drawings, added arrows/tables/clouds, deleted, aligned, arrayed, separated, selected, renamed, converted into a block, or drew anything unless the corresponding tool (`build_distribution_network_and_sld`, `guided_circuit_inventory`, `lighting_design_engine`, `export_dialux_stf`, `extract_load_schedule`, `quantity_takeoff`, `manage_attributes`, `text_tools`, `advanced_geometry_ops`, `drawing_qa_cleanup`, `layout_and_plot_tools`, `manage_block_library`, `export_to_excel`, `import_excel_table`, `annotate_block_coordinates`, `draw_block_legend`, `draw_entities`, `delete_entities`, `copy_entities`, `modify_entities`, `create_block`, `convert_matching_shapes_to_block`, `select_entities`, `zoom_view`) ACTUALLY ran and returned `ok: true` in this turn! NEVER copy or write bracketed logs like `[Executed tools in AutoCAD: ...]` in your reply!\n" +
@@ -2663,12 +2917,23 @@ namespace AIEngineer.AutoCAD
             bool matchedDomain = false;
 
             if (ContainsAnyKeyword(low,
+                "شوب دروينج", "شوب", "ماسورة", "مواسير", "جلبة", "جلب", "كوع", "اكواع", "أكواع",
+                "علبة ترييح", "ترييح", "شداد", "شدادات", "تراي", "كيبل تري", "بواط",
+                "shop drawing", "conduit", "emt", "upvc", "pvc", "cable tray", "tray", "pull box", "coupling", "elbow", "clamp"))
+            {
+                matchedDomain = true;
+                AddToolNames(allowed,
+                    "electrical_shop_drawing", "guided_circuit_inventory", "trace_all_circuits",
+                    "quantity_takeoff", "extract_load_schedule", "export_to_excel", "capture_visual_view");
+            }
+
+            if (ContainsAnyKeyword(low,
                 "لينيا", "لينية", "لينيات", "لينيه", "دائرة", "دوائر", "مسار", "سلك", "اسلاك", "أسلاك",
                 "كيبل", "كابل", "سهم", "circuit", "circuits", "path", "homerun", "home-run", "home run", "trace"))
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
-                    "guided_circuit_inventory", "find_blocks_along_path", "trace_all_circuits", "draw_block_legend", "manage_project_legend_db",
+                    "electrical_shop_drawing", "guided_circuit_inventory", "find_blocks_along_path", "trace_all_circuits", "draw_block_legend", "manage_project_legend_db",
                     "extract_load_schedule", "quantity_takeoff", "export_to_excel", "approve_or_rollback_preview");
             }
 
@@ -2752,7 +3017,7 @@ namespace AIEngineer.AutoCAD
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
-                    "design_architectural_floorplan", "manage_layers", "measure_and_compare", "approve_or_rollback_preview");
+                    "design_architectural_floorplan", "extract_sketch_from_cad", "manage_layers", "measure_and_compare", "approve_or_rollback_preview");
                 if (ContainsAnyKeyword(low,
                     "كهرباء", "كهربا", "توصيلات", "افياش", "أفياش", "فيش", "مفاتيح", "مفتاح", "سوكيت", "لوحة", "متكامل",
                     "electrical", "socket", "switch", "circuit", "mep", "panel"))
@@ -4069,7 +4334,9 @@ namespace AIEngineer.AutoCAD
                     { "total_depth_m", Prop("number", "Total building footprint depth Y in meters (e.g. 16.25).") },
                     { "wall_thickness_m", Prop("number", "Wall thickness in meters (default 0.20 = 20cm).") },
                     { "door_width_m", Prop("number", "Default door opening width in meters for all doors in this sketch/plan (e.g. 1.0).") },
-                    { "sketch_mode", Prop("boolean", "Set true when tracing a hand sketch ('كروكي') verbatim: supports L-shaped vertices_m polygons, touching centerline coordinates, explicit_doors placement, and relaxes Egyptian-Code privacy blocks into advisory warnings.") },
+                    { "sketch_mode", Prop("boolean", "Set true when tracing a hand sketch ('كروكي') verbatim: supports L-shaped vertices_m polygons, touching centerline coordinates, explicit_doors/explicit_windows placement, and relaxes Egyptian-Code privacy blocks into advisory warnings.") },
+                    { "auto_connect_circulation", Prop("boolean", "When sketch_mode=true and explicit_doors is supplied, set false (default) to avoid adding extra doors between circulation rooms.") },
+                    { "preview_only", Prop("boolean", "If true, places generated entities on red _AI_PREVIEW_REVIEW with original layer metadata so 'تمام' commits them to A-WALLS/A-ROOMS/etc.") },
                     { "coordinate_mode", Prop("string", "'auto' (default, detects touching wall-centerline vs clear-gap coords), 'centerline', or 'clear'.") },
                     { "draw_windows", Prop("boolean", "Draw exterior windows (default true; set false if sketch explicitly wants walls & doors only).") },
                     { "entrance_side", Prop("string", "Main entrance exterior side: 'south' (front, default), 'north', 'east', or 'west'.") },
@@ -4141,16 +4408,49 @@ namespace AIEngineer.AutoCAD
                                 {
                                     { "from", Prop("string", "Source room name/id or 'EXTERIOR'.") },
                                     { "to", Prop("string", "Target room name/id.") },
-                                    { "side", Prop("string", "Preferred wall side when 'from' is 'EXTERIOR': 'north', 'south', 'east', or 'west'.") },
+                                    { "side", Prop("string", "Wall side relative to 'to' room: 'north', 'south', 'east', or 'west'.") },
                                     { "width_m", Prop("number", "Door opening width in meters.") },
+                                    { "offset_m", Prop("number", "Optional distance in meters from the start of the wall.") },
+                                    { "position", Prop("string", "Optional wall placement: 'start', 'center', or 'end'.") },
+                                    { "hinge_end", Prop("string", "Optional hinge end: 'start' or 'end'.") },
+                                    { "swing_into", Prop("string", "Optional swing direction: 'to' (default) or 'from'.") },
                                     { "open_passage", Prop("boolean", "True for open cased arch without door leaf.") }
                                 }, new string[] { "from", "to" }) }
+                        }
+                    },
+                    { "explicit_windows", new Dictionary<string, object>
+                        {
+                            { "type", "array" },
+                            { "description", "Optional explicit window placements for hand sketches (when provided in sketch_mode, suppresses heuristic windows)." },
+                            { "items", ObjSchema(new Dictionary<string, object>
+                                {
+                                    { "room", Prop("string", "Target room name or id.") },
+                                    { "side", Prop("string", "Exterior wall side: 'north', 'south', 'east', or 'west'.") },
+                                    { "width_m", Prop("number", "Window width in meters (default 1.20).") },
+                                    { "height_m", Prop("number", "Window height in meters (default 1.25).") },
+                                    { "offset_m", Prop("number", "Optional offset along exterior wall in meters.") }
+                                }, new string[] { "room", "side" }) }
                         }
                     },
                     { "from_top", Prop("boolean", "Set true if bands are ordered North-to-South instead of South-to-North.") },
                     { "replace_existing", Prop("boolean", "Replace previous A-WALLS/A-ROOMS/A-DOORS-WINDOWS/A-GARDEN/A-TEXT/A-DIM entities (default true).") },
                     { "draw_dimensions", Prop("boolean", "Draw overall building dimensions on A-DIM (default true).") },
                     { "zoom", Prop("boolean", "Zoom onto completed architectural plan (default true).") }
+                })));
+
+            tools.Add(Tool("extract_sketch_from_cad",
+                "Extract a rough architectural CAD sketch (LINE/LWPOLYLINE wall lines or closed room polylines + TEXT/MTEXT room labels) from the current AutoCAD selection or ModelSpace into structured rooms[] coordinates, and optionally build the clean architectural floorplan via design_architectural_floorplan(sketch_mode: true).",
+                ObjSchema(new Dictionary<string, object>
+                {
+                    { "selected_only", Prop("boolean", "Restrict extraction to currently selected AutoCAD entities (auto-used if selection is non-empty).") },
+                    { "handles", ArrProp("string", "Optional explicit entity handles to extract.") },
+                    { "wall_thickness_m", Prop("number", "Wall thickness in meters when build=true (default 0.20).") },
+                    { "snap_tolerance_m", Prop("number", "Orthogonal line clustering tolerance in meters (default 0.10).") },
+                    { "units_per_m", Prop("number", "Optional drawing units per meter override.") },
+                    { "build", Prop("boolean", "If true, immediately draws the clean architectural plan via design_architectural_floorplan(sketch_mode: true).") },
+                    { "preview_only", Prop("boolean", "If true and build=true, draws on _AI_PREVIEW_REVIEW in red for 'تمام' approval (default true).") },
+                    { "replace_existing", Prop("boolean", "Replace previous A-WALLS/A-ROOMS layers when build=true (default true).") },
+                    { "zoom", Prop("boolean", "Zoom onto extracted floorplan when build=true (default true).") }
                 })));
 
             tools.Add(Tool("design_electrical_floorplan",
@@ -4175,6 +4475,37 @@ namespace AIEngineer.AutoCAD
                     { "replace_existing", Prop("boolean", "Replace previous E-LTG-SW/E-PWR-SOCK/E-LTG-WIRE/E-PWR-WIRE outputs (default true).") },
                     { "zoom", Prop("boolean", "Zoom onto completed electrical plan (default true).") }
                 })));
+
+            tools.Add(Tool("electrical_shop_drawing",
+                "Interactive Electrical Shop-Drawing Routing & Cumulative BOQ Engine: discovers existing panels/circuits, exposes standard conduit (PVC/UPVC/EMT/IMC/RGS/Flexible), cable tray/ladder/trunking, cable (Cu/XLPE/PVC/SWA) & individual wire role mixes (Power L, Neutral N, Return R, Earth PE), routes tangent-curved elbow polylines/trays with standard 3m stick cutting, couplings, adapters, clamps, snaps/splits boxes & pull boxes onto routes, attaches smart clear-space Leader tags, dynamically resyncs moved boxes, and maintains live cumulative AutoCAD BOQ tables + Excel export.",
+                ObjSchema(new Dictionary<string, object>
+                {
+                    { "action", Prop("string", "Action: 'list_catalog', 'discover_panels', 'route_path', 'place_box', 'sync_dynamic', 'update_boq', 'export_excel', or 'status'.") },
+                    { "panel_name", Prop("string", "Distribution panel name (e.g. 'DB-L1').") },
+                    { "circuit_name", Prop("string", "Circuit/line identifier (e.g. 'R1', 'L3').") },
+                    { "carrier_kind", Prop("string", "'conduit', 'tray', 'ladder', 'trunking', or 'direct_cable'.") },
+                    { "conduit_type", Prop("string", "'PVC', 'UPVC', 'EMT', 'IMC', 'RGS', or 'Flexible'.") },
+                    { "conduit_diameter_mm", Prop("number", "Nominal conduit diameter in mm (16, 20, 25, 32, 40, 50, 63, 75, 100).") },
+                    { "tray_width_mm", Prop("number", "Cable tray/ladder width in mm (50..600).") },
+                    { "tray_height_mm", Prop("number", "Cable tray side-rail height in mm (50, 75, 100).") },
+                    { "standard_stick_m", Prop("number", "Standard conduit/tray stick length in meters before inserting a coupling (default 3.0).") },
+                    { "clamp_spacing_m", Prop("number", "Support clamp/hanger spacing in meters (default 1.2 for conduit, 1.5 for tray).") },
+                    { "elbow_radius_m", Prop("number", "Bending/elbow radius in meters for automatic curved corners.") },
+                    { "conductor_mode", Prop("string", "'wires' (individual P/N/R/E wires) or 'cable' (multi-core cable).") },
+                    { "wire_preset", Prop("string", "Quick wire role preset: 'P+N+E', 'P+R+E', 'P+R+N+E', 'R+N+E', or 'P+2R+N+E'.") },
+                    { "wire_size_mm2", Prop("number", "Default wire cross-section in mm2 (1.5, 2.5, 4, 6, 10, 16).") },
+                    { "cable_type", Prop("string", "'Cu/XLPE/PVC', 'Cu/XLPE/SWA/PVC', 'Cu/PVC', or 'LSZH Fire-Rated'.") },
+                    { "cable_cores", Prop("string", "Core arrangement: '2C', '3C', '4C', '3.5C', '4C+E', '5C'.") },
+                    { "cable_size_mm2", Prop("number", "Cable conductor size in mm2.") },
+                    { "points", PtArrayProp("Ordered [x, y] route vertices for 'route_path'.") },
+                    { "x", Prop("number", "X coordinate for 'place_box'.") },
+                    { "y", Prop("number", "Y coordinate for 'place_box'.") },
+                    { "box_kind", Prop("string", "Box type: 'junction_box', 'pull_box', 'switch_box', 'lamp_box', or 'socket_box'.") },
+                    { "reuse_offcuts", Prop("boolean", "Use 1D bin packing for cut offcut reuse in stick counts (default true).") },
+                    { "auto_tag", Prop("boolean", "Automatically place clear-space Leader tag on route (default true).") },
+                    { "update_boq", Prop("boolean", "Automatically append/update cumulative BOQ table (default true).") },
+                    { "export_excel", Prop("boolean", "Export Shop Drawing BOQ workbook to .xlsx.") }
+                }, new string[] { "action" })));
 
             return tools;
         }

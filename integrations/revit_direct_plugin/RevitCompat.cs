@@ -105,7 +105,7 @@ namespace AIEngineer.Revit.Direct
                 if (double.TryParse(rawText ?? "", NumberStyles.Float, CultureInfo.InvariantCulture, out parsed))
                     return parsed;
             }
-            catch { }
+            catch (System.Exception __swallowed1) { RevitDiagnosticLog.Warn("RevitCompat:L108", __swallowed1); }
             return fallback;
         }
 

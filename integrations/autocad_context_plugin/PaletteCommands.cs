@@ -10,7 +10,6 @@ using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Autodesk.AutoCAD.Runtime;
 using Autodesk.AutoCAD.Windows;
@@ -685,6 +684,7 @@ namespace AIEngineer.AutoCAD
         private readonly CheckBox _attachVisualSelection = new CheckBox();
         private readonly Button _attachSketchBtn = new Button();
         private readonly Button _rebalanceDialuxBtn = new Button();
+        private readonly Button _shopDrawingBtn = new Button();
         private string _attachedSketchBase64 = null;
         private string _attachedSketchMime = null;
         private string _attachedSketchName = null;
@@ -759,13 +759,13 @@ namespace AIEngineer.AutoCAD
             _headerTitle.Text = "⚡ AI-Engineer Pro";
             _headerTitle.AutoSize = true;
             _headerTitle.Margin = new Padding(2, 4, 6, 2);
-            try { _headerTitle.Font = new Font("Segoe UI", 10F, FontStyle.Bold); } catch { }
+            try { _headerTitle.Font = new Font("Segoe UI", 10F, FontStyle.Bold); } catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("PaletteCommands:L761", __swallowed1); }
 
             _headerBadge.Text = "● READY";
             _headerBadge.AutoSize = true;
             _headerBadge.Padding = new Padding(6, 2, 6, 2);
             _headerBadge.Margin = new Padding(2, 4, 6, 2);
-            try { _headerBadge.Font = new Font("Segoe UI", 7.5F, FontStyle.Bold); } catch { }
+            try { _headerBadge.Font = new Font("Segoe UI", 7.5F, FontStyle.Bold); } catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("PaletteCommands:L767", __swallowed2); }
 
             _language.DropDownStyle = ComboBoxStyle.DropDownList;
             _language.Width = 68;
@@ -901,7 +901,7 @@ namespace AIEngineer.AutoCAD
             _transcript.ReadOnly = true;
             _transcript.ScrollBars = ScrollBars.Vertical;
             _transcript.BorderStyle = BorderStyle.None;
-            try { _transcript.Font = new Font("Segoe UI", 9.5F, FontStyle.Regular); } catch { }
+            try { _transcript.Font = new Font("Segoe UI", 9.5F, FontStyle.Regular); } catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("PaletteCommands:L903", __swallowed3); }
 
             _transcriptCard.Dock = DockStyle.Fill;
             _transcriptCard.Padding = new Padding(6);
@@ -915,9 +915,40 @@ namespace AIEngineer.AutoCAD
             _message.Height = 72;
             _message.ScrollBars = ScrollBars.Vertical;
             _message.Margin = new Padding(0, 4, 0, 4);
-            try { _message.Font = new Font("Segoe UI", 9.5F, FontStyle.Regular); } catch { }
+            try { _message.Font = new Font("Segoe UI", 9.5F, FontStyle.Regular); } catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("PaletteCommands:L917", __swallowed4); }
             _message.KeyDown += async delegate(object sender, KeyEventArgs e)
             {
+                if (e.Control && e.KeyCode == Keys.V && IsDirectMode)
+                {
+                    try
+                    {
+                        if (Clipboard.ContainsImage())
+                        {
+                            using (Image clipImg = Clipboard.GetImage())
+                            {
+                                if (clipImg != null)
+                                {
+                                    using (MemoryStream ms = new MemoryStream())
+                                    {
+                                        clipImg.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                                        byte[] pngBytes = ms.ToArray();
+                                        if (pngBytes.Length > 0 && pngBytes.Length <= 8 * 1024 * 1024)
+                                        {
+                                            _attachedSketchBase64 = Convert.ToBase64String(pngBytes);
+                                            _attachedSketchMime = "image/png";
+                                            _attachedSketchName = "clipboard_sketch.png";
+                                            UpdateAttachSketchButtonText();
+                                            SetStatus(IsArabic ? "تم لصق صورة الكروكي من الحافظة! اكتب طلبك واضغط اسأل AI." : "Pasted sketch image from clipboard! Type your prompt and click Ask AI.");
+                                            e.SuppressKeyPress = true;
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch (System.Exception clipEx) { CadDiagnosticLog.Warn("PaletteCommands.ClipboardSketchPaste", clipEx); }
+                }
                 if (e.KeyCode == Keys.Enter && !e.Shift && !e.Control)
                 {
                     e.SuppressKeyPress = true;
@@ -972,6 +1003,24 @@ namespace AIEngineer.AutoCAD
             _rebalanceDialuxBtn.BackColor = Color.FromArgb(30, 58, 138);
             _rebalanceDialuxBtn.ForeColor = Color.White;
             _rebalanceDialuxBtn.Click += delegate { RunOneClickDialuxRebalance(); };
+            _shopDrawingBtn.AutoSize = true;
+            _shopDrawingBtn.FlatStyle = FlatStyle.Flat;
+            _shopDrawingBtn.Margin = new Padding(4, 2, 4, 2);
+            _shopDrawingBtn.BackColor = Color.FromArgb(17, 94, 89);
+            _shopDrawingBtn.ForeColor = Color.White;
+            _shopDrawingBtn.Click += async delegate
+            {
+                try
+                {
+                    await Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.ExecuteInCommandContextAsync(
+                        delegate(object _)
+                        {
+                            new ShopDrawingCommands().RunShopDrawingCommand();
+                            return Task.FromResult(0);
+                        }, null);
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("PaletteCommands.ShopDrawingBtn", ex); }
+            };
             _voiceTimer.Interval = 300;
             _voiceTimer.Tick += async delegate
             {
@@ -1000,6 +1049,7 @@ namespace AIEngineer.AutoCAD
             actionButtons.Controls.Add(_attachVisualSelection);
             actionButtons.Controls.Add(_attachSketchBtn);
             actionButtons.Controls.Add(_rebalanceDialuxBtn);
+            actionButtons.Controls.Add(_shopDrawingBtn);
             actionButtons.Controls.Add(_commitDrawing);
             actionButtons.Controls.Add(_rollbackDrawing);
             actionButtons.Controls.Add(_cancel);
@@ -1216,6 +1266,8 @@ namespace AIEngineer.AutoCAD
             new string[] { "💡 معالج تصدير DIALux (جدول الارتفاعات والناقص)", "💡 DIALux Export Wizard (Heights & Specs)", "افحص الغرف والكشافات لتصدير DIALux وأظهر جدول الارتفاعات والبنود الناقصة (مع القيم الافتراضية للتعديل) ثم صدّر .stf", "Inspect rooms & luminaires for DIALux, show missing heights/IES defaults to edit, and export .stf", "0" },
             new string[] { "👁️ فحص بصري للجزء المحدد", "👁️ Visual Inspection of Selection", "شوف الجزء المحدد بصرياً واشرح لي محتواه والبلوكات الموجودة فيه بدقة", "Visually inspect my selected CAD area and explain its exact entities and block names accurately", "1" },
             new string[] { "🧮 حساب الكابل والقاطع وهبوط الجهد", "🧮 LV Cable, Breaker & VD Calculation", "احسب الكابل والقاطع وهبوط الجهد لدائرة قدرة (...) وات طول (...) متر (عدّل القيم هنا)", "Calculate LV cable size, breaker rating, and voltage drop for circuit load (...) W, length (...) m (edit values here)", "0" },
+            new string[] { "📐 تحويل الكروكي المرفق إلى مخطط أوتوكاد", "📐 Convert Attached Hand Sketch to CAD", "حوّل صورة الكروكي المرفقة إلى مخطط معماري أوتوكاد بدقة مطابقة للمقاسات والأبواب والشبابيك بدون إضافة غرف من عندك", "Convert the attached architectural hand sketch verbatim to an AutoCAD floorplan matching exact dimensions, doors, and windows without adding extra rooms", "0" },
+            new string[] { "✏️ استخراج كروكي من خطوط أوتوكاد المحددة", "✏️ Extract Floorplan from Selected CAD Sketch Lines", "استخرج الغرف والمقاسات من خطوط الكروكي المحددة في أوتوكاد وارسم المخطط المعماري النظيف في طبقة المراجعة", "Extract rooms and dimensions from the selected rough CAD sketch lines and build the clean architectural floorplan in preview mode", "0" },
             new string[] { "🧹 فحص وتنظيف المخطط QA/QC", "🧹 Drawing QA/QC Audit & Cleanup", "افحص المخطط واكشف البلوكات المكررة والخطوط المتراكبة والأخطاء الهندسية", "Audit the drawing for duplicate blocks, overlapping lines, and electrical QA/QC issues", "0" }
         };
 
@@ -1301,7 +1353,7 @@ namespace AIEngineer.AutoCAD
 
             BackColor = bgMain;
             ForeColor = fgMain;
-            try { Font = new Font("Segoe UI", 9F, FontStyle.Regular); } catch { }
+            try { Font = new Font("Segoe UI", 9F, FontStyle.Regular); } catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("PaletteCommands:L1303", __swallowed5); }
 
             _headerPanel.BackColor = bgHeader;
             _headerPanel.BorderStyle = BorderStyle.FixedSingle;
@@ -1385,6 +1437,8 @@ namespace AIEngineer.AutoCAD
             _attachSketchBtn.Visible = IsDirectMode;
             _rebalanceDialuxBtn.Visible = IsDirectMode;
             _rebalanceDialuxBtn.Text = IsArabic ? "📊 موازنة DIALux" : "📊 DIALux Rebalance";
+            _shopDrawingBtn.Visible = IsDirectMode;
+            _shopDrawingBtn.Text = IsArabic ? "🔌 شوب دروينج" : "🔌 Shop Draw";
             UpdateAttachSketchButtonText();
             _start.Visible = !IsDirectMode;
             _includeDrawingContext.Visible = !IsDirectMode;
@@ -2816,9 +2870,9 @@ namespace AIEngineer.AutoCAD
         {
             if (disposing)
             {
-                try { _voiceTimer.Stop(); _voiceTimer.Dispose(); } catch { }
-                try { _voiceRecorder.Dispose(); } catch { }
-                try { VoiceSpeechOutput.Stop(); } catch { }
+                try { _voiceTimer.Stop(); _voiceTimer.Dispose(); } catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("PaletteCommands:L2818", __swallowed6); }
+                try { _voiceRecorder.Dispose(); } catch (System.Exception __swallowed7) { CadDiagnosticLog.Warn("PaletteCommands:L2819", __swallowed7); }
+                try { VoiceSpeechOutput.Stop(); } catch (System.Exception __swallowed8) { CadDiagnosticLog.Warn("PaletteCommands:L2820", __swallowed8); }
             }
             base.Dispose(disposing);
         }
@@ -2880,7 +2934,7 @@ namespace AIEngineer.AutoCAD
                     !String.IsNullOrWhiteSpace(detail = raw as string))
                     return new InvalidOperationException(prefix + " " + SafeText(detail, 384));
             }
-            catch { }
+            catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("PaletteCommands:L2882", __swallowed9); }
             return new InvalidOperationException(prefix);
         }
 
@@ -3386,7 +3440,7 @@ namespace AIEngineer.AutoCAD
                 if (document != null && document.TryGetValue("detail", out detail) && detail is string)
                     return ": " + SafeText((string)detail, 180);
             }
-            catch { }
+            catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("PaletteCommands:L3388", __swallowed10); }
             return String.Empty;
         }
 

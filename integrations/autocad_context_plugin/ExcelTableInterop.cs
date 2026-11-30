@@ -85,7 +85,7 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("ExcelTableInterop:L88", __swallowed1); }
 
             if (string.IsNullOrEmpty(dir))
             {
@@ -118,7 +118,7 @@ namespace AIEngineer.AutoCAD
                     if (dlg.ShowDialog() == DialogResult.OK) chosen = dlg.FileName;
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("ExcelTableInterop:L121", __swallowed2); }
             return chosen;
         }
 
@@ -137,7 +137,7 @@ namespace AIEngineer.AutoCAD
                     if (dlg.ShowDialog() == DialogResult.OK) chosen = dlg.FileName;
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("ExcelTableInterop:L140", __swallowed3); }
             return chosen;
         }
 
@@ -160,7 +160,7 @@ namespace AIEngineer.AutoCAD
                     Directory.CreateDirectory(candidate);
                     return candidate;
                 }
-                catch { }
+                catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("ExcelTableInterop:L163", __swallowed4); }
             }
             string fallback = Path.Combine(Path.GetTempPath(), "AI-Engineer-Exports");
             Directory.CreateDirectory(fallback);
@@ -275,7 +275,7 @@ namespace AIEngineer.AutoCAD
             }
             finally
             {
-                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("ExcelTableInterop:L278", __swallowed5); }
             }
             return finalPath;
         }
@@ -312,7 +312,7 @@ namespace AIEngineer.AutoCAD
             }
             finally
             {
-                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("ExcelTableInterop:L315", __swallowed6); }
             }
             return finalPath;
         }

@@ -76,6 +76,15 @@ namespace AIEngineer.Revit.Direct
             }
         }
 
+        internal static void OnDocumentClosing(Document doc)
+        {
+            if (doc == null) return;
+            lock (_undoLock)
+            {
+                _undoByDoc.Remove(doc);
+            }
+        }
+
         internal static void ApplyRedPreviewOverrides(View view, IList<ElementId> ids)
         {
             if (view == null || ids == null || ids.Count == 0) return;
@@ -87,10 +96,10 @@ namespace AIEngineer.Revit.Direct
                 ogs.SetProjectionLineWeight(5);
                 for (int i = 0; i < ids.Count; i++)
                 {
-                    try { view.SetElementOverrides(ids[i], ogs); } catch { }
+                    try { view.SetElementOverrides(ids[i], ogs); } catch (System.Exception __swallowed1) { RevitDiagnosticLog.Warn("RevitToolExecutor:L99", __swallowed1); }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed2) { RevitDiagnosticLog.Warn("RevitToolExecutor:L102", __swallowed2); }
         }
 
         internal static void ClearPreviewOverrides(View view, IList<ElementId> ids)
@@ -99,7 +108,7 @@ namespace AIEngineer.Revit.Direct
             OverrideGraphicSettings clear = new OverrideGraphicSettings();
             for (int i = 0; i < ids.Count; i++)
             {
-                try { view.SetElementOverrides(ids[i], clear); } catch { }
+                try { view.SetElementOverrides(ids[i], clear); } catch (System.Exception __swallowed3) { RevitDiagnosticLog.Warn("RevitToolExecutor:L111", __swallowed3); }
             }
         }
 
@@ -278,7 +287,7 @@ namespace AIEngineer.Revit.Direct
             uidoc.Selection.SetElementIds(ids);
             if (GetBool(args, "zoom", true))
             {
-                try { uidoc.ShowElements(ids); } catch { }
+                try { uidoc.ShowElements(ids); } catch (System.Exception __swallowed4) { RevitDiagnosticLog.Warn("RevitToolExecutor:L290", __swallowed4); }
             }
             return Ok(new Dictionary<string, object> { { "selected_count", ids.Count } });
         }
@@ -764,6 +773,7 @@ namespace AIEngineer.Revit.Direct
                 for (int i = 0; i < pending.Count; i++)
                     pending[i].HasRedPreview = false;
             }
+            RevitAuditLog.Record(doc.Title ?? "", "engineer", "review_gate", "approve_preview", true, "Approved " + totalIds.ToString(CultureInfo.InvariantCulture) + " red preview elements.");
             return Ok(new Dictionary<string, object> { { "approved_count", totalIds } });
         }
 
@@ -983,7 +993,7 @@ namespace AIEngineer.Revit.Direct
                     ElementId id = RevitCompat.CreateId(val);
                     if (doc.GetElement(id) != null) list.Add(id);
                 }
-                catch { }
+                catch (System.Exception __swallowed5) { RevitDiagnosticLog.Warn("RevitToolExecutor:L996", __swallowed5); }
             }
             return list;
         }
@@ -1010,7 +1020,7 @@ namespace AIEngineer.Revit.Direct
             object v;
             if (d != null && d.TryGetValue(key, out v) && v != null)
             {
-                try { return Convert.ToInt32(v, CultureInfo.InvariantCulture); } catch { }
+                try { return Convert.ToInt32(v, CultureInfo.InvariantCulture); } catch (System.Exception __swallowed6) { RevitDiagnosticLog.Warn("RevitToolExecutor:L1023", __swallowed6); }
             }
             return def;
         }
@@ -1020,7 +1030,7 @@ namespace AIEngineer.Revit.Direct
             object v;
             if (d != null && d.TryGetValue(key, out v) && v != null)
             {
-                try { return Convert.ToInt64(v, CultureInfo.InvariantCulture); } catch { }
+                try { return Convert.ToInt64(v, CultureInfo.InvariantCulture); } catch (System.Exception __swallowed7) { RevitDiagnosticLog.Warn("RevitToolExecutor:L1033", __swallowed7); }
             }
             return null;
         }
@@ -1030,7 +1040,7 @@ namespace AIEngineer.Revit.Direct
             object v;
             if (d != null && d.TryGetValue(key, out v) && v != null)
             {
-                try { return Convert.ToDouble(v, CultureInfo.InvariantCulture); } catch { }
+                try { return Convert.ToDouble(v, CultureInfo.InvariantCulture); } catch (System.Exception __swallowed8) { RevitDiagnosticLog.Warn("RevitToolExecutor:L1043", __swallowed8); }
             }
             return def;
         }
@@ -1040,7 +1050,7 @@ namespace AIEngineer.Revit.Direct
             object v;
             if (d != null && d.TryGetValue(key, out v) && v != null)
             {
-                try { return Convert.ToDouble(v, CultureInfo.InvariantCulture); } catch { }
+                try { return Convert.ToDouble(v, CultureInfo.InvariantCulture); } catch (System.Exception __swallowed9) { RevitDiagnosticLog.Warn("RevitToolExecutor:L1053", __swallowed9); }
             }
             return null;
         }

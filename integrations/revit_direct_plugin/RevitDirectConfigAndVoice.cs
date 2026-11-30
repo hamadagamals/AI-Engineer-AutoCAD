@@ -184,11 +184,11 @@ namespace AIEngineer.Revit.Direct
                     }
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed1) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L187", __swallowed1); }
 
             if (needsMigration)
             {
-                try { cfg.Save(); } catch { }
+                try { cfg.Save(); } catch (System.Exception __swallowed2) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L191", __swallowed2); }
             }
 
             if (string.IsNullOrWhiteSpace(cfg.GeminiApiKey)) cfg.GeminiApiKey = ReadEnv("GEMINI_API_KEY");
@@ -231,7 +231,7 @@ namespace AIEngineer.Revit.Direct
                     if (existing != null) d = existing;
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed3) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L234", __swallowed3); }
 
             d["provider"] = Provider ?? ProviderGemini;
             string encGem = ProtectSecret(GeminiApiKey);
@@ -258,10 +258,10 @@ namespace AIEngineer.Revit.Direct
             if (File.Exists(path))
             {
                 try { File.Replace(tmp, path, null); return; }
-                catch { }
+                catch (System.Exception __swallowed4) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L261", __swallowed4); }
             }
             File.Copy(tmp, path, true);
-            try { File.Delete(tmp); } catch { }
+            try { File.Delete(tmp); } catch (System.Exception __swallowed5) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L264", __swallowed5); }
         }
 
         public string GetApiKey(string provider)
@@ -495,7 +495,7 @@ namespace AIEngineer.Revit.Direct
                     if (requeue && !_stopping && handle != IntPtr.Zero)
                         waveInAddBuffer(handle, ptr, hdrSize);
                 }
-                catch { }
+                catch (System.Exception __swallowed6) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L498", __swallowed6); }
             }
         }
 
@@ -552,9 +552,9 @@ namespace AIEngineer.Revit.Direct
             {
                 _stopping = true;
                 IntPtr handle = _hWaveIn;
-                if (handle != IntPtr.Zero) { try { waveInReset(handle); } catch { } }
+                if (handle != IntPtr.Zero) { try { waveInReset(handle); } catch (System.Exception __swallowed7) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L555", __swallowed7); } }
                 AutoResetEvent ev = _dataEvent;
-                if (ev != null) { try { ev.Set(); } catch { } }
+                if (ev != null) { try { ev.Set(); } catch (System.Exception __swallowed8) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L557", __swallowed8); } }
                 Thread reader = _readerThread;
                 _readerThread = null;
                 bool readerStopped = true;
@@ -574,16 +574,16 @@ namespace AIEngineer.Revit.Direct
                             IntPtr ptr = _headerPtrs[i];
                             if (ptr != IntPtr.Zero)
                             {
-                                try { waveInUnprepareHeader(handle, ptr, hdrSize); } catch { }
+                                try { waveInUnprepareHeader(handle, ptr, hdrSize); } catch (System.Exception __swallowed9) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L577", __swallowed9); }
                                 if (readerStopped)
                                 {
-                                    try { Marshal.FreeHGlobal(ptr); } catch { }
+                                    try { Marshal.FreeHGlobal(ptr); } catch (System.Exception __swallowed10) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L580", __swallowed10); }
                                     _headerPtrs[i] = IntPtr.Zero;
                                 }
                             }
                         }
                     }
-                    try { waveInClose(handle); } catch { }
+                    try { waveInClose(handle); } catch (System.Exception __swallowed11) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L586", __swallowed11); }
                 }
 
                 if (readerStopped)
@@ -591,9 +591,9 @@ namespace AIEngineer.Revit.Direct
                     if (_bufferPins != null)
                     {
                         for (int i = 0; i < _bufferPins.Length; i++)
-                            if (_bufferPins[i].IsAllocated) { try { _bufferPins[i].Free(); } catch { } }
+                            if (_bufferPins[i].IsAllocated) { try { _bufferPins[i].Free(); } catch (System.Exception __swallowed12) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L594", __swallowed12); } }
                     }
-                    if (ev != null) { _dataEvent = null; try { ev.Dispose(); } catch { } }
+                    if (ev != null) { _dataEvent = null; try { ev.Dispose(); } catch (System.Exception __swallowed13) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L596", __swallowed13); } }
                     _rawBuffers = null; _bufferPins = null; _headerPtrs = null;
                 }
             }
@@ -604,7 +604,7 @@ namespace AIEngineer.Revit.Direct
             _stopping = true;
             _recording = false;
             CleanupDevice();
-            lock (_lock) { if (_pcmStream != null) { try { _pcmStream.Dispose(); } catch { } _pcmStream = null; } }
+            lock (_lock) { if (_pcmStream != null) { try { _pcmStream.Dispose(); } catch (System.Exception __swallowed14) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L607", __swallowed14); } _pcmStream = null; } }
         }
     }
 
@@ -614,8 +614,8 @@ namespace AIEngineer.Revit.Direct
 
         private static HttpClient CreateHttp()
         {
-            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
-            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch { }
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch (System.Exception __swallowed15) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L617", __swallowed15); }
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch (System.Exception __swallowed16) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L618", __swallowed16); }
             HttpClient c = new HttpClient();
             c.Timeout = TimeSpan.FromSeconds(90);
             return c;
@@ -779,7 +779,7 @@ namespace AIEngineer.Revit.Direct
                     if (Path.IsPathRooted(docPathOrTitle) && File.Exists(docPathOrTitle))
                         dir = Path.GetDirectoryName(docPathOrTitle);
                 }
-                catch { }
+                catch (System.Exception __swallowed17) { RevitDiagnosticLog.Warn("RevitDirectConfigAndVoice:L782", __swallowed17); }
             }
             if (string.IsNullOrEmpty(dir))
                 dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "AI-Engineer-Exports");
@@ -986,10 +986,141 @@ namespace AIEngineer.Revit.Direct
                     case '<': sb.Append("&lt;"); break;
                     case '>': sb.Append("&gt;"); break;
                     case '"': sb.Append("&quot;"); break;
-                    default: sb.Append(c); break;
+                default: sb.Append(c); break;
                 }
             }
             return sb.ToString();
+        }
+    }
+
+    internal static class RevitDiagnosticLog
+    {
+        private static readonly object _lock = new object();
+        private static readonly Dictionary<string, int> _countsByContext = new Dictionary<string, int>(StringComparer.Ordinal);
+        private const int MaxEntriesPerContext = 3;
+        private const long MaxLogBytes = 1024 * 1024;
+
+        private static string LogPath
+        {
+            get
+            {
+                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                return Path.Combine(Path.Combine(appData, "AI-Engineer"), "plugin_diagnostics.log");
+            }
+        }
+
+        public static void Warn(string context, Exception ex)
+        {
+            if (ex == null) return;
+            try
+            {
+                string key = context ?? "revit";
+                lock (_lock)
+                {
+                    int seen;
+                    _countsByContext.TryGetValue(key, out seen);
+                    seen++;
+                    _countsByContext[key] = seen;
+                    if (seen > MaxEntriesPerContext) return;
+                    string suffix = seen == MaxEntriesPerContext ? " (further occurrences suppressed this session)" : "";
+
+                    string p = LogPath;
+                    string dir = Path.GetDirectoryName(p);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    if (File.Exists(p) && new FileInfo(p).Length > MaxLogBytes)
+                    {
+                        string bak = p + ".1";
+                        try { if (File.Exists(bak)) File.Delete(bak); File.Move(p, bak); } catch { }
+                    }
+                    string line = string.Format(
+                        CultureInfo.InvariantCulture,
+                        "[{0}] [WARN] [{1}] {2}: {3}{4}{5}",
+                        DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                        key,
+                        ex.GetType().Name,
+                        (ex.Message ?? "").Replace("\r", " ").Replace("\n", " "),
+                        suffix,
+                        Environment.NewLine);
+                    File.AppendAllText(p, line, new UTF8Encoding(false));
+                }
+            }
+            catch { }
+        }
+    }
+
+    internal static class RevitAuditLog
+    {
+        private static readonly object _lock = new object();
+        private const long MaxAuditBytes = 10 * 1024 * 1024;
+
+        private static string AuditPath
+        {
+            get
+            {
+                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                return Path.Combine(Path.Combine(appData, "AI-Engineer"), "audit_log.jsonl");
+            }
+        }
+
+        public static void Record(string documentName, string provider, string model, string toolName, bool ok, string details)
+        {
+            try
+            {
+                string trimmed = string.IsNullOrEmpty(details) ? "" : (details.Length > 800 ? details.Substring(0, 800) + "..." : details);
+                Dictionary<string, object> entry = new Dictionary<string, object>
+                {
+                    { "timestamp_utc", DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) },
+                    { "host", "revit" },
+                    { "document", documentName ?? "" },
+                    { "provider", provider ?? "" },
+                    { "model", model ?? "" },
+                    { "tool", toolName ?? "" },
+                    { "ok", ok },
+                    { "details", trimmed }
+                };
+                string line = SimpleJson.Serialize(entry) + Environment.NewLine;
+                lock (_lock)
+                {
+                    string p = AuditPath;
+                    string dir = Path.GetDirectoryName(p);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    if (File.Exists(p) && new FileInfo(p).Length > MaxAuditBytes)
+                    {
+                        string bak = p + ".1";
+                        try { if (File.Exists(bak)) File.Delete(bak); File.Move(p, bak); } catch { }
+                    }
+                    File.AppendAllText(p, line, new UTF8Encoding(false));
+                }
+            }
+            catch { }
+        }
+    }
+
+    internal static class RevitSafetyGuard
+    {
+        public static bool IsLoopbackUrl(string rawUrl)
+        {
+            Uri uri;
+            if (!Uri.TryCreate((rawUrl ?? "").Trim(), UriKind.Absolute, out uri)) return false;
+            return uri.IsLoopback ||
+                   string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(uri.Host, "::1", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string ValidateOpenAIBaseUrl(string rawUrl)
+        {
+            string trimmed = (rawUrl ?? "").Trim().TrimEnd('/');
+            if (string.IsNullOrWhiteSpace(trimmed)) return "https://api.openai.com/v1";
+            Uri uri;
+            if (!Uri.TryCreate(trimmed, UriKind.Absolute, out uri))
+                throw new InvalidOperationException("Invalid OpenAI Base URL: " + trimmed);
+            if (string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+                return trimmed;
+            if (string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase) && IsLoopbackUrl(trimmed))
+                return trimmed;
+            throw new InvalidOperationException(
+                "Insecure HTTP OpenAI Base URL is allowed only for localhost/127.0.0.1. Use https:// for remote endpoints.");
         }
     }
 }

@@ -234,7 +234,18 @@ namespace AIEngineer.Revit.Direct
             double? srcIscOpt = GetNullableDouble(item, "source_isc_ka") ?? GetNullableDouble(defs, "source_isc_ka");
             double? txKvaOpt = GetNullableDouble(item, "transformer_kva") ?? GetNullableDouble(defs, "transformer_kva");
             double txUk = Math.Max(2.0, Math.Min(15.0, GetDouble(item, "transformer_uk_percent", GetDouble(defs, "transformer_uk_percent", 6.0))));
-            double faultSec = Math.Max(0.01, Math.Min(5.0, GetDouble(item, "fault_time_sec", GetDouble(defs, "fault_time_sec", 0.1))));
+            double? faultTimeOpt = GetNullableDouble(item, "fault_time_sec") ?? GetNullableDouble(defs, "fault_time_sec");
+            double? breakerI2tOpt = GetNullableDouble(item, "breaker_i2t_a2s") ?? GetNullableDouble(defs, "breaker_i2t_a2s");
+            bool isMcbEnergyLimiting = (inA <= 63.0 && !faultTimeOpt.HasValue && !breakerI2tOpt.HasValue);
+            double faultSec = faultTimeOpt.HasValue
+                ? Math.Max(0.01, Math.Min(5.0, faultTimeOpt.Value))
+                : (isMcbEnergyLimiting ? 0.015 : 0.1);
+            string adiabaticBasis = (breakerI2tOpt.HasValue && breakerI2tOpt.Value > 0)
+                ? "breaker_i2t"
+                : (isMcbEnergyLimiting ? "mcb_energy_limiting_0.015s" : "thermal_fault_time_" + faultSec.ToString("0.###", CultureInfo.InvariantCulture) + "s");
+            string breakerCurve = (GetStr(item, "breaker_curve") ?? GetStr(defs, "breaker_curve") ?? (loadType == "motor" ? "D" : "C")).Trim().ToUpperInvariant();
+            double magMult = breakerCurve == "B" ? 5.0 : (breakerCurve == "D" ? 20.0 : 10.0);
+            double magTripA = inA * magMult;
 
             bool hasSc = false;
             double srcIscKa = 0.0, rSrc = 0.0, xSrc = 0.0;
@@ -259,7 +270,7 @@ namespace AIEngineer.Revit.Direct
 
             int chosenIdx = -1, chosenRuns = 1;
             bool upVd = false, upSc = false;
-            double chosenIz = 0, chosenVdV = 0, chosenVdPct = 0, loadIscKa = 0, minScMm2 = 0;
+            double chosenIz = 0, chosenVdV = 0, chosenVdPct = 0, loadIscKa = 0, loadIkMinA = 0, minScMm2 = 0;
 
             for (int runs = 1; runs <= 8 && chosenIdx < 0; runs++)
             {
@@ -277,7 +288,7 @@ namespace AIEngineer.Revit.Direct
                     double vdPct = (vdV / voltage) * 100.0;
                     if (vdPct > maxVd + 1e-6) { upVd = true; continue; }
 
-                    double curIsc = 0, curMinSc = 0;
+                    double curIsc = 0, curIkMin = 0, curMinSc = 0;
                     if (hasSc)
                     {
                         double rC = scLoopMult * r20 * (lenM / 1000.0) / runs;
@@ -285,13 +296,21 @@ namespace AIEngineer.Revit.Direct
                         double zT = Math.Sqrt((rSrc + rC) * (rSrc + rC) + (xSrc + xC) * (xSrc + xC));
                         double uFault = (phases == 3) ? (1.05 * uLL / Math.Sqrt(3.0)) : (1.05 * voltage);
                         curIsc = uFault / (Math.Max(1e-6, zT) * 1000.0);
-                        // Conservative IEC 60364-4-43 adiabatic check against sending-end fault current near panel origin
-                        curMinSc = (srcIscKa * 1000.0 * Math.Sqrt(faultSec)) / kAd;
+
+                        double rHotLoop = 2.0 * rOp * (lenM / 1000.0) / runs;
+                        double xLoop = 2.0 * x * (lenM / 1000.0) / runs;
+                        double zMinLoop = Math.Sqrt((rSrc + rHotLoop) * (rSrc + rHotLoop) + (xSrc + xLoop) * (xSrc + xLoop));
+                        double uPhaseNom = (phases == 3) ? (uLL / Math.Sqrt(3.0)) : voltage;
+                        curIkMin = (0.95 * uPhaseNom) / Math.Max(1e-6, zMinLoop);
+
+                        curMinSc = (breakerI2tOpt.HasValue && breakerI2tOpt.Value > 0)
+                            ? (Math.Sqrt(breakerI2tOpt.Value) / kAd)
+                            : ((srcIscKa * 1000.0 * Math.Sqrt(faultSec)) / kAd);
                         if (LvCableSizes[idx] * runs < curMinSc - 1e-6) { upSc = true; continue; }
                     }
 
                     chosenIdx = idx; chosenRuns = runs; chosenIz = izTot;
-                    chosenVdV = vdV; chosenVdPct = vdPct; loadIscKa = curIsc; minScMm2 = curMinSc;
+                    chosenVdV = vdV; chosenVdPct = vdPct; loadIscKa = curIsc; loadIkMinA = curIkMin; minScMm2 = curMinSc;
                     break;
                 }
             }
@@ -305,6 +324,7 @@ namespace AIEngineer.Revit.Direct
                            pe.ToString("0.#", CultureInfo.InvariantCulture) + "mm2 " + mat + "/" + ins + (chosenRuns > 1 ? ")" : "");
             double recIcu = hasSc ? PickIcu(srcIscKa) : (inA <= 63 ? 6.0 : (inA <= 250 ? 25.0 : 36.0));
 
+            bool magVerified = !hasSc || (loadIkMinA >= magTripA);
             Dictionary<string, object> d = new Dictionary<string, object>
             {
                 { "circuit", name },
@@ -332,18 +352,23 @@ namespace AIEngineer.Revit.Direct
                 { "max_vd_percent", maxVd },
                 { "upsized_for_vd", upVd },
                 { "upsized_for_sc", upSc },
-                { "status", "PASS" }
+                { "status", (hasSc && !magVerified) ? "WARN_IK_MIN" : "PASS" }
             };
             if (hasSc)
             {
                 d["source_isc_ka"] = Math.Round(srcIscKa, 2);
                 d["load_isc_ka"] = Math.Round(loadIscKa, 2);
+                d["load_ik_min_a"] = Math.Round(loadIkMinA, 1);
+                d["magnetic_trip_threshold_a"] = Math.Round(magTripA, 1);
+                d["magnetic_trip_verified"] = magVerified;
                 d["min_adiabatic_cable_mm2"] = Math.Round(minScMm2, 2);
+                d["adiabatic_basis"] = adiabaticBasis;
             }
             List<object> notes = new List<object>();
             if (!string.IsNullOrEmpty(fixtureCalcNote)) notes.Add(fixtureCalcNote);
             if (upVd) notes.Add("Cable upsized to satisfy voltage drop limit (" + maxVd.ToString("0.#", CultureInfo.InvariantCulture) + "%).");
-            if (upSc) notes.Add("Cable upsized for short-circuit thermal withstand (k*S/sqrt(t)).");
+            if (upSc) notes.Add("Cable upsized for short-circuit thermal withstand (" + adiabaticBasis + ").");
+            if (hasSc && !magVerified) notes.Add("WARN_IK_MIN: Minimum fault current (" + Math.Round(loadIkMinA, 1).ToString(CultureInfo.InvariantCulture) + " A) below magnetic trip (" + Math.Round(magTripA, 1).ToString(CultureInfo.InvariantCulture) + " A curve " + breakerCurve + ").");
             if (chosenRuns > 1) notes.Add("Parallel runs selected (" + chosenRuns.ToString(CultureInfo.InvariantCulture) + "x" + mm2.ToString("0.#", CultureInfo.InvariantCulture) + "mm2); ensure identical lengths & phase symmetry.");
             if (loadType == "motor") notes.Add("Motor circuit: select Type C/D MCB or MPCB sized for starting inrush (IEC 60947-4-1).");
             if (notes.Count > 0) d["notes"] = notes;

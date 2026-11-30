@@ -189,7 +189,7 @@ namespace AIEngineer.AutoCAD
                 {
                     string initDir = null;
                     try { if (!string.IsNullOrWhiteSpace(doc.Name) && Path.IsPathRooted(doc.Name)) initDir = Path.GetDirectoryName(doc.Name); }
-                    catch { }
+                    catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadTextAndAttributesTools:L192", __swallowed1); }
                     string picked = ExcelTableInterop.BrowseOpenSpreadsheetPath(initDir);
                     if (string.IsNullOrWhiteSpace(picked))
                         return Err("تم إلغاء اختيار ملف Excel لمزامنة الـ Attributes.");
@@ -272,7 +272,7 @@ namespace AIEngineer.AutoCAD
                             }
                             if (blkTouched)
                             {
-                                try { br.RecordGraphicsModified(true); } catch { }
+                                try { br.RecordGraphicsModified(true); } catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadTextAndAttributesTools:L275", __swallowed2); }
                                 updatedBlocks++;
                             }
                         }

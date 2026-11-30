@@ -285,7 +285,7 @@ namespace AIEngineer.AutoCAD
                         attrText += " " + ar.TextString.Trim();
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadSpatialIndex:L288", __swallowed1); }
             return attrText.Trim();
         }
 
@@ -476,7 +476,7 @@ namespace AIEngineer.AutoCAD
                     maxY = Math.Max(maxY, ex.MaxPoint.Y);
                 }
             }
-            catch { }
+            catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadSpatialIndex:L479", __swallowed2); }
 
             double dx = ep.X - sp.X;
             double dy = ep.Y - sp.Y;

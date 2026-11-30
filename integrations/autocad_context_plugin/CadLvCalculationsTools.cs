@@ -113,7 +113,11 @@ namespace AIEngineer.AutoCAD
             public bool HasShortCircuit;
             public double SourceIscKa;
             public double LoadIscKa;
+            public double LoadIkMinA;
+            public double MagneticTripThresholdA;
+            public bool MagneticTripVerified;
             public double MinAdiabaticCableMm2;
+            public string AdiabaticBasis;
             public string Status;
             public List<string> Notes = new List<string>();
         }
@@ -409,11 +413,22 @@ namespace AIEngineer.AutoCAD
                 if (LvStandardCableSizesMm2[i] >= minSizeMm2 - 1e-6) { minIdx = i; break; }
             }
 
-            // Optional short-circuit parameters
+            // Optional short-circuit parameters (IEC 60909 / IEC 60364-4-41 & 4-43)
             double? sourceIscOpt = GetNullableDouble(item, "source_isc_ka") ?? GetNullableDouble(defaults, "source_isc_ka");
             double? txKvaOpt = GetNullableDouble(item, "transformer_kva") ?? GetNullableDouble(defaults, "transformer_kva");
             double txUkPct = Math.Max(2.0, Math.Min(15.0, GetDouble(item, "transformer_uk_percent", GetDouble(defaults, "transformer_uk_percent", 6.0))));
-            double faultTimeSec = Math.Max(0.01, Math.Min(5.0, GetDouble(item, "fault_time_sec", GetDouble(defaults, "fault_time_sec", 0.1))));
+            double? faultTimeOpt = GetNullableDouble(item, "fault_time_sec") ?? GetNullableDouble(defaults, "fault_time_sec");
+            double? breakerI2tOpt = GetNullableDouble(item, "breaker_i2t_a2s") ?? GetNullableDouble(defaults, "breaker_i2t_a2s");
+            bool isMcbEnergyLimiting = (breakerA <= 63.0 && !faultTimeOpt.HasValue && !breakerI2tOpt.HasValue);
+            double faultTimeSec = faultTimeOpt.HasValue
+                ? Math.Max(0.01, Math.Min(5.0, faultTimeOpt.Value))
+                : (isMcbEnergyLimiting ? 0.015 : 0.1);
+            string adiabaticBasis = (breakerI2tOpt.HasValue && breakerI2tOpt.Value > 0)
+                ? "breaker_i2t"
+                : (isMcbEnergyLimiting ? "mcb_energy_limiting_0.015s" : "thermal_fault_time_" + faultTimeSec.ToString("0.###", CultureInfo.InvariantCulture) + "s");
+            string breakerCurve = (GetStr(item, "breaker_curve") ?? GetStr(defaults, "breaker_curve") ?? (loadType == "motor" ? "D" : "C")).Trim().ToUpperInvariant();
+            double magMult = breakerCurve == "B" ? 5.0 : (breakerCurve == "D" ? 20.0 : 10.0);
+            double magTripA = breakerA * magMult;
 
             bool hasSc = false;
             double sourceIscKa = 0.0;
@@ -452,6 +467,7 @@ namespace AIEngineer.AutoCAD
             double chosenVdV = 0.0;
             double chosenVdPct = 0.0;
             double loadIscKa = 0.0;
+            double loadIkMinA = 0.0;
             double minScMm2 = 0.0;
 
             double sinPhi = Math.Sqrt(Math.Max(0.0, 1.0 - pf * pf));
@@ -480,6 +496,7 @@ namespace AIEngineer.AutoCAD
                     }
 
                     double curLoadIscKa = 0.0;
+                    double curLoadIkMinA = 0.0;
                     double curMinScMm2 = 0.0;
                     if (hasSc)
                     {
@@ -489,8 +506,18 @@ namespace AIEngineer.AutoCAD
                         double zTot = Math.Sqrt((rSrcOhm + rCab) * (rSrcOhm + rCab) + (xSrcOhm + xCab) * (xSrcOhm + xCab));
                         double uFault = (phases == 3) ? (1.05 * uLineV / Math.Sqrt(3.0)) : (1.05 * voltageV);
                         curLoadIscKa = uFault / (Math.Max(1e-6, zTot) * 1000.0);
-                        // Conservative IEC 60364-4-43 adiabatic check against sending-end fault current near panel origin
-                        curMinScMm2 = (sourceIscKa * 1000.0 * Math.Sqrt(faultTimeSec)) / kAdiabatic;
+
+                        // Minimum fault current (IEC 60364-4-41 / IEC 60909): c_min=0.95, hot conductor loop resistance (2*R_hot + 2*X)
+                        double rCabHotLoop = 2.0 * rOp * (lengthM / 1000.0) / runs;
+                        double xCabLoop = 2.0 * xCable * (lengthM / 1000.0) / runs;
+                        double zMinLoop = Math.Sqrt((rSrcOhm + rCabHotLoop) * (rSrcOhm + rCabHotLoop) + (xSrcOhm + xCabLoop) * (xSrcOhm + xCabLoop));
+                        double uPhaseNom = (phases == 3) ? (uLineV / Math.Sqrt(3.0)) : voltageV;
+                        curLoadIkMinA = (0.95 * uPhaseNom) / Math.Max(1e-6, zMinLoop);
+
+                        // IEC 60364-4-43 adiabatic check: use manufacturer I^2*t when provided, else fault clearing time
+                        curMinScMm2 = (breakerI2tOpt.HasValue && breakerI2tOpt.Value > 0)
+                            ? (Math.Sqrt(breakerI2tOpt.Value) / kAdiabatic)
+                            : ((sourceIscKa * 1000.0 * Math.Sqrt(faultTimeSec)) / kAdiabatic);
                         if (LvStandardCableSizesMm2[idx] * runs < curMinScMm2 - 1e-6)
                         {
                             upsizedForSc = true;
@@ -505,6 +532,7 @@ namespace AIEngineer.AutoCAD
                     chosenVdV = vdV;
                     chosenVdPct = vdPct;
                     loadIscKa = curLoadIscKa;
+                    loadIkMinA = curLoadIkMinA;
                     minScMm2 = curMinScMm2;
                     break;
                 }
@@ -561,15 +589,21 @@ namespace AIEngineer.AutoCAD
             res.HasShortCircuit = hasSc;
             res.SourceIscKa = Math.Round(sourceIscKa, 2);
             res.LoadIscKa = Math.Round(loadIscKa, 2);
+            res.LoadIkMinA = Math.Round(loadIkMinA, 1);
+            res.MagneticTripThresholdA = Math.Round(magTripA, 1);
+            res.MagneticTripVerified = !hasSc || (loadIkMinA >= magTripA);
             res.MinAdiabaticCableMm2 = Math.Round(minScMm2, 2);
-            res.Status = "PASS";
+            res.AdiabaticBasis = adiabaticBasis;
+            res.Status = (hasSc && !res.MagneticTripVerified) ? "WARN_IK_MIN" : "PASS";
 
             if (!string.IsNullOrEmpty(fixtureCalcNote))
                 res.Notes.Add(fixtureCalcNote);
             if (upsizedForVd)
                 res.Notes.Add("Cable upsized to satisfy voltage drop limit (" + maxVdPct.ToString("0.#", CultureInfo.InvariantCulture) + "%).");
             if (upsizedForSc)
-                res.Notes.Add("Cable upsized for short-circuit thermal withstand (k*S/sqrt(t)).");
+                res.Notes.Add("Cable upsized for short-circuit thermal withstand (" + adiabaticBasis + ").");
+            if (hasSc && !res.MagneticTripVerified)
+                res.Notes.Add("WARN_IK_MIN: Minimum end-of-line fault current (" + res.LoadIkMinA.ToString("0.#", CultureInfo.InvariantCulture) + " A) is below instantaneous magnetic trip threshold (" + res.MagneticTripThresholdA.ToString("0.#", CultureInfo.InvariantCulture) + " A for curve " + breakerCurve + "); check RCD/earth-fault or upsize cable.");
             if (chosenRuns > 1)
                 res.Notes.Add("Parallel runs selected (" + chosenRuns.ToString(CultureInfo.InvariantCulture) + "x" + cableMm2.ToString("0.#", CultureInfo.InvariantCulture) + "mm2); ensure identical lengths & phase symmetry.");
             if (loadType == "motor")
@@ -643,7 +677,11 @@ namespace AIEngineer.AutoCAD
                 {
                     itemDict["source_isc_ka"] = r.SourceIscKa;
                     itemDict["load_isc_ka"] = r.LoadIscKa;
+                    itemDict["load_ik_min_a"] = r.LoadIkMinA;
+                    itemDict["magnetic_trip_threshold_a"] = r.MagneticTripThresholdA;
+                    itemDict["magnetic_trip_verified"] = r.MagneticTripVerified;
                     itemDict["min_adiabatic_cable_mm2"] = r.MinAdiabaticCableMm2;
+                    itemDict["adiabatic_basis"] = r.AdiabaticBasis;
                 }
                 resultDicts.Add(itemDict);
             }
@@ -707,7 +745,7 @@ namespace AIEngineer.AutoCAD
                 using (DocumentLock docLock = doc.LockDocument())
                 using (Transaction tr = db.TransactionManager.StartTransaction())
                 {
-                    if (!db.TileMode) { try { db.TileMode = true; } catch { } }
+                    if (!db.TileMode) { try { db.TileMode = true; } catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadLvCalculationsTools:L748", __swallowed1); } }
                     BlockTableRecord ms = (BlockTableRecord)tr.GetObject(
                         SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
                     Extents3d? mainExt = null;
@@ -725,7 +763,7 @@ namespace AIEngineer.AutoCAD
                                 else { Extents3d cur = mainExt.Value; cur.AddExtents(e); mainExt = cur; }
                             }
                         }
-                        catch { }
+                        catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadLvCalculationsTools:L766", __swallowed2); }
                     }
                     tableExt = RenderStyledScheduleTable(
                         doc, db, ms, tr, sheet, "_AI_LV_CALC_TABLE",

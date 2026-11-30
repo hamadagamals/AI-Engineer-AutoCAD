@@ -136,7 +136,7 @@ namespace AcCoreRegressionHarness
                 int coreSchemaErrors = 0;
                 int newToolDescErrors = 0;
                 HashSet<string> strictTools = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-                    "find_blocks_along_path", "trace_all_circuits", "generate_panel_schedule_and_sld", "audit_electrical_drawing", "manage_project_legend_db", "guided_circuit_inventory", "capture_visual_view", "design_panel_manufacturing_layout", "build_distribution_network_and_sld"
+                    "find_blocks_along_path", "trace_all_circuits", "generate_panel_schedule_and_sld", "audit_electrical_drawing", "manage_project_legend_db", "guided_circuit_inventory", "capture_visual_view", "design_panel_manufacturing_layout", "build_distribution_network_and_sld", "electrical_shop_drawing"
                 };
 
                 foreach (Dictionary<string, object> s in specs)
@@ -168,7 +168,7 @@ namespace AcCoreRegressionHarness
                     }
                 }
                 ed.WriteMessage("\nAUTOCAD_TOOLS=" + specs.Count + "|SCHEMA_ERRORS=" + (coreSchemaErrors + newToolDescErrors) + "\n");
-                AssertTrue(specs.Count == 45, "Expected 45 tools, got " + specs.Count);
+                AssertTrue(specs.Count == 47, "Expected 47 tools, got " + specs.Count);
                 AssertTrue(coreSchemaErrors == 0 && newToolDescErrors == 0, "Schema errors found");
 
                 MethodInfo selectSpecs = agentType.GetMethod("SelectRelevantToolSpecs", flags);
@@ -198,6 +198,10 @@ namespace AcCoreRegressionHarness
                 AssertTrue(rMfg.Contains("design_panel_manufacturing_layout"), "Panel Mfg router missing tool");
                 AssertTrue(rInv.Contains("guided_circuit_inventory") && rInv.Contains("manage_project_legend_db"), "Guided inventory router missing tools");
                 AssertTrue(rDist.Contains("build_distribution_network_and_sld"), "Distribution network router missing build_distribution_network_and_sld");
+                List<string> rSketch = new List<string>();
+                foreach (Dictionary<string, object> rs in (List<Dictionary<string, object>>)selectSpecs.Invoke(null, new object[] { "\u062d\u0648\u0644 \u0627\u0644\u0643\u0631\u0648\u0643\u064a \u0625\u0644\u0649 \u0645\u062e\u0637\u0637 \u0645\u0639\u0645\u0627\u0631\u064a" }))
+                    rSketch.Add(GetStrVal(rs, "name"));
+                AssertTrue(rSketch.Contains("design_architectural_floorplan") && rSketch.Contains("extract_sketch_from_cad"), "Sketch router missing arch/extract_sketch tools");
 
                 // 1B. Verify UserRequestsUndoOrRestore does NOT falsely match "مرجع" (reference) or "مراجعة"
                 MethodInfo reqUndo = agentType.GetMethod("UserRequestsUndoOrRestore", flags);
@@ -2833,6 +2837,190 @@ namespace AcCoreRegressionHarness
                 AssertTrue(roomPolyCount17l == 4 && lPolyVerts == 6,
                     "Test 17L expected 4 A-ROOMS polylines including one 6-vertex L-shape, got count=" + roomPolyCount17l + ", lVerts=" + lPolyVerts);
                 ed.WriteMessage("\nTEST17L=OK|L_SHAPE_SKETCH|ROOMS=4|POLY6=TRUE|W=5.20|D=14.20\n");
+
+                // TEST17M: Phase 8.2 Sketch Extraction from CAD Geometry + Explicit Windows + Preview Layer Commit (AIENG_PREVIEW_ORIG)
+                List<ObjectId> sketch17mIds = new List<ObjectId>();
+                using (Transaction tr17m = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt17m = (BlockTable)tr17m.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms17m = (BlockTableRecord)tr17m.GetObject(bt17m[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                    Polyline r1Poly = new Polyline();
+                    r1Poly.Layer = "0";
+                    r1Poly.AddVertexAt(0, new Point2d(100.0, 0.0), 0, 0, 0);
+                    r1Poly.AddVertexAt(1, new Point2d(104.0, 0.0), 0, 0, 0);
+                    r1Poly.AddVertexAt(2, new Point2d(104.0, 4.0), 0, 0, 0);
+                    r1Poly.AddVertexAt(3, new Point2d(100.0, 4.0), 0, 0, 0);
+                    r1Poly.Closed = true;
+                    ms17m.AppendEntity(r1Poly);
+                    tr17m.AddNewlyCreatedDBObject(r1Poly, true);
+                    sketch17mIds.Add(r1Poly.ObjectId);
+
+                    Polyline r2Poly = new Polyline();
+                    r2Poly.Layer = "0";
+                    r2Poly.AddVertexAt(0, new Point2d(104.0, 0.0), 0, 0, 0);
+                    r2Poly.AddVertexAt(1, new Point2d(108.0, 0.0), 0, 0, 0);
+                    r2Poly.AddVertexAt(2, new Point2d(108.0, 4.0), 0, 0, 0);
+                    r2Poly.AddVertexAt(3, new Point2d(104.0, 4.0), 0, 0, 0);
+                    r2Poly.Closed = true;
+                    ms17m.AppendEntity(r2Poly);
+                    tr17m.AddNewlyCreatedDBObject(r2Poly, true);
+                    sketch17mIds.Add(r2Poly.ObjectId);
+
+                    sketch17mIds.Add(AddText(ms17m, tr17m, new Point3d(102.0, 2.0, 0), "المعيشة", 0.2, "0"));
+                    sketch17mIds.Add(AddText(ms17m, tr17m, new Point3d(106.0, 2.0, 0), "غرفة النوم", 0.2, "0"));
+                    tr17m.Commit();
+                }
+
+                List<string> sketch17mHandles = new List<string>();
+                using (Transaction trH = db.TransactionManager.StartTransaction())
+                {
+                    foreach (ObjectId oid in sketch17mIds)
+                        sketch17mHandles.Add(trH.GetObject(oid, OpenMode.ForRead).Handle.ToString());
+                    trH.Commit();
+                }
+
+                Dictionary<string, object> r17mExtract = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "extract_sketch_from_cad",
+                    new Dictionary<string, object>
+                    {
+                        { "handles", sketch17mHandles.ToArray() },
+                        { "units_per_m", 1.0 },
+                        { "build", true },
+                        { "preview_only", true },
+                        { "replace_existing", true },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17mExtract, "ok") && GetIntVal(r17mExtract, "rooms_extracted") == 2,
+                    "Test 17M extract_sketch_from_cad failed: " + jss.Serialize(r17mExtract));
+
+                int revCount17m = 0;
+                using (Transaction trChk1 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable btChk = (BlockTable)trChk1.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord msChk = (BlockTableRecord)trChk1.GetObject(btChk[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in msChk)
+                    {
+                        Entity ent = trChk1.GetObject(oid, OpenMode.ForRead) as Entity;
+                        if (ent != null && string.Equals(ent.Layer, "_AI_PREVIEW_REVIEW", StringComparison.OrdinalIgnoreCase))
+                            revCount17m++;
+                    }
+                    trChk1.Commit();
+                }
+                AssertTrue(revCount17m > 0, "Test 17M expected entities on _AI_PREVIEW_REVIEW when preview_only=true");
+
+                Dictionary<string, object> r17mApp = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "approve_or_rollback_preview",
+                    new Dictionary<string, object> { { "action", "approve" } }
+                });
+                AssertTrue(GetBoolVal(r17mApp, "ok"), "Test 17M approve_or_rollback_preview failed");
+
+                int restoredRooms17m = 0;
+                int restoredWalls17m = 0;
+                using (Transaction trChk2 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable btChk2 = (BlockTable)trChk2.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord msChk2 = (BlockTableRecord)trChk2.GetObject(btChk2[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in msChk2)
+                    {
+                        Entity ent = trChk2.GetObject(oid, OpenMode.ForRead) as Entity;
+                        if (ent == null) continue;
+                        if (string.Equals(ent.Layer, "A-ROOMS", StringComparison.OrdinalIgnoreCase)) restoredRooms17m++;
+                        if (string.Equals(ent.Layer, "A-WALLS", StringComparison.OrdinalIgnoreCase)) restoredWalls17m++;
+                    }
+                    trChk2.Commit();
+                }
+                AssertTrue(restoredRooms17m == 2 && restoredWalls17m > 0,
+                    "Test 17M expected AIENG_PREVIEW_ORIG to restore A-ROOMS=2 and A-WALLS>0, got rooms=" + restoredRooms17m + ", walls=" + restoredWalls17m);
+
+                Dictionary<string, object> r17mWin = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_architectural_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "validate_only" },
+                        { "sketch_mode", true },
+                        { "coordinate_mode", "centerline" },
+                        { "rooms", new object[]
+                            {
+                                new Dictionary<string, object> { { "name", "صالة" }, { "category", "living" }, { "x_m", 0.0 }, { "y_m", 0.0 }, { "width_m", 4.0 }, { "depth_m", 4.0 } },
+                                new Dictionary<string, object> { { "name", "نوم" }, { "category", "bedroom" }, { "x_m", 4.0 }, { "y_m", 0.0 }, { "width_m", 4.0 }, { "depth_m", 4.0 } }
+                            }
+                        },
+                        { "explicit_doors", new object[]
+                            {
+                                new Dictionary<string, object> { { "from", "EXTERIOR" }, { "to", "صالة" }, { "side", "south" }, { "offset_m", 0.5 }, { "width_m", 1.0 } },
+                                new Dictionary<string, object> { { "from", "صالة" }, { "to", "نوم" }, { "side", "west" }, { "position", "start" }, { "width_m", 0.9 } }
+                            }
+                        },
+                        { "explicit_windows", new object[]
+                            {
+                                new Dictionary<string, object> { { "room", "نوم" }, { "side", "north" }, { "width_m", 1.5 } }
+                            }
+                        }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17mWin, "ok") && GetIntVal(r17mWin, "doors_planned") == 2 && GetIntVal(r17mWin, "windows_planned") == 1,
+                    "Test 17M explicit_doors/explicit_windows validation failed: " + jss.Serialize(r17mWin));
+                ed.WriteMessage("\nTEST17M=OK|CAD_SKETCH_EXTRACT|PREVIEW_RESTORE|EXPLICIT_WIN=1\n");
+
+                // 18. Interactive Electrical Shop-Drawing Engine: 3m sticks, couplings, elbows, pull-box splitting, Leader tags & BOQ
+                List<string> rShop = new List<string>();
+                foreach (Dictionary<string, object> rs in (List<Dictionary<string, object>>)selectSpecs.Invoke(null, new object[] { "\u0634\u0648\u0628 \u062f\u0631\u0648\u064a\u0646\u062c \u0645\u0648\u0627\u0633\u064a\u0631 EMT 20mm \u0648\u0639\u0644\u0628\u0629 \u062a\u0631\u064a\u064a\u062d \u0648\u062c\u0644\u0628" }))
+                    rShop.Add(GetStrVal(rs, "name"));
+                AssertTrue(rShop.Contains("electrical_shop_drawing"), "Shop drawing router missing electrical_shop_drawing");
+
+                Dictionary<string, object> r18Cat = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object> { { "action", "list_catalog" } }
+                });
+                AssertTrue(GetBoolVal(r18Cat, "ok"), "Test 18 list_catalog failed");
+
+                // Route: 4.5m horizontal + 90 deg turn + 5.0m vertical = ~9.5m (with 3.0m sticks & P+R+N+E wires)
+                Dictionary<string, object> r18Route = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_path" },
+                        { "panel_name", "DB-L1" },
+                        { "circuit_name", "R1" },
+                        { "carrier_kind", "conduit" },
+                        { "conduit_type", "EMT" },
+                        { "conduit_diameter_mm", 20 },
+                        { "standard_stick_m", 3.0 },
+                        { "wire_preset", "P+R+N+E" },
+                        { "wire_size_mm2", 2.5 },
+                        { "points", new object[] {
+                            new object[] { 0.0, 0.0 },
+                            new object[] { 4500.0, 0.0 },
+                            new object[] { 4500.0, 5000.0 }
+                        }},
+                        { "auto_tag", true },
+                        { "update_boq", true }
+                    }
+                });
+                AssertTrue(GetBoolVal(r18Route, "ok"), "Test 18 route_path failed: " + jss.Serialize(r18Route));
+                AssertTrue(GetIntVal(r18Route, "total_elbows") == 1, "Test 18 expected 1 90-deg elbow, got " + jss.Serialize(r18Route));
+                AssertTrue(GetIntVal(r18Route, "total_couplings") >= 2, "Test 18 expected >=2 couplings on >9m route, got " + jss.Serialize(r18Route));
+
+                // Snap a pull_box right at the corner-before segment (2.25m along first leg -> should split into 2 spans!)
+                Dictionary<string, object> r18Box = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "place_box" },
+                        { "box_kind", "pull_box" },
+                        { "x", 2250.0 },
+                        { "y", 0.0 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r18Box, "ok"), "Test 18 place_box failed: " + jss.Serialize(r18Box));
+
+                Dictionary<string, object> r18St = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object> { { "action", "status" } }
+                });
+                AssertTrue(GetBoolVal(r18St, "ok") && GetIntVal(r18St, "routes_count") >= 1, "Test 18 status failed");
+                ed.WriteMessage("\nTEST18=OK|SHOP_ROUTE|ELBOWS|3M_COUPLINGS|PULLBOX_SPLIT|BOQ_TABLE\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

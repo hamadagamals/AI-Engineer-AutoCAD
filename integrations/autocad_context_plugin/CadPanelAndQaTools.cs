@@ -1136,7 +1136,7 @@ namespace AIEngineer.AutoCAD
 
                 if (drawPanelSchedule || drawSld)
                 {
-                    if (!db.TileMode) { try { db.TileMode = true; } catch { } }
+                    if (!db.TileMode) { try { db.TileMode = true; } catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadPanelAndQaTools:L1139", __swallowed1); } }
                     List<ObjectId> createdIds = new List<ObjectId>();
                     List<ObjectId> erasedIds = new List<ObjectId>();
                     Extents3d? lastScheduleExt = null;
@@ -1214,7 +1214,7 @@ namespace AIEngineer.AutoCAD
 
                     if (zoom && allCreatedExt.HasValue && IsFiniteBounds(allCreatedExt.Value))
                         ZoomToExtents3d(doc, allCreatedExt.Value, 1.15);
-                    try { doc.Editor.UpdateScreen(); } catch { }
+                    try { doc.Editor.UpdateScreen(); } catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadPanelAndQaTools:L1217", __swallowed2); }
                 }
 
                 List<object> panelDicts = new List<object>();
@@ -1516,7 +1516,7 @@ namespace AIEngineer.AutoCAD
                                 LvCircuitCalcResult recCalc = ComputeSingleLvCircuit(calcIn, recDefaults, ci + 1);
                                 recCable = recCalc.CableDesignation + " (VD=" + recCalc.VoltageDropPercent.ToString("0.00", CultureInfo.InvariantCulture) + "%)";
                             }
-                            catch { }
+                            catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("CadPanelAndQaTools:L1519", __swallowed3); }
 
                             issues.Add(new ElectricalQaIssue
                             {
@@ -1646,7 +1646,7 @@ namespace AIEngineer.AutoCAD
 
                 if (drawMarkers || drawReportTable)
                 {
-                    if (!db.TileMode) { try { db.TileMode = true; } catch { } }
+                    if (!db.TileMode) { try { db.TileMode = true; } catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadPanelAndQaTools:L1649", __swallowed4); } }
                     List<ObjectId> createdIds = new List<ObjectId>();
                     List<ObjectId> erasedIds = new List<ObjectId>();
 
@@ -1721,7 +1721,7 @@ namespace AIEngineer.AutoCAD
 
                     if (zoom && qaExt.HasValue && IsFiniteBounds(qaExt.Value))
                         ZoomToExtents3d(doc, qaExt.Value, 1.18);
-                    try { doc.Editor.UpdateScreen(); } catch { }
+                    try { doc.Editor.UpdateScreen(); } catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadPanelAndQaTools:L1724", __swallowed5); }
                 }
 
                 List<object> issueDicts = new List<object>();

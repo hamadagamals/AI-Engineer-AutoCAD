@@ -324,7 +324,7 @@ namespace AIEngineer.AutoCAD
             Point2d dbPosM = new Point2d(0, 0);
 
             bool switchedToModel = false;
-            try { if (!db.TileMode) { db.TileMode = true; switchedToModel = true; } } catch { }
+            try { if (!db.TileMode) { db.TileMode = true; switchedToModel = true; } } catch (System.Exception __swallowed1) { CadDiagnosticLog.Warn("CadMepDistributionTools:L327", __swallowed1); }
 
             using (DocumentLock docLock = doc.LockDocument())
             {
@@ -416,7 +416,7 @@ namespace AIEngineer.AutoCAD
                                     else { Extents3d m = mainDrawingExt.Value; m.AddExtents(ex); mainDrawingExt = m; }
                                 }
                             }
-                            catch { }
+                            catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadMepDistributionTools:L419", __swallowed2); }
                         }
 
                         BlockReference br = ent as BlockReference;
