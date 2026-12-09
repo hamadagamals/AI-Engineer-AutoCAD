@@ -367,6 +367,9 @@ namespace AIEngineer.Eplan.Plugin
                         case "import_components_from_excel":
                             res = EplanMutator.ImportComponentsFromExcel(p, elkPath, backupDir, args);
                             break;
+                        case "draw_single_line_diagram":
+                            res = EplanMutator.DrawSingleLineDiagram(p, elkPath, backupDir, args);
+                            break;
                         default:
                             res = new Dictionary<string, object>
                             {
@@ -409,7 +412,8 @@ namespace AIEngineer.Eplan.Plugin
                    op == "draw_annotations" || op == "generate_reports" ||
                    op == "renumber_pages" || op == "renumber_devices" ||
                    op == "apply_placeholder" || op == "place_symbol_and_wire" ||
-                   op == "generate_2d_panel_layout" || op == "import_components_from_excel";
+                   op == "generate_2d_panel_layout" || op == "import_components_from_excel" ||
+                   op == "draw_single_line_diagram";
         }
 
         public void Dispose()

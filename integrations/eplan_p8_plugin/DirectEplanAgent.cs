@@ -162,7 +162,8 @@ namespace AIEngineer.Eplan.Plugin
                    n == "renumber_pages" || n == "renumber_devices" ||
                    n == "apply_placeholder" || n == "place_symbol_and_wire" ||
                    n == "generate_2d_panel_layout" || n == "create_project" ||
-                   n == "import_components_from_excel" || n == "create_project_from_excel";
+                   n == "import_components_from_excel" || n == "create_project_from_excel" ||
+                   n == "draw_single_line_diagram";
         }
 
         private static bool DetectUngroundedClaim(string text, List<string> tools)
@@ -422,7 +423,24 @@ namespace AIEngineer.Eplan.Plugin
                         { "customerName", Prop("string", "Customer name") },
                         { "creator", Prop("string", "Engineer name") },
                         { "placeOnSchematics", Prop("boolean", "Place symbols on schematic pages (default true)") }
-                    }, new[] { "projectName", "filePath" })
+                    }, new[] { "projectName", "filePath" }),
+                MakeTool("draw_single_line_diagram", "Draw a complete distribution panel Single Line Diagram (SLD) on a CircuitSingleLine page with Main Incomer Breaker, Main Busbar, Panel Enclosure, and Branch Feeders/Breakers with ratings, cables, and load labels.",
+                    new Dictionary<string, object>
+                    {
+                        { "pageName", Prop("string", "Optional existing SLD page name") },
+                        { "counter", Prop("string", "Optional page number counter") },
+                        { "panelName", Prop("string", "Distribution panel name e.g. MDB-01") },
+                        { "title", Prop("string", "Page title") },
+                        { "supplyVoltage", Prop("string", "Supply voltage e.g. '3x400V / 230V 50Hz'") },
+                        { "mainBreakerTag", Prop("string", "Main breaker tag (default -Q0)") },
+                        { "mainBreakerRating", Prop("string", "Main breaker rating e.g. '40A'") },
+                        { "mainBreakerPartNr", Prop("string", "Optional main breaker model/part number") },
+                        { "mainCableSpec", Prop("string", "Incoming cable spec e.g. '4x10mm2 Cu'") },
+                        { "branchCount", Prop("integer", "Number of branch breakers if branches array is not passed (e.g. 4)") },
+                        { "branchRating", Prop("string", "Default branch breaker rating e.g. '16A'") },
+                        { "branchPartNr", Prop("string", "Optional default branch breaker model") },
+                        { "branchCableSpec", Prop("string", "Default branch cable spec e.g. '3x2.5mm2 Cu'") }
+                    }, new string[0])
             };
         }
 
@@ -480,11 +498,17 @@ namespace AIEngineer.Eplan.Plugin
 
             var toolsPayload = new[] { new Dictionary<string, object> { { "functionDeclarations", GetToolSchemas() } } };
             var models = new List<string>();
-            string[] cands = { model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash" };
+            string[] cands = { model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-flash-lite-latest" };
             for (int c = 0; c < cands.Length; c++)
             {
                 string cm = (cands[c] ?? "").Trim();
-                if (!string.IsNullOrEmpty(cm) && !models.Contains(cm)) models.Add(cm);
+                if (string.IsNullOrEmpty(cm)) continue;
+                if (string.Equals(cm, "gemini-2.0-flash", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cm, "gemini-3.5-flash", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cm, "gemini-3.5-flash-lite", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cm, "gemini-3.6-flash", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!models.Contains(cm)) models.Add(cm);
             }
 
             string activeModel = models[0];

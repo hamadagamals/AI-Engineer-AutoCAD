@@ -327,11 +327,17 @@ namespace AIEngineer.Eplan.Plugin
         private static string TranscribeWithGemini(string apiKey, string model, byte[] wavBytes)
         {
             var models = new List<string>();
-            string[] candidates = { model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash" };
+            string[] candidates = { "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-flash-lite-latest", model };
             for (int c = 0; c < candidates.Length; c++)
             {
                 string cm = (candidates[c] ?? "").Trim();
-                if (!string.IsNullOrEmpty(cm) && !models.Contains(cm)) models.Add(cm);
+                if (string.IsNullOrEmpty(cm)) continue;
+                if (string.Equals(cm, "gemini-2.0-flash", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cm, "gemini-3.5-flash", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cm, "gemini-3.5-flash-lite", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cm, "gemini-3.6-flash", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!models.Contains(cm)) models.Add(cm);
             }
 
             string b64 = Convert.ToBase64String(wavBytes);

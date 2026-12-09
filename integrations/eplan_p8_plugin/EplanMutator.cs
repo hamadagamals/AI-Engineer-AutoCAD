@@ -815,6 +815,207 @@ namespace AIEngineer.Eplan.Plugin
             return res;
         }
 
+        public static Dictionary<string, object> DrawSingleLineDiagram(
+            Project p, string elkPath, string backupDir, Dictionary<string, object> args)
+        {
+            string pageName = EplanSafety.GetArgString(args, "pageName", "").Trim();
+            string counter = EplanSafety.GetArgString(args, "counter", "").Trim();
+            string panelName = EplanSafety.GetArgString(args, "panelName", "MDB-01").Trim();
+            string title = EplanSafety.GetArgString(args, "title", "Single Line Diagram - " + panelName).Trim();
+            string plotFrame = EplanSafety.GetArgString(args, "plotFrame", "FN1_001").Trim();
+            string supplyVoltage = EplanSafety.GetArgString(args, "supplyVoltage", "3x400V / 230V 50Hz").Trim();
+            string mainTag = EplanSafety.GetArgString(args, "mainBreakerTag", "-Q0").Trim();
+            string mainRating = EplanSafety.GetArgString(args, "mainBreakerRating", "40A").Trim();
+            string mainPart = EplanSafety.GetArgString(args, "mainBreakerPartNr", "").Trim();
+            string mainCable = EplanSafety.GetArgString(args, "mainCableSpec", "4x10mm2 Cu").Trim();
+
+            int defaultBranches = Math.Max(1, Math.Min(12, EplanSafety.GetArgInt(args, "branchCount", 4)));
+            string defaultBranchRating = EplanSafety.GetArgString(args, "branchRating", "16A").Trim();
+            string defaultBranchPart = EplanSafety.GetArgString(args, "branchPartNr", "").Trim();
+            string defaultBranchCable = EplanSafety.GetArgString(args, "branchCableSpec", "3x2.5mm2 Cu").Trim();
+
+            var branchList = new List<Dictionary<string, string>>();
+            if (args != null && args.ContainsKey("branches") && args["branches"] is IEnumerable)
+            {
+                int idx = 1;
+                foreach (object item in (IEnumerable)args["branches"])
+                {
+                    var bm = item as Dictionary<string, object>;
+                    if (bm == null) continue;
+                    branchList.Add(new Dictionary<string, string>
+                    {
+                        { "tag", EplanSafety.GetArgString(bm, "tag", "-Q" + idx) },
+                        { "rating", EplanSafety.GetArgString(bm, "rating", defaultBranchRating) },
+                        { "partNr", EplanSafety.GetArgString(bm, "partNr", defaultBranchPart) },
+                        { "cableSpec", EplanSafety.GetArgString(bm, "cableSpec", defaultBranchCable) },
+                        { "loadName", EplanSafety.GetArgString(bm, "loadName", "Circuit " + idx) }
+                    });
+                    idx++;
+                }
+            }
+            if (branchList.Count == 0)
+            {
+                for (int i = 1; i <= defaultBranches; i++)
+                {
+                    branchList.Add(new Dictionary<string, string>
+                    {
+                        { "tag", "-Q" + i },
+                        { "rating", defaultBranchRating },
+                        { "partNr", defaultBranchPart },
+                        { "cableSpec", defaultBranchCable },
+                        { "loadName", "Feeder " + i }
+                    });
+                }
+            }
+
+            Page pg = EplanInspector.FindPageExact(p, pageName, counter, "", "");
+            bool created = false;
+            if (pg == null)
+            {
+                string targetCounter = !string.IsNullOrEmpty(counter)
+                    ? counter
+                    : GetNextFreeCircuitCounter(p).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                while (EplanInspector.FindPageExact(p, "", targetCounter, "", "") != null)
+                {
+                    int cNum;
+                    targetCounter = int.TryParse(targetCounter, out cNum)
+                        ? (cNum + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        : targetCounter + "_SLD";
+                }
+                var ppl = new PagePropertyList();
+                ppl.PAGE_COUNTER.Set(targetCounter);
+                pg = new Page(p, DocumentTypeManager.DocumentType.CircuitSingleLine, ppl);
+                created = true;
+            }
+            pg.Properties.PAGE_NOMINATIOMN.Set(title);
+            if (!string.IsNullOrEmpty(plotFrame))
+                pg.Properties.PAGE_FORMPLOT.Set(Path.GetFileNameWithoutExtension(plotFrame));
+            pg.GridSize = 4.0;
+
+            SymbolLibrary sldLib = new SymbolLibrary(p, "IEC_single_symbol");
+            if (!sldLib.IsValid) sldLib = new SymbolLibrary(p, "IEC_symbol");
+            Symbol mainSym = sldLib.IsValid ? FindSingleLineBreakerSymbol(sldLib) : null;
+
+            double count = branchList.Count;
+            double colSpacing = count <= 4 ? 44.0 : count <= 8 ? 32.0 : 24.0;
+            double busCenterX = 160.0;
+            double totalSpan = Math.Max(64.0, (count - 1) * colSpacing);
+            double busStartX = busCenterX - (totalSpan / 2.0) - 16.0;
+            double busEndX = busCenterX + (totalSpan / 2.0) + 16.0;
+            double busY = 180.0;
+
+            // Header & Supply
+            Text hdrTxt = new Text();
+            hdrTxt.Create(pg, panelName + " — SINGLE LINE DIAGRAM (" + supplyVoltage + ")", 3.5);
+            hdrTxt.Location = new PointD(busStartX, 256.0);
+
+            Text supTxt = new Text();
+            supTxt.Create(pg, "INCOMING: " + mainCable + " | " + supplyVoltage, 2.5);
+            supTxt.Location = new PointD(busCenterX + 4.0, 244.0);
+
+            // Incoming vertical line -> Main Breaker -> Busbar
+            Line incLine = new Line();
+            incLine.Create(pg, new PointD(busCenterX, 248.0), new PointD(busCenterX, 232.0));
+
+            int placedDevices = 0;
+            if (!mainTag.StartsWith("-")) mainTag = "-" + mainTag;
+            if (mainSym != null && mainSym.Variants != null && mainSym.Variants.Length > 0)
+            {
+                Function mainFn = new Function();
+                mainFn.Create(pg, mainSym.Variants[0]);
+                mainFn.Location = new PointD(busCenterX, 224.0);
+                mainFn.VisibleName = mainTag;
+                ApplyFunctionMetadata(mainFn, mainPart, mainPart, mainRating, "", "", panelName + " Main Incomer");
+                placedDevices++;
+            }
+            Text mainLbl = new Text();
+            mainLbl.Create(pg, mainTag + " (" + mainRating + ")", 2.8);
+            mainLbl.Location = new PointD(busCenterX + 8.0, 224.0);
+
+            Line mainToBus = new Line();
+            mainToBus.Create(pg, new PointD(busCenterX, 216.0), new PointD(busCenterX, busY));
+
+            // Panel boundary rectangle
+            Rectangle panelBox = new Rectangle();
+            panelBox.Create(pg);
+            panelBox.SetArea(new PointD(busStartX - 10.0, 120.0), new PointD(busEndX + 10.0, 238.0));
+
+            // Horizontal Main Busbar
+            Line busbar = new Line();
+            busbar.Create(pg, new PointD(busStartX, busY), new PointD(busEndX, busY));
+
+            Text busTxt = new Text();
+            busTxt.Create(pg, "MAIN BUSBAR " + mainRating + " (" + supplyVoltage + ")", 2.5);
+            busTxt.Location = new PointD(busStartX, busY + 4.0);
+
+            // Branch feeders
+            double firstBranchX = busCenterX - (totalSpan / 2.0);
+            for (int i = 0; i < branchList.Count; i++)
+            {
+                var br = branchList[i];
+                double bx = branchList.Count == 1 ? busCenterX : (firstBranchX + i * colSpacing);
+                string bTag = br["tag"];
+                if (!bTag.StartsWith("-")) bTag = "-" + bTag;
+                string bRating = br["rating"];
+                string bPart = br["partNr"];
+                string bCable = br["cableSpec"];
+                string bLoad = br["loadName"];
+
+                Line drop = new Line();
+                drop.Create(pg, new PointD(bx, busY), new PointD(bx, 156.0));
+
+                if (mainSym != null && mainSym.Variants != null && mainSym.Variants.Length > 0)
+                {
+                    Function bFn = new Function();
+                    bFn.Create(pg, mainSym.Variants[0]);
+                    bFn.Location = new PointD(bx, 148.0);
+                    bFn.VisibleName = bTag;
+                    ApplyFunctionMetadata(bFn, bPart, bPart, bRating, "", "", bLoad);
+                    placedDevices++;
+                }
+
+                Line outgoing = new Line();
+                outgoing.Create(pg, new PointD(bx, 140.0), new PointD(bx, 96.0));
+
+                Text bTagTxt = new Text();
+                bTagTxt.Create(pg, bTag + "\n" + bRating, 2.5);
+                bTagTxt.Location = new PointD(bx + 4.0, 148.0);
+
+                Text bLoadTxt = new Text();
+                bLoadTxt.Create(pg, bLoad + "\n" + bCable, 2.2);
+                bLoadTxt.Location = new PointD(bx - 6.0, 86.0);
+            }
+
+            var res = new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "backupDir", backupDir },
+                { "created", created },
+                { "pageName", pg.Name ?? "" },
+                { "focusPageName", pg.Name ?? "" },
+                { "panelName", panelName },
+                { "mainBreaker", mainTag + " (" + mainRating + ")" },
+                { "branchesCount", branchList.Count },
+                { "placedDevicesCount", placedDevices }
+            };
+            EplanSafety.AppendAudit("draw_single_line_diagram", elkPath, res, true);
+            return res;
+        }
+
+        private static Symbol FindSingleLineBreakerSymbol(SymbolLibrary lib)
+        {
+            foreach (string name in new[] { "QL3_1", "QL4", "QL3", "Q1", "Q3" })
+            {
+                try
+                {
+                    Symbol s = new Symbol(lib, name);
+                    if (s.IsValid && s.Variants != null && s.Variants.Length > 0) return s;
+                }
+                catch { }
+            }
+            return FindBestSymbol(lib, "-Q1", "Breaker");
+        }
+
         private static void ApplyProjectPropsFromArgs(Project p, Dictionary<string, object> args)
         {
             SetIfProvided(args, "description", val => p.Properties.PROJ_BACKUP_DESCRIPTION.Set(val));

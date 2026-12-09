@@ -336,6 +336,11 @@ public class AIEngineerEplanCopilot
             AddDirectOpChip(quickBar, "BOM", "calculate_bom", "{}");
             AddDirectOpChip(quickBar, "Export CSV", "export_bom_csv", "{}");
             AddDirectOpChip(quickBar, "Panel 2D", "generate_2d_panel_layout", "{\"counter\":\"900\"}");
+            Button sldBtn = MakeSmallButton("Draw SLD", 78, Color.FromArgb(42, 95, 128));
+            sldBtn.Height = 24;
+            sldBtn.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+            sldBtn.Click += (s, e) => OpenDrawSldDialog();
+            quickBar.Controls.Add(sldBtn);
             AddQuickChip(quickBar, "Sizing", "احسب القاطع والكابل وهبوط الجهد لمحرك 15 ك.و 400 فولت بطول 35 متر.");
             AddQuickChip(quickBar, "Trace -Q1", "تتبع القاطع -Q1 ونقطه المساعدة وهل التوصيل مكتمل.");
 
@@ -512,7 +517,7 @@ public class AIEngineerEplanCopilot
                     if (string.IsNullOrEmpty(focusPg)) focusPg = ExtractJsonString(resp, "focusPageName");
                     BeginInvoke((System.Action)(() =>
                     {
-                        if (closedForSync || opName == "generate_2d_panel_layout")
+                        if (closedForSync || opName == "generate_2d_panel_layout" || opName == "draw_single_line_diagram")
                             TryOpenProjectInGui(elk, focusPg);
                         AppendLine(label + " (Direct)", resp);
                         _statusLabel.Text = "Bridge Online (127.0.0.1:8788) | Ready";
@@ -902,6 +907,67 @@ public class AIEngineerEplanCopilot
                     }));
                 }
             });
+        }
+
+        public void OpenDrawSldDialog()
+        {
+            string elk = (_projectPathBox.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(elk) || !File.Exists(elk))
+            {
+                MessageBox.Show("Select or create an .elk project file first.", "AI-Engineer");
+                return;
+            }
+            using (Form dlg = new Form())
+            {
+                dlg.Text = "Draw Distribution Panel Single Line Diagram (SLD)";
+                dlg.Size = new Size(460, 320);
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.BackColor = Color.FromArgb(20, 26, 38);
+                dlg.ForeColor = Color.White;
+
+                Label pLbl = new Label { Text = "Panel Name:", Left = 16, Top = 14, Width = 190 };
+                TextBox pBox = new TextBox { Text = "MDB-01", Left = 16, Top = 36, Width = 190 };
+
+                Label vLbl = new Label { Text = "Supply Voltage:", Left = 226, Top = 14, Width = 200 };
+                TextBox vBox = new TextBox { Text = "3x400V / 230V 50Hz", Left = 226, Top = 36, Width = 200 };
+
+                Label mLbl = new Label { Text = "Main Breaker Rating (e.g. 40A):", Left = 16, Top = 70, Width = 190 };
+                TextBox mBox = new TextBox { Text = "40A", Left = 16, Top = 92, Width = 190 };
+
+                Label mcLbl = new Label { Text = "Main Cable Spec:", Left = 226, Top = 70, Width = 200 };
+                TextBox mcBox = new TextBox { Text = "4x10mm2 Cu", Left = 226, Top = 92, Width = 200 };
+
+                Label bcLbl = new Label { Text = "Number of Branch Breakers:", Left = 16, Top = 126, Width = 190 };
+                TextBox bcBox = new TextBox { Text = "4", Left = 16, Top = 148, Width = 190 };
+
+                Label brLbl = new Label { Text = "Branch Breaker Rating (e.g. 16A):", Left = 226, Top = 126, Width = 200 };
+                TextBox brBox = new TextBox { Text = "16A", Left = 226, Top = 148, Width = 200 };
+
+                Label cabLbl = new Label { Text = "Branch Cable Spec:", Left = 16, Top = 182, Width = 410 };
+                TextBox cabBox = new TextBox { Text = "3x2.5mm2 Cu", Left = 16, Top = 204, Width = 410 };
+
+                Button runBtn = MakeSmallButton("Draw SLD in EPLAN", 150, Color.FromArgb(35, 120, 145));
+                runBtn.Left = 276; runBtn.Top = 240; runBtn.Height = 32;
+                runBtn.Click += (s, e) =>
+                {
+                    int bCount;
+                    if (!int.TryParse(bcBox.Text.Trim(), out bCount) || bCount < 1) bCount = 4;
+                    string argsJson = "{"
+                        + "\"panelName\":" + JsonEscape(pBox.Text.Trim())
+                        + ",\"supplyVoltage\":" + JsonEscape(vBox.Text.Trim())
+                        + ",\"mainBreakerRating\":" + JsonEscape(mBox.Text.Trim())
+                        + ",\"mainCableSpec\":" + JsonEscape(mcBox.Text.Trim())
+                        + ",\"branchCount\":" + bCount
+                        + ",\"branchRating\":" + JsonEscape(brBox.Text.Trim())
+                        + ",\"branchCableSpec\":" + JsonEscape(cabBox.Text.Trim())
+                        + "}";
+                    dlg.Close();
+                    RunDirectOperation("Draw SLD", "draw_single_line_diagram", argsJson);
+                };
+
+                dlg.Controls.AddRange(new Control[] { pLbl, pBox, vLbl, vBox, mLbl, mBox, mcLbl, mcBox, bcLbl, bcBox, brLbl, brBox, cabLbl, cabBox, runBtn });
+                dlg.ShowDialog(this);
+            }
         }
 
         public void OpenCreateFromExcelDialog()
