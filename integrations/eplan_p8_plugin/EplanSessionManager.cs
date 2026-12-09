@@ -364,6 +364,9 @@ namespace AIEngineer.Eplan.Plugin
                         case "generate_2d_panel_layout":
                             res = EplanPanelLayout.Generate2DPanelLayout(p, elkPath, backupDir, args);
                             break;
+                        case "generate_3d_panel_layout":
+                            res = EplanPanel3D.Generate3DPanelLayout(p, elkPath, backupDir, args);
+                            break;
                         case "import_components_from_excel":
                             res = EplanMutator.ImportComponentsFromExcel(p, elkPath, backupDir, args);
                             break;
@@ -412,8 +415,8 @@ namespace AIEngineer.Eplan.Plugin
                    op == "draw_annotations" || op == "generate_reports" ||
                    op == "renumber_pages" || op == "renumber_devices" ||
                    op == "apply_placeholder" || op == "place_symbol_and_wire" ||
-                   op == "generate_2d_panel_layout" || op == "import_components_from_excel" ||
-                   op == "draw_single_line_diagram";
+                   op == "generate_2d_panel_layout" || op == "generate_3d_panel_layout" ||
+                   op == "import_components_from_excel" || op == "draw_single_line_diagram";
         }
 
         public void Dispose()

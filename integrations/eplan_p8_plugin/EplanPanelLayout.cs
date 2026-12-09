@@ -17,12 +17,14 @@ namespace AIEngineer.Eplan.Plugin
     {
         // EPLAN Standard ColorIds verified against Eplan.EplApi.DataModel.Graphics.Color:
         // 0 = Black/Layer, 1 = Red (255,0,0), 2 = Yellow (255,255,0), 3 = Green (0,255,0), 4 = Cyan (0,255,255), 5 = Blue (0,0,255)
-        private const short ColorBlack = 0;
-        private const short ColorRed = 1;
-        private const short ColorYellow = 2;
-        private const short ColorGreen = 3;
-        private const short ColorCyan = 4;
-        private const short ColorBlue = 5;
+        internal const short ColorBlack = 0;
+        internal const short ColorRed = 1;
+        internal const short ColorYellow = 2;
+        internal const short ColorGreen = 3;
+        internal const short ColorCyan = 4;
+        internal const short ColorBlue = 5;
+        internal const short ColorWhite = 7;
+        internal const short ColorGrey = 9;
 
         public static Dictionary<string, object> Generate2DPanelLayout(
             Project p, string elkPath, string backupDir, Dictionary<string, object> args)
@@ -134,7 +136,7 @@ namespace AIEngineer.Eplan.Plugin
             return res;
         }
 
-        private static Page PrepareLayoutPage(
+        internal static Page PrepareLayoutPage(
             Project p, string pageName, string counter, string title, string plotFrame)
         {
             Page pg = EplanInspector.FindPageExact(p, pageName, counter, "", "");
@@ -159,7 +161,7 @@ namespace AIEngineer.Eplan.Plugin
             return pg;
         }
 
-        private static double ComputePageScale(double paperW, double paperH, double encW, double encH)
+        internal static double ComputePageScale(double paperW, double paperH, double encW, double encH)
         {
             double pageScale = (encH <= 1100.0 && encW <= 1150.0) ? 5.0 : 10.0;
             if (paperH * pageScale < encH + 340.0 || paperW * pageScale < encW + 600.0)
@@ -169,7 +171,7 @@ namespace AIEngineer.Eplan.Plugin
             return pageScale;
         }
 
-        private static double ComputeSuitableSplitWidth(List<PanelDevice> branches, bool useBusbarMount)
+        internal static double ComputeSuitableSplitWidth(List<PanelDevice> branches, bool useBusbarMount)
         {
             if (useBusbarMount)
             {
@@ -182,7 +184,7 @@ namespace AIEngineer.Eplan.Plugin
             return Math.Ceiling(total / 50.0) * 50.0;
         }
 
-        private static double ComputeSuitableSplitHeight(List<PanelDevice> branches, bool useBusbarMount)
+        internal static double ComputeSuitableSplitHeight(List<PanelDevice> branches, bool useBusbarMount)
         {
             if (useBusbarMount)
             {
@@ -839,7 +841,7 @@ namespace AIEngineer.Eplan.Plugin
             ApplyPen(r, lineWidth, styleId, colorId);
         }
 
-        private static void DrawLine(Page pg, double x1, double y1, double x2, double y2, double lineWidth, short styleId, short colorId)
+        internal static void DrawLine(Page pg, double x1, double y1, double x2, double y2, double lineWidth, short styleId, short colorId)
         {
             Line l = new Line();
             l.Create(pg, new PointD(x1, y1), new PointD(x2, y2));
@@ -854,14 +856,14 @@ namespace AIEngineer.Eplan.Plugin
             ApplyPen(a, lineWidth, 0, colorId);
         }
 
-        private static void DrawText(Page pg, string content, double x, double y, double height)
+        internal static void DrawText(Page pg, string content, double x, double y, double height)
         {
             Text t = new Text();
             t.Create(pg, content ?? "", height);
             t.Location = new PointD(x, y);
         }
 
-        private static void ApplyPen(GraphicalPlacement gp, double width, short styleId, short colorId)
+        internal static void ApplyPen(GraphicalPlacement gp, double width, short styleId, short colorId)
         {
             try
             {
@@ -874,7 +876,7 @@ namespace AIEngineer.Eplan.Plugin
             catch { }
         }
 
-        private static PanelDevice PickMainBreaker(List<PanelDevice> devices)
+        internal static PanelDevice PickMainBreaker(List<PanelDevice> devices)
         {
             return devices.FirstOrDefault(d =>
                 d.Kind == DeviceKind.Mccb ||
@@ -882,7 +884,7 @@ namespace AIEngineer.Eplan.Plugin
                 (d.Detail ?? "").IndexOf("Main", StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
-        private static List<PanelDevice> CollectPanelDevices(Project p, bool autoAssignParts)
+        internal static List<PanelDevice> CollectPanelDevices(Project p, bool autoAssignParts)
         {
             var list = new List<PanelDevice>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -907,11 +909,12 @@ namespace AIEngineer.Eplan.Plugin
 
                     double w;
                     double h;
+                    double d;
                     DeviceKind kind;
                     string defaultPart;
                     string defaultModel;
                     EstimateSpecs(tag, part, typeNot, techChar, funcTxt,
-                        out w, out h, out kind, out defaultPart, out defaultModel);
+                        out w, out h, out d, out kind, out defaultPart, out defaultModel);
 
                     if (autoAssignParts && string.IsNullOrWhiteSpace(part) && !string.IsNullOrEmpty(defaultPart))
                     {
@@ -937,6 +940,7 @@ namespace AIEngineer.Eplan.Plugin
                         Detail = !string.IsNullOrEmpty(techChar) ? techChar : funcTxt,
                         WidthMm = w,
                         HeightMm = h,
+                        DepthMm = d,
                         Kind = kind
                     });
                 }
@@ -947,7 +951,7 @@ namespace AIEngineer.Eplan.Plugin
 
         private static void EstimateSpecs(
             string tag, string partNr, string typeNot, string techChar, string funcTxt,
-            out double widthMm, out double heightMm, out DeviceKind kind,
+            out double widthMm, out double heightMm, out double depthMm, out DeviceKind kind,
             out string defaultPart, out string defaultModel)
         {
             string upTag = (tag ?? "").ToUpperInvariant();
@@ -959,6 +963,7 @@ namespace AIEngineer.Eplan.Plugin
             {
                 widthMm = 105;
                 heightMm = 161;
+                depthMm = 86;
                 kind = DeviceKind.Mccb;
                 if (upInfo.Contains("4P"))
                 {
@@ -993,12 +998,14 @@ namespace AIEngineer.Eplan.Plugin
                     defaultModel = "Acti9 iC60N 3P C16A";
                 }
                 heightMm = 85;
+                depthMm = 73;
                 kind = DeviceKind.Mcb;
             }
             else if (upTag.Contains("-K") || upTag.Contains("-KM"))
             {
                 widthMm = 45;
                 heightMm = 85;
+                depthMm = 90;
                 kind = DeviceKind.Contactor;
                 defaultPart = "LC1D18M7";
                 defaultModel = "TeSys D Contactor 18A";
@@ -1007,6 +1014,7 @@ namespace AIEngineer.Eplan.Plugin
             {
                 widthMm = 90;
                 heightMm = 110;
+                depthMm = 100;
                 kind = DeviceKind.Generic;
                 defaultPart = "ABL8RPS24050";
                 defaultModel = "Phaseo PSU 24VDC 5A";
@@ -1015,6 +1023,7 @@ namespace AIEngineer.Eplan.Plugin
             {
                 widthMm = 18;
                 heightMm = 80;
+                depthMm = 73;
                 kind = DeviceKind.Mcb;
                 defaultPart = "A9F74106";
                 defaultModel = "Acti9 iC60N 1P C6A";
@@ -1023,13 +1032,14 @@ namespace AIEngineer.Eplan.Plugin
             {
                 widthMm = 45;
                 heightMm = 80;
+                depthMm = 75;
                 kind = DeviceKind.Generic;
                 defaultPart = "";
                 defaultModel = "";
             }
         }
 
-        private enum DeviceKind
+        internal enum DeviceKind
         {
             Mccb,
             Mcb,
@@ -1037,7 +1047,7 @@ namespace AIEngineer.Eplan.Plugin
             Generic
         }
 
-        private sealed class PanelDevice
+        internal sealed class PanelDevice
         {
             public string Tag;
             public string PartNr;
@@ -1045,6 +1055,7 @@ namespace AIEngineer.Eplan.Plugin
             public string Detail;
             public double WidthMm;
             public double HeightMm;
+            public double DepthMm;
             public DeviceKind Kind;
         }
 

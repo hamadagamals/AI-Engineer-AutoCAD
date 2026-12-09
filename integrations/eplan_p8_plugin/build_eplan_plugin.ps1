@@ -27,6 +27,7 @@ $sources = @(
     "EplanMutator.cs",
     "EplanEngineering.cs",
     "EplanPanelLayout.cs",
+    "EplanPanel3D.cs",
     "EplanSessionManager.cs",
     "EplanVoice.cs",
     "DirectEplanAgent.cs",

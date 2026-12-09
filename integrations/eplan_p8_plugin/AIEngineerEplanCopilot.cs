@@ -336,6 +336,7 @@ public class AIEngineerEplanCopilot
             AddDirectOpChip(quickBar, "BOM", "calculate_bom", "{}");
             AddDirectOpChip(quickBar, "Export CSV", "export_bom_csv", "{}");
             AddDirectOpChip(quickBar, "Panel 2D", "generate_2d_panel_layout", "{\"counter\":\"900\"}");
+            AddDirectOpChip(quickBar, "Panel 3D", "generate_3d_panel_layout", "{\"counter\":\"901\",\"openViewer\":true}");
             Button sldBtn = MakeSmallButton("Draw SLD", 78, Color.FromArgb(42, 95, 128));
             sldBtn.Height = 24;
             sldBtn.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
@@ -517,7 +518,7 @@ public class AIEngineerEplanCopilot
                     if (string.IsNullOrEmpty(focusPg)) focusPg = ExtractJsonString(resp, "focusPageName");
                     BeginInvoke((System.Action)(() =>
                     {
-                        if (closedForSync || opName == "generate_2d_panel_layout" || opName == "draw_single_line_diagram")
+                        if (closedForSync || opName == "generate_2d_panel_layout" || opName == "generate_3d_panel_layout" || opName == "draw_single_line_diagram")
                             TryOpenProjectInGui(elk, focusPg);
                         AppendLine(label + " (Direct)", resp);
                         _statusLabel.Text = "Bridge Online (127.0.0.1:8788) | Ready";

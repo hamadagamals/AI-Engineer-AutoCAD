@@ -161,9 +161,9 @@ namespace AIEngineer.Eplan.Plugin
                    n == "draw_annotations" || n == "generate_reports" ||
                    n == "renumber_pages" || n == "renumber_devices" ||
                    n == "apply_placeholder" || n == "place_symbol_and_wire" ||
-                   n == "generate_2d_panel_layout" || n == "create_project" ||
-                   n == "import_components_from_excel" || n == "create_project_from_excel" ||
-                   n == "draw_single_line_diagram";
+                   n == "generate_2d_panel_layout" || n == "generate_3d_panel_layout" ||
+                   n == "create_project" || n == "import_components_from_excel" ||
+                   n == "create_project_from_excel" || n == "draw_single_line_diagram";
         }
 
         private static bool DetectUngroundedClaim(string text, List<string> tools)
@@ -396,6 +396,18 @@ namespace AIEngineer.Eplan.Plugin
                         { "enclosureWidthMm", Prop("number", "Optional enclosure width in mm (auto-sized if omitted)") },
                         { "enclosureHeightMm", Prop("number", "Optional enclosure height in mm (auto-sized if omitted)") },
                         { "sparePct", Prop("number", "Target spare rail % (default 20)") }
+                    }, new string[0]),
+                MakeTool("generate_3d_panel_layout", "Generate a true-scale 3D Isometric Panel View page (/901) inside EPLAN with real WxHxD millimeter extrusion (600x800x250mm enclosure, NSX100F 105x161x86mm, iC60N 85x54x73mm, Z-staggered RYB copper busbars) plus an interactive 360-degree HTML5 3D viewer.",
+                    new Dictionary<string, object>
+                    {
+                        { "pageName", Prop("string", "Target PanelLayout 3D page name (default PANEL-3D)") },
+                        { "counter", Prop("string", "Numeric page counter (default 901)") },
+                        { "title", Prop("string", "Page title") },
+                        { "plotFrame", Prop("string", "Plot frame name e.g. FN1_001") },
+                        { "enclosureWidthMm", Prop("number", "Optional enclosure width in mm (auto-sized if omitted)") },
+                        { "enclosureHeightMm", Prop("number", "Optional enclosure height in mm (auto-sized if omitted)") },
+                        { "enclosureDepthMm", Prop("number", "Enclosure depth in mm (default 250)") },
+                        { "openViewer", Prop("boolean", "Open interactive 360-degree 3D HTML viewer in browser (default true)") }
                     }, new string[0]),
                 MakeTool("create_project", "Create a brand new EPLAN Electric P8 project (.elk) from an IEC template, set project properties, and create Cover page.",
                     new Dictionary<string, object>
