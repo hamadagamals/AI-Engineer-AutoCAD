@@ -382,7 +382,7 @@ namespace AIEngineer.Eplan.Plugin
                     {
                         { "filePath", Prop("string", "Absolute path to the spec file") }
                     }, new[] { "filePath" }),
-                MakeTool("generate_2d_panel_layout", "Generate an organized 2D Panel Mounting Layout page (Enclosure, Bottom MCCB + Copper Busbar Distribution + L/R Split Branches or DIN Rows, detailed breaker/contactor footprints, and Equipment BOM Schedule).",
+                MakeTool("generate_2d_panel_layout", "Generate an organized 2D Panel Mounting Layout page (Enclosure, Bottom MCCB + RYB Colored Copper Busbar Distribution + Direct Busbar-Mounted or DIN L/R Split Branches, and Equipment BOM Schedule).",
                     new Dictionary<string, object>
                     {
                         { "pageName", Prop("string", "Target PanelLayout page name (default PANEL-01)") },
@@ -390,6 +390,8 @@ namespace AIEngineer.Eplan.Plugin
                         { "title", Prop("string", "Page title") },
                         { "plotFrame", Prop("string", "Plot frame name e.g. FN1_001") },
                         { "layoutStyle", Prop("string", "auto (default), bottom_incomer_split (Bottom MCCB + Cu Busbars + L/R branches + Bottom Cables), or din_rows") },
+                        { "mountingMode", Prop("string", "busbar (default: direct busbar-mounted / no Omega DIN rail) or din (Omega DIN rail mounting)") },
+                        { "busbarColors", Prop("string", "RYB (default: Red L1, Yellow L2, Blue L3, Cyan N, Green PE) or MONO") },
                         { "autoAssignParts", Prop("boolean", "Auto-assign matching Schneider Electric models/PartNrs when missing (default true)") },
                         { "enclosureWidthMm", Prop("number", "Optional enclosure width in mm (auto-sized if omitted)") },
                         { "enclosureHeightMm", Prop("number", "Optional enclosure height in mm (auto-sized if omitted)") },
