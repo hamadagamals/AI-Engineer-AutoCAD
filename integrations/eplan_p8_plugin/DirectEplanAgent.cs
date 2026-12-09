@@ -22,6 +22,7 @@ namespace AIEngineer.Eplan.Plugin
         public bool MutatedProject;
         public bool GuardTriggered;
         public string CreatedElkPath = "";
+        public string FocusPageName = "";
     }
 
     /// <summary>
@@ -72,6 +73,7 @@ namespace AIEngineer.Eplan.Plugin
             var stagedSteps = new List<StagedPlanStep>();
             bool mutated = false;
             string currentElk = elkPath;
+            string focusPage = "";
 
             Func<string, Dictionary<string, object>, Dictionary<string, object>> wrappedExec = (toolName, toolArgs) =>
             {
@@ -97,6 +99,13 @@ namespace AIEngineer.Eplan.Plugin
                 if (!string.IsNullOrWhiteSpace(maybeNewElk) && EplanSafety.GetArgBool(toolRes, "ok", false))
                 {
                     currentElk = maybeNewElk;
+                }
+                string fp = EplanSafety.GetArgString(toolRes, "focusPageName", "");
+                if (string.IsNullOrEmpty(fp)) fp = EplanSafety.GetArgString(toolRes, "pageName", "");
+                if (string.IsNullOrEmpty(fp)) fp = EplanSafety.GetArgString(toolRes, "page", "");
+                if (!string.IsNullOrEmpty(fp) && EplanSafety.GetArgBool(toolRes, "ok", false))
+                {
+                    focusPage = fp;
                 }
                 return toolRes;
             };
@@ -139,7 +148,8 @@ namespace AIEngineer.Eplan.Plugin
                 StagedSteps = stagedSteps,
                 MutatedProject = mutated,
                 GuardTriggered = guard,
-                CreatedElkPath = !string.Equals(currentElk, elkPath, StringComparison.OrdinalIgnoreCase) ? currentElk : ""
+                CreatedElkPath = !string.Equals(currentElk, elkPath, StringComparison.OrdinalIgnoreCase) ? currentElk : "",
+                FocusPageName = focusPage
             };
         }
 
@@ -180,10 +190,11 @@ namespace AIEngineer.Eplan.Plugin
                 + "Preview/Approval gate: " + (confirmBeforeWrite ? "ENABLED (mutating tools stage a preview plan until engineer approves)." : "DIRECT APPLY (with automatic backup).") + "\n"
                 + "Rules:\n"
                 + "1. ALWAYS inspect real EPLAN project data with tools before answering about pages, devices, BOM, auxiliary contacts, or wiring.\n"
-                + "2. Never invent device tags, part numbers, page names, or engineering values. Use deterministic calculation tools (calculate_feeder_sizing, calculate_short_circuit_and_load_balance) for all engineering math.\n"
-                + "3. When a mutating tool returns stagedForApproval=true, present the exact staged plan clearly and invite the engineer to click [Approve] or reply 'تمام'.\n"
-                + "4. Use list_macros_and_frames or list_symbols to discover real macros, symbols, and plot frames on disk before inserting.\n"
-                + "5. Keep answers concise, engineering-accurate, and in the user's language (" + (isArabic ? "Arabic" : "English") + ").";
+                + "2. If the user explicitly asks to create a NEW project ('مشروع جديد' / 'create new project'), call create_project (do not just edit the old open project unless asked).\n"
+                + "3. Never invent device tags, part numbers, page names, or engineering values. Use deterministic calculation tools (calculate_feeder_sizing, calculate_short_circuit_and_load_balance) for all engineering math.\n"
+                + "4. When a mutating tool returns stagedForApproval=true, present the exact staged plan clearly and invite the engineer to click [Approve] or reply 'تمام'.\n"
+                + "5. Use list_macros_and_frames or list_symbols to discover real macros, symbols, and plot frames on disk before inserting.\n"
+                + "6. Keep answers concise, engineering-accurate, and in the user's language (" + (isArabic ? "Arabic" : "English") + ").";
         }
 
         private static List<Dictionary<string, object>> GetToolSchemas()

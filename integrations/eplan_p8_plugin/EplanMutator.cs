@@ -614,13 +614,15 @@ namespace AIEngineer.Eplan.Plugin
                     importRes = ImportComponentsFromExcel(p, elkPath, "", args);
                 }
 
+                string firstPg = p.Pages.Length > 0 ? (p.Pages[0].Name ?? "") : "";
                 var result = new Dictionary<string, object>
                 {
                     { "ok", true },
                     { "elkPath", elkPath },
                     { "projectName", p.ProjectName ?? projName },
                     { "templateUsed", template },
-                    { "pagesTotal", p.Pages.Length }
+                    { "pagesTotal", p.Pages.Length },
+                    { "focusPageName", firstPg }
                 };
                 if (importRes != null)
                 {

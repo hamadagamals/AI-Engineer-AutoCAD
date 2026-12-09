@@ -186,6 +186,7 @@ public class AIEngineerEplanCopilot
                 {
                     ActionCallingContext ectx = new ActionCallingContext();
                     ectx.AddParameter("PAGENAME", firstPageName);
+                    ectx.AddParameter("PROJECTNAME", elkPath);
                     cli.Execute("edit", ectx);
                 }
                 catch { }
@@ -463,16 +464,31 @@ public class AIEngineerEplanCopilot
                 MessageBox.Show("Select an existing .elk project file first.", "AI-Engineer");
                 return;
             }
-            bool ok = TryOpenProjectInGui(elk, "");
-            if (ok)
+            _statusLabel.Text = "Opening project & first page in EPLAN...";
+            ThreadPool.QueueUserWorkItem(_ =>
             {
-                AppendLine("EPLAN GUI", "تم فتح المشروع داخل واجهة EPLAN بنجاح: " + elk);
-                _statusLabel.Text = "Project opened in EPLAN GUI";
-            }
-            else
-            {
-                AppendLine("EPLAN GUI", "تعذر فتح المشروع تلقائياً عبر Action — يمكنك فتحه يدوياً من File -> Open: " + elk);
-            }
+                string firstPage = "";
+                try
+                {
+                    string pgJson = PostJson(BridgeBaseUrl + "/api/eplan/op", "{\"operation\":\"list_pages\",\"elkPath\":" + JsonEscape(elk) + ",\"args\":{\"limit\":1}}");
+                    firstPage = ExtractJsonString(pgJson, "name");
+                }
+                catch { }
+                BeginInvoke((System.Action)(() =>
+                {
+                    bool ok = TryOpenProjectInGui(elk, firstPage);
+                    if (ok)
+                    {
+                        AppendLine("EPLAN GUI", "تم فتح المشروع" + (string.IsNullOrEmpty(firstPage) ? "" : " والصفحة (" + firstPage + ")") + " داخل واجهة EPLAN بنجاح.");
+                        _statusLabel.Text = "Project opened in EPLAN GUI";
+                    }
+                    else
+                    {
+                        AppendLine("EPLAN GUI", "تعذر فتح المشروع تلقائياً — يمكنك فتحه يدوياً من File -> Open: " + elk);
+                        _statusLabel.Text = "Bridge Online (127.0.0.1:8788) | Ready";
+                    }
+                }));
+            });
         }
 
         private void RunDirectOperation(string label, string opName, string argsJson)
@@ -492,10 +508,12 @@ public class AIEngineerEplanCopilot
                 {
                     string body = "{\"operation\":" + JsonEscape(opName) + ",\"elkPath\":" + JsonEscape(elk) + ",\"args\":" + argsJson + "}";
                     string resp = PostJson(BridgeBaseUrl + "/api/eplan/op", body);
+                    string focusPg = ExtractJsonString(resp, "pageName");
+                    if (string.IsNullOrEmpty(focusPg)) focusPg = ExtractJsonString(resp, "focusPageName");
                     BeginInvoke((System.Action)(() =>
                     {
                         if (closedForSync || opName == "generate_2d_panel_layout")
-                            TryOpenProjectInGui(elk, "");
+                            TryOpenProjectInGui(elk, focusPg);
                         AppendLine(label + " (Direct)", resp);
                         _statusLabel.Text = "Bridge Online (127.0.0.1:8788) | Ready";
                     }));
@@ -746,6 +764,7 @@ public class AIEngineerEplanCopilot
                     string replyText = ExtractJsonString(respJson, "reply");
                     string planId = ExtractJsonString(respJson, "pendingPlanId");
                     string newElk = ExtractJsonString(respJson, "newElkPath");
+                    string focusPg = ExtractJsonString(respJson, "focusPageName");
                     bool mutated = respJson.IndexOf("\"mutatedProject\":true", StringComparison.Ordinal) >= 0;
                     bool awaiting = respJson.IndexOf("\"awaitingApproval\":true", StringComparison.Ordinal) >= 0;
                     if (string.IsNullOrEmpty(replyText)) replyText = respJson;
@@ -755,11 +774,11 @@ public class AIEngineerEplanCopilot
                         if (!string.IsNullOrEmpty(newElk))
                         {
                             _projectPathBox.Text = newElk;
-                            if (autoSync) TryOpenProjectInGui(newElk, "");
+                            if (autoSync) TryOpenProjectInGui(newElk, focusPg);
                         }
                         else if ((closedForSync || mutated) && autoSync && !string.IsNullOrEmpty(elk))
                         {
-                            TryOpenProjectInGui(elk, "");
+                            TryOpenProjectInGui(elk, focusPg);
                         }
                         AppendLine("AI-Engineer", replyText);
                         if (awaiting && !string.IsNullOrEmpty(planId))
@@ -807,6 +826,7 @@ public class AIEngineerEplanCopilot
                     string respJson = PostJson(BridgeBaseUrl + "/api/plan/approve", "{\"planId\":" + JsonEscape(planId) + "}");
                     string replyText = ExtractJsonString(respJson, "reply");
                     string newElk = ExtractJsonString(respJson, "newElkPath");
+                    string focusPg = ExtractJsonString(respJson, "focusPageName");
                     bool mutated = respJson.IndexOf("\"mutatedProject\":true", StringComparison.Ordinal) >= 0;
                     if (string.IsNullOrEmpty(replyText)) replyText = respJson;
                     BeginInvoke((System.Action)(() =>
@@ -814,11 +834,11 @@ public class AIEngineerEplanCopilot
                         if (!string.IsNullOrEmpty(newElk))
                         {
                             _projectPathBox.Text = newElk;
-                            if (_autoSyncChk.Checked) TryOpenProjectInGui(newElk, "");
+                            if (_autoSyncChk.Checked) TryOpenProjectInGui(newElk, focusPg);
                         }
                         else if ((closedForSync || mutated) && _autoSyncChk.Checked && !string.IsNullOrEmpty(elk))
                         {
-                            TryOpenProjectInGui(elk, "");
+                            TryOpenProjectInGui(elk, focusPg);
                         }
                         _pendingPlanId = "";
                         AppendLine("AI-Engineer (Executed)", replyText);
@@ -938,12 +958,13 @@ public class AIEngineerEplanCopilot
                                 + ",\"placeOnSchematics\":true}}";
                             string resp = PostJson(BridgeBaseUrl + "/api/eplan/op", payload);
                             string newElk = ExtractJsonString(resp, "elkPath");
+                            string focusPg = ExtractJsonString(resp, "focusPageName");
                             BeginInvoke((System.Action)(() =>
                             {
                                 if (!string.IsNullOrEmpty(newElk) && File.Exists(newElk))
                                 {
                                     _projectPathBox.Text = newElk;
-                                    if (_autoSyncChk.Checked) TryOpenProjectInGui(newElk, "");
+                                    if (_autoSyncChk.Checked) TryOpenProjectInGui(newElk, focusPg);
                                 }
                                 AppendLine("Project Created", resp);
                                 _statusLabel.Text = "Bridge Online (127.0.0.1:8788) | Ready";

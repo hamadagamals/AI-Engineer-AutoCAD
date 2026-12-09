@@ -192,6 +192,7 @@ namespace AIEngineer.Eplan.Plugin
                                 { "mutatedProject", reply.MutatedProject },
                                 { "guardTriggered", reply.GuardTriggered },
                                 { "newElkPath", reply.CreatedElkPath ?? "" },
+                                { "focusPageName", reply.FocusPageName ?? "" },
                                 { "awaitingApproval", stagedDtos.Count > 0 },
                                 { "pendingPlanId", planId },
                                 { "pendingSteps", stagedDtos }
@@ -315,33 +316,62 @@ namespace AIEngineer.Eplan.Plugin
         private Dictionary<string, object> ExecutePendingPlan(PendingPlan plan)
         {
             var stepResults = new List<Dictionary<string, object>>();
-            bool anyOk = false;
+            var failures = new List<string>();
+            int okCount = 0;
             string activeElk = plan.ElkPath ?? "";
             string newElk = "";
+            string focusPage = "";
 
             foreach (var st in plan.Steps)
             {
                 var res = _session.ExecuteOperation(st.Tool, activeElk, st.Args);
-                if (EplanSafety.GetArgBool(res, "ok", false))
+                bool stepOk = EplanSafety.GetArgBool(res, "ok", false);
+                if (stepOk)
                 {
-                    anyOk = true;
+                    okCount++;
                     string maybeNew = EplanSafety.GetArgString(res, "elkPath", "");
                     if (!string.IsNullOrEmpty(maybeNew))
                     {
                         activeElk = maybeNew;
                         newElk = maybeNew;
                     }
+                    string fp = EplanSafety.GetArgString(res, "focusPageName", "");
+                    if (string.IsNullOrEmpty(fp)) fp = EplanSafety.GetArgString(res, "pageName", "");
+                    if (string.IsNullOrEmpty(fp)) fp = EplanSafety.GetArgString(res, "page", "");
+                    if (!string.IsNullOrEmpty(fp)) focusPage = fp;
+                }
+                else
+                {
+                    failures.Add(st.Tool + ": " + EplanSafety.GetArgString(res, "error", "Failed"));
                 }
                 stepResults.Add(new Dictionary<string, object> { { "tool", st.Tool }, { "result", res } });
             }
+
+            if (string.IsNullOrEmpty(focusPage) && okCount > 0 && !string.IsNullOrEmpty(activeElk))
+            {
+                try
+                {
+                    var pgList = _session.ExecuteOperation("list_pages", activeElk, new Dictionary<string, object> { { "limit", 1 } });
+                    var pagesArr = pgList.ContainsKey("pages") ? pgList["pages"] as List<Dictionary<string, object>> : null;
+                    if (pagesArr != null && pagesArr.Count > 0)
+                        focusPage = EplanSafety.GetArgString(pagesArr[0], "name", "");
+                }
+                catch { }
+            }
+
             lock (_planLock) { _pendingPlan = null; }
+            string summary = failures.Count == 0
+                ? "تم اعتماد وتنفيذ الخطة بنجاح (" + okCount + " خطوة) مع حفظ نسخة احتياطية."
+                : "تم تنفيذ " + okCount + " من " + stepResults.Count + " خطوة، مع أخطاء: " + string.Join(" | ", failures.ToArray());
+
             return new Dictionary<string, object>
             {
-                { "ok", true },
-                { "mutatedProject", anyOk },
+                { "ok", failures.Count == 0 },
+                { "mutatedProject", okCount > 0 },
                 { "newElkPath", newElk },
+                { "focusPageName", focusPage },
                 { "executedPlanSteps", stepResults },
-                { "reply", "تم اعتماد وتنفيذ الخطة بنجاح (" + stepResults.Count + " خطوة) مع حفظ نسخة احتياطية." }
+                { "reply", summary }
             };
         }
 
