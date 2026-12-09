@@ -45,6 +45,13 @@ namespace AIEngineer.Eplan.Plugin
                 pg = new Page(p, DocumentTypeManager.DocumentType.PanelLayout, ppl);
                 created = true;
             }
+            else if (pg.AllGraphicalPlacements != null)
+            {
+                foreach (var gp in pg.AllGraphicalPlacements.ToArray())
+                {
+                    try { gp.Remove(); } catch { }
+                }
+            }
             pg.Properties.PAGE_NOMINATIOMN.Set(title);
             if (!string.IsNullOrEmpty(plotFrame))
                 pg.Properties.PAGE_FORMPLOT.Set(System.IO.Path.GetFileNameWithoutExtension(plotFrame));
@@ -103,7 +110,8 @@ namespace AIEngineer.Eplan.Plugin
                 box.SetArea(new PointD(compX1, centerY - halfH), new PointD(compX2, centerY + halfH));
 
                 Text lbl = new Text();
-                string labelText = string.IsNullOrEmpty(dev.PartNr) ? dev.Tag : (dev.Tag + "\n" + dev.PartNr);
+                string infoLine = !string.IsNullOrEmpty(dev.PartNr) ? dev.PartNr : dev.Detail;
+                string labelText = string.IsNullOrEmpty(infoLine) ? dev.Tag : (dev.Tag + "\n" + infoLine);
                 lbl.Create(pg, labelText, 1.8);
                 lbl.Location = new PointD(compX1 + 0.8, centerY);
 
@@ -168,32 +176,56 @@ namespace AIEngineer.Eplan.Plugin
 
                 foreach (Function f in pg.Functions)
                 {
-                    if (!f.IsMainFunction || f.IsNameEmpty) continue;
-                    string tag = (f.VisibleName ?? f.Name ?? "").Trim();
+                    if (!f.IsMainFunction) continue;
+                    string tag = EplanInspector.GetEffectiveDeviceTag(f);
                     if (string.IsNullOrEmpty(tag) || !seen.Add(tag)) continue;
 
                     string part = "";
                     if (f.ArticleReferences != null && f.ArticleReferences.Length > 0)
                         part = f.ArticleReferences[0].PartNr ?? "";
+                    string typeNot = EplanSafety.SafeProp(() => f.Properties.FUNC_TYPENOTATION);
+                    string techChar = EplanSafety.SafeProp(() => f.Properties.FUNC_TECHNICAL_CHARACTERISTIC);
+                    string funcTxt = EplanSafety.SafeProp(() => f.Properties.FUNC_TEXT);
+                    if (string.IsNullOrEmpty(part) && !string.IsNullOrEmpty(typeNot)) part = typeNot;
 
                     double w;
                     double h;
-                    EstimateDimensions(tag, out w, out h);
-                    list.Add(new PanelDevice { Tag = tag, PartNr = part, WidthMm = w, HeightMm = h });
+                    EstimateDimensions(tag, part, techChar, funcTxt, out w, out h);
+                    list.Add(new PanelDevice
+                    {
+                        Tag = tag,
+                        PartNr = part,
+                        Detail = !string.IsNullOrEmpty(techChar) ? techChar : funcTxt,
+                        WidthMm = w,
+                        HeightMm = h
+                    });
                 }
             }
 
             return list.OrderBy(d => d.Tag, StringComparer.OrdinalIgnoreCase).Take(80).ToList();
         }
 
-        private static void EstimateDimensions(string tag, out double widthMm, out double heightMm)
+        private static void EstimateDimensions(
+            string tag, string partNr, string techChar, string funcTxt,
+            out double widthMm, out double heightMm)
         {
-            string up = tag.ToUpperInvariant();
-            if (up.Contains("-Q") || up.Contains("-QM")) { widthMm = 54; heightMm = 90; }
-            else if (up.Contains("-K") || up.Contains("-KM")) { widthMm = 45; heightMm = 85; }
-            else if (up.Contains("-T") || up.Contains("-G")) { widthMm = 90; heightMm = 110; }
-            else if (up.Contains("-F")) { widthMm = 18; heightMm = 80; }
-            else if (up.Contains("-X")) { widthMm = 12; heightMm = 60; }
+            string upTag = (tag ?? "").ToUpperInvariant();
+            string upInfo = ((partNr ?? "") + " " + (techChar ?? "") + " " + (funcTxt ?? "")).ToUpperInvariant();
+
+            if (upInfo.Contains("NSX") || upInfo.Contains("MCCB") || upInfo.Contains("250A") || upInfo.Contains("160A") || upInfo.Contains("100A"))
+            {
+                widthMm = 105;
+                heightMm = 161;
+            }
+            else if (upTag.Contains("-Q") || upTag.Contains("-QM"))
+            {
+                widthMm = (upTag == "-Q0" || upInfo.Contains("MAIN") || upInfo.Contains("40A") || upInfo.Contains("63A")) ? 72 : 54;
+                heightMm = 90;
+            }
+            else if (upTag.Contains("-K") || upTag.Contains("-KM")) { widthMm = 45; heightMm = 85; }
+            else if (upTag.Contains("-T") || upTag.Contains("-G")) { widthMm = 90; heightMm = 110; }
+            else if (upTag.Contains("-F")) { widthMm = 18; heightMm = 80; }
+            else if (upTag.Contains("-X")) { widthMm = 12; heightMm = 60; }
             else { widthMm = 45; heightMm = 80; }
         }
 
@@ -201,6 +233,7 @@ namespace AIEngineer.Eplan.Plugin
         {
             public string Tag;
             public string PartNr;
+            public string Detail;
             public double WidthMm;
             public double HeightMm;
         }

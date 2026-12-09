@@ -192,7 +192,7 @@ namespace AIEngineer.Eplan.Plugin
 
                     if (fn.IsMainFunction && !appliedOverride)
                     {
-                        if (!string.IsNullOrEmpty(deviceTag)) fn.VisibleName = deviceTag;
+                        if (!string.IsNullOrEmpty(deviceTag)) SetFunctionTag(fn, deviceTag);
                         ApplyFunctionMetadata(fn, partNr, typeNotation, techChar, "", "", funcText);
                         appliedOverride = true;
                     }
@@ -509,7 +509,7 @@ namespace AIEngineer.Eplan.Plugin
             fn.Create(pg, sv);
             fn.Location = new PointD(x, y);
 
-            if (!string.IsNullOrEmpty(deviceTag)) fn.VisibleName = deviceTag;
+            if (!string.IsNullOrEmpty(deviceTag)) SetFunctionTag(fn, deviceTag);
             ApplyFunctionMetadata(fn, partNr, "", techChar, "", "", funcText);
 
             int wiredCount = 0;
@@ -756,7 +756,7 @@ namespace AIEngineer.Eplan.Plugin
                             Function fn = new Function();
                             fn.Create(targetPg, sym.Variants[0]);
                             fn.Location = new PointD(px, py);
-                            fn.VisibleName = tag;
+                            SetFunctionTag(fn, tag);
                             string tech = string.Join(" ", new[] { power, volt }.Where(s => !string.IsNullOrEmpty(s)).ToArray());
                             ApplyFunctionMetadata(fn, partNr, partNr, tech, power, volt, desc);
                             placedCount++;
@@ -924,7 +924,7 @@ namespace AIEngineer.Eplan.Plugin
                 Function mainFn = new Function();
                 mainFn.Create(pg, mainSym.Variants[0]);
                 mainFn.Location = new PointD(busCenterX, 224.0);
-                mainFn.VisibleName = mainTag;
+                SetFunctionTag(mainFn, mainTag);
                 ApplyFunctionMetadata(mainFn, mainPart, mainPart, mainRating, "", "", panelName + " Main Incomer");
                 placedDevices++;
             }
@@ -969,7 +969,7 @@ namespace AIEngineer.Eplan.Plugin
                     Function bFn = new Function();
                     bFn.Create(pg, mainSym.Variants[0]);
                     bFn.Location = new PointD(bx, 148.0);
-                    bFn.VisibleName = bTag;
+                    SetFunctionTag(bFn, bTag);
                     ApplyFunctionMetadata(bFn, bPart, bPart, bRating, "", "", bLoad);
                     placedDevices++;
                 }
@@ -1134,6 +1134,22 @@ namespace AIEngineer.Eplan.Plugin
             foreach (char c in Path.GetInvalidFileNameChars())
                 name = name.Replace(c, '_');
             return string.IsNullOrWhiteSpace(name) ? "New_EPLAN_Project" : name;
+        }
+
+        private static void SetFunctionTag(Function fn, string tag)
+        {
+            if (fn == null || string.IsNullOrWhiteSpace(tag)) return;
+            string clean = tag.Trim();
+            try
+            {
+                string cur = (fn.Name ?? "").Trim();
+                if (cur == "=+" || cur.EndsWith("+") || cur.EndsWith("="))
+                    fn.Name = cur + (clean.StartsWith("-") ? clean : "-" + clean);
+                else if (string.IsNullOrEmpty(cur) || cur == "=")
+                    fn.Name = clean;
+            }
+            catch { }
+            try { fn.VisibleName = clean; } catch { }
         }
 
         private static void ApplyFunctionMetadata(

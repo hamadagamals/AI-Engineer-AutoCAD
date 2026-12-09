@@ -291,11 +291,12 @@ namespace AIEngineer.Eplan.Plugin
                 {
                     if (f.ArticleReferences == null || f.ArticleReferences.Length == 0)
                     {
-                        if (f.IsMainFunction && !f.IsNameEmpty)
+                        string devTag = GetEffectiveDeviceTag(f);
+                        if (f.IsMainFunction && !string.IsNullOrEmpty(devTag))
                         {
                             missingParts.Add(new Dictionary<string, object>
                             {
-                                { "deviceTag", f.VisibleName ?? f.Name ?? "" },
+                                { "deviceTag", devTag },
                                 { "page", pg.Name ?? "" },
                                 { "category", f.FunctionCategory.ToString() }
                             });
@@ -375,16 +376,17 @@ namespace AIEngineer.Eplan.Plugin
                 bool isSchematic = pt == "Circuit" || pt == "CircuitSingleLine";
                 foreach (Function f in pg.Functions)
                 {
-                    string tag = f.VisibleName ?? f.Name ?? "";
-                    if (f.IsMainFunction && f.IsNameEmpty)
+                    string tag = GetEffectiveDeviceTag(f);
+                    if (f.IsMainFunction && string.IsNullOrEmpty(tag))
                     {
-                        issues.Add(MakeIssue("ERROR", "UNNAMED_MAIN_DEVICE", pg.Name ?? "", tag, "Main function has no Device Tag."));
+                        issues.Add(MakeIssue("ERROR", "UNNAMED_MAIN_DEVICE", pg.Name ?? "", f.VisibleName ?? f.Name ?? "", "Main function has no Device Tag."));
                     }
-                    if (f.IsMainFunction && !f.IsNameEmpty && (f.ArticleReferences == null || f.ArticleReferences.Length == 0))
+                    if (f.IsMainFunction && !string.IsNullOrEmpty(tag) && (f.ArticleReferences == null || f.ArticleReferences.Length == 0) &&
+                        string.IsNullOrWhiteSpace(EplanSafety.SafeProp(() => f.Properties.FUNC_TYPENOTATION)))
                     {
                         issues.Add(MakeIssue("WARNING", "MISSING_PART_NUMBER", pg.Name ?? "", tag, "Main device has no assigned Part Number / Model."));
                     }
-                    if (isSchematic && f.IsPlaced && !f.IsNameEmpty && (f.Connections == null || f.Connections.Length == 0))
+                    if (isSchematic && f.IsPlaced && !string.IsNullOrEmpty(tag) && (f.Connections == null || f.Connections.Length == 0) && pt != "CircuitSingleLine")
                     {
                         issues.Add(MakeIssue("WARNING", "UNCONNECTED_SYMBOL", pg.Name ?? "", tag, "Placed schematic function has 0 electrical connections."));
                     }
@@ -594,6 +596,16 @@ namespace AIEngineer.Eplan.Plugin
                 { "connectionsCount", f.Connections != null ? f.Connections.Length : 0 },
                 { "crossReferencesCount", f.CrossReferencedObjectsAll != null ? f.CrossReferencedObjectsAll.Length : 0 }
             };
+        }
+
+        internal static string GetEffectiveDeviceTag(Function f)
+        {
+            if (f == null) return "";
+            string vis = (f.VisibleName ?? "").Trim();
+            if (!string.IsNullOrEmpty(vis) && vis != "=+" && vis != "=" && vis != "+") return vis;
+            string nm = (f.Name ?? "").Trim();
+            if (!string.IsNullOrEmpty(nm) && nm != "=+" && nm != "=" && nm != "+") return nm;
+            return "";
         }
 
         private static bool MatchesTag(string candidate, string q, string qStripped)
