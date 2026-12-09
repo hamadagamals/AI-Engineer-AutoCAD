@@ -207,7 +207,11 @@ namespace AIEngineer.Eplan.Plugin
                         { "title", EplanSafety.SafeProp(pg.Properties.PAGE_NOMINATIOMN) },
                         { "plotFrame", EplanSafety.SafeProp(pg.Properties.PAGE_FORMPLOT) },
                         { "gridSize", pg.GridSize },
-                        { "scale", EplanSafety.SafeProp(pg.Properties.PAGE_SCALE_RELATION) }
+                        { "scale", EplanSafety.SafeProp(pg.Properties.PAGE_SCALE_RELATION) },
+                        { "sizeX", Math.Round(pg.Size.X, 2) },
+                        { "sizeY", Math.Round(pg.Size.Y, 2) },
+                        { "plotFrameSizeX", pg.PlotFrame != null ? Math.Round(pg.PlotFrame.Size.X, 2) : 0 },
+                        { "plotFrameSizeY", pg.PlotFrame != null ? Math.Round(pg.PlotFrame.Size.Y, 2) : 0 }
                     }
                 },
                 { "functionsCount", funcs.Count },
