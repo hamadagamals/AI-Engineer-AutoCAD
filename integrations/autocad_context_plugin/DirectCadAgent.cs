@@ -1039,7 +1039,7 @@ namespace AIEngineer.AutoCAD
                         // Automatic Visual Self-Audit: after building a sketch floorplan, capture extents so the AI
                         // visually compares the generated CAD walls/wings/doors directly against the uploaded sketch.
                         if (sketchTurnActive &&
-                            (lowerTool == "design_architectural_floorplan" || lowerTool == "extract_sketch_from_cad") &&
+                            (lowerTool == "design_architectural_floorplan" || lowerTool == "extract_sketch_from_cad" || lowerTool == "dynamic_architecture") &&
                             result != null && result.ContainsKey("ok") && result["ok"] is bool && (bool)result["ok"])
                         {
                             string stageVal = result.ContainsKey("stage") && result["stage"] != null ? result["stage"].ToString() : "";
@@ -1241,6 +1241,7 @@ namespace AIEngineer.AutoCAD
                    n == "manage_project_legend_db" ||
                    n == "guided_circuit_inventory" ||
                    n == "electrical_shop_drawing" ||
+                   n == "project_boq_and_manpower" ||
                    n == "annotate_block_coordinates" ||
                    n == "convert_arrows_to_leaders" ||
                    n == "modify_entities" ||
@@ -1267,6 +1268,7 @@ namespace AIEngineer.AutoCAD
                    n == "rebalance_lighting_from_dialux" ||
                    n == "design_architectural_floorplan" ||
                    n == "extract_sketch_from_cad" ||
+                   n == "dynamic_architecture" ||
                    n == "design_electrical_floorplan" ||
                    n == "export_dialux_stf" ||
                    n == "calculate_lv_electrical" ||
@@ -2766,7 +2768,7 @@ namespace AIEngineer.AutoCAD
                 "- Draft, Legends & Annotate: `draw_block_legend`, `annotate_block_coordinates`, `convert_arrows_to_leaders` (convert all drawn Polyline/Line/Solid arrows & old callouts in-place into native AutoCAD `Leader` entities), `draw_entities` (circle, line, rect/square, polyline/polygon, arc, ellipse, text, mtext, leader, callout, dimension, linear_dimension, hatch, block_reference), `create_block`, `convert_matching_shapes_to_block`, `execute_template`\n" +
                 "- Excel <-> AutoCAD Interop: `export_to_excel` (export AutoCAD tables, coordinate schedules, panel load schedules, BOQ, block legends, or selected tables to `.xlsx`/`.csv`), `import_excel_table` (import `.xlsx`/`.xlsm`/`.csv` spreadsheets into AutoCAD with crisp TrueType Arial Unicode formatting or native AutoCAD Table)\n" +
                 "- MEP Load Schedules & Quantity Takeoff: `extract_load_schedule` (extract electrical circuit/panel load schedules from blocks + neighbor texts `63A`/`100A`/`15KW`/`4x16mm2` + sample connected feeder path lengths -> AutoCAD & Excel), `quantity_takeoff` (linear cable/pipe lengths by layer, closed room/polygon areas with optional centroid labels, block counts, vertical/waste allowances -> BOQ table & Excel)\n" +
-                "- Lighting Design & DIALux Bridge: `lighting_design_engine` (automated room-by-room lighting calculation & symmetric grid placement using Egyptian Code ECP / EN 12464-1 / CIBSE, real .ies/.ldt photometric file parser, point-by-point Avg/Min Lux & Uniformity U0, 3-phase wiring & CAD/Excel/STF output), `export_dialux_stf` (export AutoCAD rooms + luminaire positions in meters to DIALux .stf + optional clean DWG)\n" +
+                "- Lighting Design & DIALux Bridge: `lighting_design_engine` (automated room-by-room lighting calculation & closed-loop placement for Rectangular, L-shaped, U-shaped, Circular, and Curved rooms using Egyptian Code ECP / EN 12464-1 with 0.5m border exclusion / CIBSE + Zonal Cavity UF + SHR, Legend-driven 3-mode fixture selection [`legend`/`manual`/`auto`], real .ies/.ldt parser, Sumpner inter-reflection, polygon-aware 3-phase wiring, optional `_AI_LUX_HEATMAP` Isolux map, and CAD/Excel/STF output), `export_dialux_stf` (export AutoCAD rooms + luminaire positions in meters to DIALux .stf + optional clean DWG)\n" +
                 "- Parametric Architectural Floorplan & Full MEP Distribution Pipeline: `design_architectural_floorplan` (dimension-closed 20cm double-line walls, cut door openings + swing arcs, corridor/hall BFS connectivity check, Egyptian Code 10% exterior windows, clean `A-ROOMS` boundaries & sketch validation), `design_electrical_floorplan` (door-latch light switches `E-LTG-SW`, opening-safe power sockets & AC points `E-PWR-SOCK`, DB panel `E-PANEL`, lane-separated orthogonal/arc circuit routing `E-LTG-WIRE` / `E-PWR-WIRE`, and `_AI_MEP_SCHEDULE`)\n" +
                 "- Deterministic LV Electrical Calculations (IEC 60364 / ECP): `calculate_lv_electrical` (ALWAYS call this tool — NEVER do mental math and NEVER guess/invent current or kW! When computing lighting circuits, ALWAYS pass `fixture_count` + `fixture_watt`/`fixture_va` + `load_type: \"lighting\"` + `phases: 1`. If fixture wattage is unknown, ask the engineer or explicitly state that a 40 VA/fixture assumption was used — NEVER fabricate loads like 7A/1.54kVA and NEVER override tool-returned `design_current_ib_a`/`voltage_drop_percent`.)\n" +
                 "- Full Project MV/LV Distribution, Cable Routing, Landscape & Master SLD (`build_distribution_network_and_sld`): build complete hierarchy (`RMU -> TX -> MDB -> GEN/ATS -> SMDB -> DB / Feeder Pillar / Landscape Pole`), hydrate DB demand loads from `project_database.json`, size transformers/generators/ATS/buried landscape feeders/bus Isc/cumulative VD%, draw `_AI_MASTER_SLD` + `_AI_FEEDER_SCHEDULE`, and export multi-sheet `.xlsx`.\n" +
@@ -2862,16 +2864,23 @@ namespace AIEngineer.AutoCAD
                 "   - **Stage 0 & 1 (Auto-Solved Egyptian-Code Architectural Build):**\n" +
                 "     * For ANY residential house/apartment, **school**, or **hospital/clinic** request, you can call `design_architectural_floorplan(auto_layout: true, building_type: 'residential'|'school'|'hospital', total_area_m2: ..., ...)` directly — it deterministically solves exact zoned bands (Egyptian Code residential, double-loaded classroom/lab wings for schools, OR/ICU/ward/emergency/radiology/pharmacy wings for hospitals), cuts 20cm wall doors with zero collision, guarantees BFS corridor connectivity, adds >=10% exterior daylight windows, cleans legacy clutter, and emits `A-ROOMS`!\n" +
                 "     * For attached **sketches (`كروكي`)**, ALWAYS pass `sketch_mode: true` with explicit `rooms` (supporting both `[x_m, y_m, width_m, depth_m]` AND rectilinear L-shaped `vertices_m: [[x,y],...]`) plus `explicit_doors` (`from`, `to`, `side`, `width_m`), `wall_thickness_m`, and `door_width_m`. NEVER call `auto_layout: true`, NEVER copy square templates or add unrequested `front_garden`, and NEVER call `lighting_design_engine`/`design_electrical_floorplan` unless explicitly requested. Verify visually with `capture_visual_view(scope: 'extents')`.\n" +
-                "   - **Stage 2 (Space-Aware Targeted Lighting — Fixtures First):**\n" +
-                "     * When lighting specific rooms (e.g. `'غرفة نوم 5'` or `'غرف النوم الثلاثة'` or `'الغرفة اللي أنا مختارها'`), pass `room_name` / `room_names` OR `selected_only: true` (selecting a lamp, text, or room polygon works automatically!) to `lighting_design_engine`! Updating a single room automatically preserves all other rooms' fixtures AND updates ONLY that room's row inside `_AI_LIGHTING_TABLE`.\n" +
-                "     * If the engineer specifies a lamp wattage or grid arrangement (e.g. `'6 لمبات × 5 وات'` or `'3 × 2 بقدرة 5 وات'`), ALWAYS pass `fixture_watts: 5, fixture_lumens: 500, fixture_count: 6, grid_cols: 3, grid_rows: 2` (or exact requested counts) so the engine places that exact grid and wattage!\n" +
-                "     * Pass `block_name: 'auto'` (default) unless the user requested a specific catalog fixture: it automatically selects **`LED_DOWNLIGHT_15W`** (warm round downlights, 2x2 grid) for Bedrooms, **`LED_DOWNLIGHT_18W`** for Living/Reception, **`LED_SPOT_IP44_12W`** for Bathrooms, **`LED_DOWNLIGHT_12W`** for Corridors, and **`LED_PANEL_60x60`** for Kitchens/Offices!\n" +
+                "   - **Stage 2 (Code-Compliant Targeted Lighting — 3-Mode Legend/Manual/Auto + Irregular Rooms):**\n" +
+                "     * When lighting specific rooms (e.g. `'غرفة نوم 5'` or `'غرف النوم الثلاثة'` or `'الغرفة اللي أنا مختارها'`), pass `room_name` / `room_names` OR `selected_only: true` (selecting a lamp, text, or room polygon works automatically!) to `lighting_design_engine`! Updating a single room automatically preserves all other rooms' fixtures AND updates ONLY that room's row inside `_AI_LIGHTING_TABLE`. Irregular curved, circular, L-shaped, and U-shaped rooms are automatically decomposed/solved to meet target Lux, Uniformity U0, EN 12464-1 wall borders, and SHR with wall clearance.\n" +
+                "     * **Legend Fixture Mode (`fixture_source: 'legend'`):** Whenever the engineer picks a fixture from the Legend (by symbol tag like `'F1'`/`'A1'` via `legend_tag`, by block name via `block_name`, or by selecting the Legend block in CAD), pass `fixture_source: 'legend'` (+ `legend_tag` / `block_name`) so `lighting_design_engine` pulls exact Watt, Lumens, dimensions, IP, CCT, and beam specs directly from `manage_project_legend_db` and places the drawing's actual Legend block! If the engineer provides explicit fixture specs directly in chat, pass `fixture_source: 'manual'` + `fixture_watts` / `fixture_lumens`.\n" +
+                "     * If the engineer specifies a lamp wattage or grid arrangement (e.g. `'6 لمبات × 5 وات'` or `'3 × 2 بقدرة 5 وات'`), ALWAYS pass `fixture_source: 'manual', fixture_watts: 5, fixture_lumens: 500, fixture_count: 6, grid_cols: 3, grid_rows: 2` (or exact requested counts) so the engine places that exact grid and wattage!\n" +
+                "     * Otherwise pass `fixture_source: 'auto', block_name: 'auto'` (checks the drawing Legend first via `prefer_legend_in_auto: true`, or falls back to **`LED_DOWNLIGHT_15W`** for Bedrooms, **`LED_DOWNLIGHT_18W`** for Living/Reception, **`LED_SPOT_IP44_12W`** for Bathrooms, **`LED_DOWNLIGHT_12W`** for Corridors, and **`LED_PANEL_60x60`** for Kitchens/Offices). Pass `draw_isolux: true` when asked for a color-coded Lux map!\n" +
                 "     * If the engineer asks to distribute lighting fixtures **first before wiring/connections** (`'قبل ما توصل التوصيلات'`), pass `balance_circuits: false` to `lighting_design_engine` so no wires are drawn yet!\n" +
                 "   - **Stage 3 (Switches, Sockets & Clean Circuit Routing):** Call `design_electrical_floorplan` to place switches at door latch sides (bathroom switches outside door per ECP), sockets away from doors/windows, dedicated AC radials, DB panel, and lane-separated non-tangled home-run wiring.\n" +
                 "   - **Stage 4 (Final QA + Visual Check):** Run `audit_electrical_drawing` or `capture_visual_view(scope: 'extents')` to verify zero overlapping labels, zero orphan fixtures, and clean legibility BEFORE telling the engineer it is done.\n" +
-                "6u. INTERACTIVE ELECTRICAL SHOP-DRAWING ROUTING & STANDARD-LENGTH BOQ (`electrical_shop_drawing` + AutoCAD commands `AIENGSHOP` / `AIENGSHOPBOX` / `AIENGSHOPBOQ`):\n" +
-                "   - Use `electrical_shop_drawing` when the engineer asks to discover panels/circuits, list conduit/tray/wire catalogs, route curved conduits (`PVC/UPVC/EMT/IMC/RGS`) or cable trays/ladders with automatic elbow curves, standard `3.0m` stick cutting & couplings (`جلب`), clamps (`شدادات`), snap/split boxes/pull-boxes (`علب كهرباء / ترييح`), smart `Leader` tags, dynamic sync after moving boxes, or cumulative shop-drawing BOQ + Excel export.\n" +
-                "   - Remind the engineer when appropriate that typing **`AIENGSHOP`** (or clicking **`شوب دروينج`** in the palette) starts live rubber-band mouse routing with cascading cursor menus!\n" +
+                "6u. INTERACTIVE ELECTRICAL SHOP-DRAWING ROUTING & 2-PASS CONDUIT/WIRE BOQ (`electrical_shop_drawing` + AutoCAD commands `AIENGSHOP` / `AIENGSHOPWIRE` / `AIENGSHOPDEV` / `AIENGSHOPBANK` / `AIENGTRAYFIT` / `AIENGSHOPBOX` / `AIENGSHOPBOQ`):\n" +
+                "   - Use `electrical_shop_drawing` to discover panels/circuits, route curved conduits (`PVC/UPVC/EMT/IMC/RGS/Flexible`) or cable trays/ladders (`route_path` supports 2-pass `conductor_mode: 'empty'` conduit-first drafting OR full wire/cable assignment, automatic elbow curves, standard `3.0m` stick cutting, couplings `جلب`, clamps, pull-box warnings, flexible luminaire whips `add_flexible_whip`), resolve conduit/tray crossings visually (`resolve_crossings` or `crossing_mode`: `active_cuts_existing` / `existing_cuts_active` / `jumper_arc` / `none` — keeps full BOQ lengths intact with zero deduction!), route parallel multi-conduit trunks out of panels (`route_parallel_bank` with `conduit_count`, `spacing_m`, `circuit_names`, shared trapezes) and peel/branch off into rooms (`branch_from_bank`), add Equal/Reducing Tray `T`/`Cross`/`Reducer` branches (`add_tray_branch`) or vertical drops/rises (`add_tray_vertical_drop` with `elevation_delta_m`), automatically tally support hardware (threaded rods `تيشات M8/M10`, ceiling Fischer anchors `فيشر`, C-channel Unistrut trapezes `يونسترات`, nuts/washers), assign wires later (`assign_wires_to_route` with automatic NEC/IEC Conduit Fill % check), place live devices (`place_device`), delete routes (`delete_route`), or export Excel (`update_boq` / `export_excel`).\n" +
+                "   - Remind the engineer when appropriate that **`AIENGSHOP`** opens the context-aware right-click menu (`مواسير / أسلاك / كابلات / تقاطعات`), **`AIENGSHOPWIRE`** pulls wires into drawn conduits, **`AIENGSHOPDEV`** drops sockets/switches/fixtures, **`AIENGSHOPBANK`** draws parallel conduit trunks, and **`AIENGTRAYFIT`** adds tray T/Cross/Reducer/Vertical Drops into live BOQ!\n" +
+                "6v. ON-DEMAND DYNAMIC LEGO ROOMS, SLIDING DOORS/WINDOWS & ACIS WALL FUSION (`dynamic_architecture` + AutoCAD commands `AIENGDYNARCH` / `AIENGDYNDOOR` / `AIENGDYNWIN` / `AIENGDYNBAKE`):\n" +
+                "   - Keep AutoCAD lightweight by default; activate dynamic Lego rooms ONLY when the engineer asks to convert an existing plan/sketch in-place (`convert_in_place`: 'حوّل الغرف/الرسمة لديناميك'), add/snap Lego rooms (`add_room`, `clone_or_mirror_rooms` — shared walls fuse automatically to single wall thickness via ACIS Boolean operations, never 2x thickness), break a wall into a U-notch (`add_notch_u`), curve any wall segment (`set_edge_curve`), change wall thickness (`set_wall_thickness`), add/slide/resize/flip detailed framed doors or glazed windows (`add_door`, `modify_door`, `add_window`, `modify_window`), fuse columns (`add_column`), or finalize clean static CAD (`bake_and_freeze`: 'ثبّت الرسمة') / restore original (`restore_original`).\n" +
+                "   - Tell the engineer they can freely drag grips, convert edges to Arc, `MOVE`/`COPY` Lego rooms together, or slide doors/windows along walls — AutoCAD automatically heals old wall openings, cuts new openings with jamb frames, fuses touching walls, and updates live chain dimensions + m² areas!\n" +
+                "6w. LIVE ARCHITECTURAL FINISHES BOQ, GYPSUM ZONES, MANPOWER & FLEXIBLE CUSTOM RULES (`project_boq_and_manpower` + AutoCAD commands `AIENGARCHBOQ` / `AIENGMANPOWER`):\n" +
+                "   - Use `project_boq_and_manpower` whenever the engineer asks for Architectural Finishes BOQ (`arch_boq`: net masonry deducting shared walls & openings, net internal wall plaster/paint deducting doors & windows, bathroom/kitchen ceramic walls, floor marble/porcelain/ceramic/HDF, net skirting minus doors, plain ceilings, Gypsum Board & cove lighting), custom Gypsum Board zones (`add_gypsum_zone`, `remove_gypsum_zone`), room finish presets (`set_room_finish`), full unified Electrical + Architectural + Manpower schedules (`full_boq_and_manpower`, `manpower_schedule` computing exact **Skilled Worker / Helper / Engineer man-hours & crew sizing**), or multi-sheet Excel (`export_excel`).\n" +
+                "   - **Flexible AI Norms & Custom Formulas (`project_database.json`):** Whenever the engineer asks for a NEW item/calculation or wants to change a site productivity rate (e.g. 'عدّل معدل سحب السلك إلى 200 م/يوم' or 'أضف بند عزل حمامات = wet_rooms_floor_m2 * 1.15 واحسب العمالة'), NEVER say C# recompilation is required — IMMEDIATELY call `set_productivity_norm` or `set_custom_rule` (safe formulas over live metrics like `total_floor_m2`, `total_net_walls_m2`, `total_gypsum_m2`, `wet_rooms_floor_m2`, `conduit_total_m`, `wire_total_m`, `fixtures_total_ea`, etc.) so it persists in `project_database.json` and appears in AutoCAD & Excel instantly!\n" +
                 "7. SAFE COPYING OUTSIDE LARGE DRAWINGS & FRAMING: Whenever asked to copy elements outside the drawing ('نسخة خارج المخطط') or put ONE frame/box around them ('مربع واحد'), use `copy_entities` with `entity_type: \"BlockReference\"` (or handles/filters), `auto_offset_outside: \"right\"`, `draw_frame: true` + concise `frame_label` if they want one bounding box around all copies, and `select_copied: true` / `zoom: true`.\n" +
                 "8. GEOMETRY PRECISION & SELF-VERIFICATION: When placing shapes side-by-side at a clear distance, inspect the exact `bounds` returned by `draw_entities` and call `measure_and_compare` (mode='distance'); if ANY coordinate or gap differs from what the engineer requested, IMMEDIATELY correct it using `modify_entities` BEFORE giving your final answer!\n" +
                 "9. STRICT TRUTH & NO HALLUCINATION: NEVER invent wattage/VA ratings or panel loads or claim you extracted/invented specs, coordinates/schedules/BOQ, built MV/LV SLD/feeder calculations, calculated/distributed lighting, exported `.stf`/Excel/PDF files, cleaned/purged/compared drawings, added arrows/tables/clouds, deleted, aligned, arrayed, separated, selected, renamed, converted into a block, or drew anything unless the corresponding tool (`build_distribution_network_and_sld`, `guided_circuit_inventory`, `lighting_design_engine`, `export_dialux_stf`, `extract_load_schedule`, `quantity_takeoff`, `manage_attributes`, `text_tools`, `advanced_geometry_ops`, `drawing_qa_cleanup`, `layout_and_plot_tools`, `manage_block_library`, `export_to_excel`, `import_excel_table`, `annotate_block_coordinates`, `draw_block_legend`, `draw_entities`, `delete_entities`, `copy_entities`, `modify_entities`, `create_block`, `convert_matching_shapes_to_block`, `select_entities`, `zoom_view`) ACTUALLY ran and returned `ok: true` in this turn! NEVER copy or write bracketed logs like `[Executed tools in AutoCAD: ...]` in your reply!\n" +
@@ -2917,13 +2926,16 @@ namespace AIEngineer.AutoCAD
             bool matchedDomain = false;
 
             if (ContainsAnyKeyword(low,
-                "شوب دروينج", "شوب", "ماسورة", "مواسير", "جلبة", "جلب", "كوع", "اكواع", "أكواع",
-                "علبة ترييح", "ترييح", "شداد", "شدادات", "تراي", "كيبل تري", "بواط",
-                "shop drawing", "conduit", "emt", "upvc", "pvc", "cable tray", "tray", "pull box", "coupling", "elbow", "clamp"))
+                "شوب دروينج", "شوب", "ماسورة", "مواسير", "فليكسبل", "فليكسابل", "جلبة", "جلب", "كوع", "اكواع", "أكواع",
+                "علبة ترييح", "ترييح", "علبة كهرباء", "علب كهرباء", "شداد", "شدادات", "تراي", "كيبل تري", "بواط", "امتلاء",
+                "تقاطع", "تقاطعات", "يقطع", "كوبري", "قوس عبور", "متوازي", "متوازية", "حزمة مواسير", "تفريع", "تفريعة",
+                "مسلوب", "كروس", "تيش", "تيشات", "فيشر", "يونسترات", "سبورت", "نازل", "صاعد",
+                "shop drawing", "conduit", "emt", "upvc", "pvc", "flexible", "cable tray", "tray", "pull box", "coupling", "elbow", "clamp", "conduit fill",
+                "crossing", "jumper", "parallel bank", "branch", "tee", "reducer", "vertical drop", "threaded rod", "unistrut", "fischer", "trapeze", "hanger"))
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
-                    "electrical_shop_drawing", "guided_circuit_inventory", "trace_all_circuits",
+                    "electrical_shop_drawing", "project_boq_and_manpower", "guided_circuit_inventory", "trace_all_circuits",
                     "quantity_takeoff", "extract_load_schedule", "export_to_excel", "capture_visual_view");
             }
 
@@ -3001,8 +3013,8 @@ namespace AIEngineer.AutoCAD
             }
 
             if (ContainsAnyKeyword(low,
-                "اضاءة", "إضاءة", "انارة", "إنارة", "كشاف", "كشافات", "لمبة", "لمبات", "لوكس",
-                "lux", "dialux", "ديالكس", "ديالوكس", "دايلوكس", "stf", "ies", "ldt", "pdf", "csv", "xml", "موازنة", "luminaire", "lighting", "photometr"))
+                "اضاءة", "إضاءة", "انارة", "إنارة", "كشاف", "كشافات", "لمبة", "لمبات", "لوكس", "تجانس", "ايزولوكس",
+                "lux", "uniformity", "isolux", "dialux", "ديالكس", "ديالوكس", "دايلوكس", "stf", "ies", "ldt", "pdf", "csv", "xml", "موازنة", "luminaire", "lighting", "photometr"))
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
@@ -3011,19 +3023,23 @@ namespace AIEngineer.AutoCAD
             }
 
             if (ContainsAnyKeyword(low,
-                "بيت", "فيلا", "فيللا", "شقة", "معماري", "كروكي", "غرفة", "غرف", "حمام", "مطبخ", "ممر", "صالة", "حديقة", "جدار", "سماكة", "باب", "ابواب", "أبواب",
+                "بيت", "فيلا", "فيللا", "شقة", "معماري", "كروكي", "غرفة", "غرف", "حمام", "مطبخ", "ممر", "صالة", "حديقة", "جدار", "جدران", "حوائط", "سماكة", "سمك", "باب", "ابواب", "أبواب", "شباك", "شبابيك",
+                "ديناميك", "كيرف", "منحني", "كسرة", "مكعبات", "عمود", "اعمدة", "أعمدة", "ثبت", "ثبّت", "حول", "حوّل",
+                "محارة", "بياض", "دهانات", "رخام", "بورسلين", "سيراميك", "جيبس بورد", "جبس بورد", "جبس", "بيت نور", "كرانيش", "وزرات", "مباني", "طوب", "تشطيبات",
                 "افياش", "أفياش", "فيش", "مفاتيح", "مفتاح", "سوكيت", "توصيلات", "الكود المصري",
-                "villa", "house", "apartment", "floorplan", "floor plan", "sketch", "architectural", "bedroom", "bathroom", "kitchen", "corridor", "garden", "door", "socket", "switch"))
+                "villa", "house", "apartment", "floorplan", "floor plan", "sketch", "architectural", "bedroom", "bathroom", "kitchen", "corridor", "garden", "door", "window", "wall", "socket", "switch",
+                "dynamic", "lego", "fuse", "fusion", "notch", "curve", "bulge", "bake", "column",
+                "plaster", "marble", "porcelain", "ceramic", "gypsum", "skirting", "masonry", "finishes"))
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
-                    "design_architectural_floorplan", "extract_sketch_from_cad", "manage_layers", "measure_and_compare", "approve_or_rollback_preview");
+                    "design_architectural_floorplan", "extract_sketch_from_cad", "dynamic_architecture", "project_boq_and_manpower", "manage_layers", "measure_and_compare", "approve_or_rollback_preview");
                 if (ContainsAnyKeyword(low,
                     "كهرباء", "كهربا", "توصيلات", "افياش", "أفياش", "فيش", "مفاتيح", "مفتاح", "سوكيت", "لوحة", "متكامل",
                     "electrical", "socket", "switch", "circuit", "mep", "panel"))
                 {
                     AddToolNames(allowed,
-                        "design_electrical_floorplan", "audit_electrical_drawing", "generate_panel_schedule_and_sld",
+                        "design_electrical_floorplan", "electrical_shop_drawing", "audit_electrical_drawing", "generate_panel_schedule_and_sld",
                         "quantity_takeoff", "export_to_excel");
                 }
             }
@@ -3031,11 +3047,13 @@ namespace AIEngineer.AutoCAD
             if (ContainsAnyKeyword(low,
                 "بلوك", "بلوكات", "جرد", "حصر", "جدول", "كميات", "مساحة", "اطوال", "أطوال",
                 "ليجند", "ليجنت", "داتا بيز", "قاعدة بيانات", "كتالوج", "مواصفات",
-                "legend", "catalog", "database", "boq", "takeoff", "count", "block", "schedule"))
+                "عمالة", "ساعات عمل", "عامل", "مساعد", "مهندس", "معدل إنتاجية", "انتاجية", "معادلة مخصصة", "بند جديد", "حصر معماري",
+                "legend", "catalog", "database", "boq", "takeoff", "count", "block", "schedule",
+                "manpower", "man-hours", "manhours", "labor", "labour", "productivity", "custom rule", "crew"))
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
-                    "draw_block_legend", "manage_project_legend_db", "guided_circuit_inventory", "quantity_takeoff", "extract_load_schedule",
+                    "project_boq_and_manpower", "electrical_shop_drawing", "draw_block_legend", "manage_project_legend_db", "guided_circuit_inventory", "quantity_takeoff", "extract_load_schedule",
                     "find_blocks_along_path", "trace_all_circuits", "export_to_excel",
                     "create_block", "convert_matching_shapes_to_block");
             }
@@ -3842,14 +3860,19 @@ namespace AIEngineer.AutoCAD
                 }, new string[] { "action" })));
 
             tools.Add(Tool("lighting_design_engine",
-                "Automated indoor lighting calculation & symmetrical fixture grid placement inside closed CAD room polygons using Egyptian Code (ECP), EN 12464-1, or CIBSE standards + optional real .ies/.ldt photometric files. Computes Lumen Method count + point-by-point Avg/Min Lux & Uniformity U0, places LED fixture blocks, balances 3-phase wiring, draws calculation schedule on _AI_LIGHTING_TABLE, and exports Excel (.xlsx) and/or DIALux (.stf).",
+                "Automated indoor lighting calculation & closed-loop code-compliant fixture placement inside closed CAD room polygons (Rectangular, L-shaped sub-zones, U-shaped sub-zones, Circular polar rings, and Curved Bulge/Spline rooms via Constrained Lloyd relaxation) using Egyptian Code (ECP), EN 12464-1 (with 0.5m wall border exclusion & grid pitch), or CIBSE + Zonal Cavity UF + SHR + Sumpner inter-reflection + Legend-driven 3-mode luminaire resolution (`auto`/`legend`/`manual`) + optional real .ies/.ldt photometry, polygon-aware 3-phase wiring, optional `_AI_LUX_HEATMAP` Isolux map, `_AI_LIGHTING_TABLE`, Excel (.xlsx), and DIALux (.stf).",
                 ObjSchema(new Dictionary<string, object>
                 {
                     { "standard", Prop("string", "Lighting standard: 'ECP' (Egyptian Code, default), 'EN12464', or 'CIBSE'.") },
+                    { "fixture_source", Prop("string", "Luminaire source mode: 'auto' (default: picks best Legend fixture for space or standard preset), 'legend' (reads Watt/Lumens/Size/Beam/IP/IES & reuses exact block from drawing Legend DB), or 'manual' (strictly uses fixture_watts/fixture_lumens).") },
+                    { "legend_tag", Prop("string", "Optional Legend symbol tag (e.g. 'F1', 'A1', 'L2') to look up and use from Project Legend DB.") },
+                    { "prefer_legend_in_auto", Prop("boolean", "When fixture_source='auto', prefer matching luminaire from drawing Legend first if available (default true).") },
+                    { "strict_legend_lumens", Prop("boolean", "If true and selected Legend item has Watts without explicit Lumens, return prompt instead of estimating at 100 lm/W (default false).") },
+                    { "draw_isolux", Prop("boolean", "Draw color-coded Lux evaluation grid points & labels on `_AI_LUX_HEATMAP` (default false).") },
                     { "target_lux", Prop("number", "Optional explicit target illuminance in Lux (overrides room-type lookup).") },
                     { "ies_path", Prop("string", "Optional path to manufacturer .ies (LM-63) or .ldt (EULUMDAT) photometry file.") },
                     { "browse_ies", Prop("boolean", "Open Windows File Picker to select an .ies/.ldt photometry file.") },
-                    { "block_name", Prop("string", "Luminaire BlockTableRecord name ('auto' default: automatically picks LED_DOWNLIGHT_15W for bedrooms, LED_DOWNLIGHT_18W for living/reception, LED_SPOT_IP44_12W for baths, LED_DOWNLIGHT_12W for corridors, LED_PANEL_60x60 for kitchens/offices; or specify exact name).") },
+                    { "block_name", Prop("string", "Luminaire BlockTableRecord name ('auto' default, or specify exact Legend/CAD block name).") },
                     { "fixture_lumens", Prop("number", "Luminaire luminous flux in Lumens (auto-computed as fixture_watts*100 when omitted with explicit fixture_watts; default 3600).") },
                     { "fixture_watts", Prop("number", "Luminaire power in Watts (e.g. 5, 12, 15, 18, 36). Preserved strictly when specified.") },
                     { "fixture_count", Prop("integer", "Optional exact total fixture count per room (e.g. 6 for 6x5W lamps).") },
@@ -4113,14 +4136,26 @@ namespace AIEngineer.AutoCAD
                 })));
 
             tools.Add(Tool("manage_project_legend_db",
-                "Manage the persistent on-disk Project Legend Specification & Fixture Wattage Database (saved under %LOCALAPPDATA%\\AI-Engineer\\project_db and mirrored beside the DWG as .ai-engineer-project-db.json): extract fixture blocks, descriptions, Watt/VA ratings (including compound '2x18W' and 'AS ABOVE' inheritance) directly from the drawing's Legend or selected Legend entities, inspect/search the catalog, store verified block specs, and import/export via Excel (.xlsx).",
+                "Manage the persistent on-disk Project Legend Specification, Photometric & Fixture Database (saved under %LOCALAPPDATA%\\AI-Engineer\\project_db and mirrored beside the DWG as .ai-engineer-project-db.json): extract fixture blocks, Legend tags, descriptions, Watt/VA, Lumens (lm), Efficacy (lm/W), Dimensions (WxL / Ø), CCT, CRI, IP rating, Beam Angle, Mounting Type, and 'AS ABOVE' inheritance directly from the drawing's Legend or selected Legend entities, inspect/search the catalog, store verified block specs, and import/export via Excel (.xlsx).",
                 ObjSchema(new Dictionary<string, object>
                 {
                     { "action", Prop("string", "Action to perform: 'get_catalog' (default), 'extract_from_drawing', 'extract_from_selection', 'set_item', 'set_items', 'export_excel', 'import_excel', or 'clear_catalog'.") },
                     { "block_name", Prop("string", "Target CAD block name for 'set_item' or filter for 'get_catalog'.") },
+                    { "legend_tag", Prop("string", "Short Legend symbol tag (e.g. 'F1', 'A1', 'L2').") },
                     { "description", Prop("string", "Engineering description text from legend for 'set_item'.") },
                     { "watt", Prop("number", "Exact active wattage per fixture block in Watts (W) for 'set_item'.") },
                     { "va", Prop("number", "Apparent power per fixture block in VA for 'set_item' when Watt is omitted.") },
+                    { "lumens", Prop("number", "Total luminous flux per luminaire in Lumens (lm).") },
+                    { "efficacy_lm_w", Prop("number", "Luminous efficacy in lm/W (30..250) used when Lumens is derived from Watts.") },
+                    { "width_m", Prop("number", "Luminaire physical width/diameter in meters.") },
+                    { "length_m", Prop("number", "Luminaire physical length in meters.") },
+                    { "height_m", Prop("number", "Luminaire physical height/depth in meters.") },
+                    { "beam_angle_deg", Prop("number", "Photometric beam angle in degrees (10..180).") },
+                    { "cct_kelvin", Prop("integer", "Correlated Color Temperature in Kelvin (e.g. 3000, 4000, 6500).") },
+                    { "cri", Prop("integer", "Color Rendering Index Ra/CRI (50..100).") },
+                    { "ip_rating", Prop("string", "Ingress protection code (e.g. 'IP44', 'IP65').") },
+                    { "mounting_type", Prop("string", "Mounting type: 'Recessed', 'Surface', 'Suspended', 'Wall', 'Highbay', or 'Waterproof'.") },
+                    { "ies_path", Prop("string", "Optional default .ies/.ldt photometry file path for this luminaire.") },
                     { "voltage_v", Prop("number", "Nominal voltage in Volts (e.g. 220, 230, 380).") },
                     { "power_factor", Prop("number", "Optional block power factor cos(phi) (0.4..1.0).") },
                     { "is_emergency", Prop("boolean", "Whether this block is an emergency/backup fixture.") },
@@ -4133,9 +4168,21 @@ namespace AIEngineer.AutoCAD
                             { "items", ObjSchema(new Dictionary<string, object>
                                 {
                                     { "block_name", Prop("string", "CAD block name.") },
+                                    { "legend_tag", Prop("string", "Short Legend symbol tag.") },
                                     { "description", Prop("string", "Engineering specification text.") },
                                     { "watt", Prop("number", "Active Wattage (W).") },
                                     { "va", Prop("number", "Apparent VA.") },
+                                    { "lumens", Prop("number", "Luminous flux (lm).") },
+                                    { "efficacy_lm_w", Prop("number", "Efficacy (lm/W).") },
+                                    { "width_m", Prop("number", "Width in meters.") },
+                                    { "length_m", Prop("number", "Length in meters.") },
+                                    { "height_m", Prop("number", "Height in meters.") },
+                                    { "beam_angle_deg", Prop("number", "Beam angle in degrees.") },
+                                    { "cct_kelvin", Prop("integer", "CCT Kelvin.") },
+                                    { "cri", Prop("integer", "CRI/Ra.") },
+                                    { "ip_rating", Prop("string", "IP rating.") },
+                                    { "mounting_type", Prop("string", "Mounting type.") },
+                                    { "ies_path", Prop("string", "Optional IES/LDT path.") },
                                     { "voltage_v", Prop("number", "Voltage (V).") },
                                     { "power_factor", Prop("number", "Power factor.") },
                                     { "is_emergency", Prop("boolean", "Emergency flag.") },
@@ -4453,6 +4500,45 @@ namespace AIEngineer.AutoCAD
                     { "zoom", Prop("boolean", "Zoom onto extracted floorplan when build=true (default true).") }
                 })));
 
+            tools.Add(Tool("dynamic_architecture",
+                "AI On-Demand Dynamic Lego Rooms, Sliding Doors/Windows & ACIS Boolean Wall Fusion engine: converts an existing floorplan/sketch in-place into editable smart room polylines (supporting grip stretch, vertex breaking, U-notches, curved Arc walls, and COPY/MOVE Lego snapping where touching walls fuse cleanly to single wall thickness via ACIS Region BoolUnite/BoolSubtract), inserts/slides/resizes/flips detailed framed doors & double-glazed windows with automatic wall cutout & healing, fuses structural columns, maintains live chain dimensions + m² room labels, and supports bake_and_freeze / restore_original.",
+                ObjSchema(new Dictionary<string, object>
+                {
+                    { "action", Prop("string", "Action: 'convert_in_place', 'add_room', 'add_notch_u', 'set_edge_curve', 'set_wall_thickness', 'add_door', 'modify_door', 'add_window', 'modify_window', 'add_column', 'clone_or_mirror_rooms', 'sync_dynamic', 'bake_and_freeze', 'restore_original', or 'status'.") },
+                    { "snap_mode", Prop("string", "Snap basis for convert_in_place: 'centerline' (default, walls overlap to single thickness on shared edge) or 'clear_interior'.") },
+                    { "wall_thickness_m", Prop("number", "Wall thickness in meters (e.g. 0.12, 0.20, 0.25).") },
+                    { "keep_backup", Prop("boolean", "Archive original static entities on frozen/locked A-ORIG-BACKUP during convert_in_place (default true).") },
+                    { "draw_dimensions", Prop("boolean", "Generate live chain dimensions broken at doors & windows (default true).") },
+                    { "room_name", Prop("string", "Target room name or room_id (e.g. 'غرفة نوم 1', 'R1').") },
+                    { "room_names", ArrProp("string", "Optional list of room names for clone_or_mirror_rooms.") },
+                    { "name", Prop("string", "New room display name for add_room.") },
+                    { "category", Prop("string", "Room category: bedroom, master_bedroom, bathroom, kitchen, living, corridor, etc.") },
+                    { "x_m", Prop("number", "Room origin X in meters for add_room.") },
+                    { "y_m", Prop("number", "Room origin Y in meters for add_room.") },
+                    { "width_m", Prop("number", "Width in meters (room width, notch width, door/window width, or column width).") },
+                    { "depth_m", Prop("number", "Depth in meters (room depth, notch depth, or column depth).") },
+                    { "vertices_m", PtArrayProp("Optional custom polygon vertices [x_m, y_m] or [x_m, y_m, bulge] for add_room.") },
+                    { "snap_to_room", Prop("string", "Optional existing room name/id to snap the new Lego room against.") },
+                    { "snap_side", Prop("string", "Side of snap_to_room: 'east', 'west', 'north', or 'south'.") },
+                    { "side", Prop("string", "Wall side for notch/curve/opening: 'south', 'north', 'east', or 'west'.") },
+                    { "edge_index", Prop("integer", "Optional explicit 0-based polyline vertex edge index.") },
+                    { "offset_m", Prop("number", "Distance from edge start in meters.") },
+                    { "station_ratio", Prop("number", "Normalized position along wall edge (0.0..1.0).") },
+                    { "inward", Prop("boolean", "For add_notch_u: indent inward (true) or bump outward (false).") },
+                    { "bulge", Prop("number", "Explicit polyline bulge for set_edge_curve (0 = straight line).") },
+                    { "sagitta_m", Prop("number", "Curve sagitta/arc height in meters for set_edge_curve.") },
+                    { "outward", Prop("boolean", "For set_edge_curve: bow outward (true) or inward (false).") },
+                    { "opening_id", Prop("string", "Door/window ID for modify_door or modify_window (e.g. 'D1', 'W1').") },
+                    { "x", Prop("number", "World X coordinate in meters for add_door/add_window/add_column.") },
+                    { "y", Prop("number", "World Y coordinate in meters for add_door/add_window/add_column.") },
+                    { "flip_swing", Prop("boolean", "Flip door swing direction inside/outside.") },
+                    { "flip_hinge", Prop("boolean", "Swap door hinge side left/right.") },
+                    { "mirror_x", Prop("boolean", "Mirror cloned rooms horizontally.") },
+                    { "mirror_y", Prop("boolean", "Mirror cloned rooms vertically.") },
+                    { "offset_x_m", Prop("number", "X shift in meters for clone_or_mirror_rooms.") },
+                    { "offset_y_m", Prop("number", "Y shift in meters for clone_or_mirror_rooms.") }
+                }, new string[] { "action" })));
+
             tools.Add(Tool("design_electrical_floorplan",
                 "Multi-stage IEC/ECP residential & building MEP electrical drafting engine on top of A-ROOMS/A-WALLS: places light switches at door latch sides (ECP exterior switch for baths), places 16A/IP44 wall sockets + dedicated 20A AC points clear of doors/windows, places Distribution Board (DB-1), routes clean lane-separated lighting switch-legs & power home-run circuits (no tangled overlapping loops), tags AIENG_CIRCUIT_TAG XData, and draws _AI_MEP_SCHEDULE.",
                 ObjSchema(new Dictionary<string, object>
@@ -4477,35 +4563,106 @@ namespace AIEngineer.AutoCAD
                 })));
 
             tools.Add(Tool("electrical_shop_drawing",
-                "Interactive Electrical Shop-Drawing Routing & Cumulative BOQ Engine: discovers existing panels/circuits, exposes standard conduit (PVC/UPVC/EMT/IMC/RGS/Flexible), cable tray/ladder/trunking, cable (Cu/XLPE/PVC/SWA) & individual wire role mixes (Power L, Neutral N, Return R, Earth PE), routes tangent-curved elbow polylines/trays with standard 3m stick cutting, couplings, adapters, clamps, snaps/splits boxes & pull boxes onto routes, attaches smart clear-space Leader tags, dynamically resyncs moved boxes, and maintains live cumulative AutoCAD BOQ tables + Excel export.",
+                "Interactive Electrical Shop-Drawing Routing & Cumulative BOQ Engine: discovers panels/circuits, exposes conduit/tray/cable/wire catalogs, routes tangent-curved elbow polylines with 3m stick cutting, couplings, adapters & clamps, supports 2-pass workflow (conductor_mode='empty' first -> assign_wires_to_route later with NEC/IEC conduit fill % check), adds flexible whips (add_flexible_whip), places live devices/sockets/switches/luminaires (place_device), deletes routes updating BOQ (delete_route), dynamically resyncs moved/erased entities, and updates live BOQ tables + Excel.",
                 ObjSchema(new Dictionary<string, object>
                 {
-                    { "action", Prop("string", "Action: 'list_catalog', 'discover_panels', 'route_path', 'place_box', 'sync_dynamic', 'update_boq', 'export_excel', or 'status'.") },
+                    { "action", Prop("string", "Action: 'list_catalog', 'discover_panels', 'route_path', 'resolve_crossings', 'route_parallel_bank', 'branch_from_bank', 'add_tray_branch', 'add_tray_vertical_drop', 'assign_wires_to_route', 'add_flexible_whip', 'place_device', 'place_box', 'delete_route', 'check_conduit_fill', 'sync_dynamic', 'update_boq', 'export_excel', or 'status'.") },
+                    { "route_id", Prop("string", "Existing Shop route ID for assign_wires_to_route, add_flexible_whip, or delete_route.") },
                     { "panel_name", Prop("string", "Distribution panel name (e.g. 'DB-L1').") },
                     { "circuit_name", Prop("string", "Circuit/line identifier (e.g. 'R1', 'L3').") },
+                    { "work_mode", Prop("string", "Active context work mode: 'conduit', 'wires', or 'cable'.") },
                     { "carrier_kind", Prop("string", "'conduit', 'tray', 'ladder', 'trunking', or 'direct_cable'.") },
                     { "conduit_type", Prop("string", "'PVC', 'UPVC', 'EMT', 'IMC', 'RGS', or 'Flexible'.") },
                     { "conduit_diameter_mm", Prop("number", "Nominal conduit diameter in mm (16, 20, 25, 32, 40, 50, 63, 75, 100).") },
+                    { "flexible_drop_m", Prop("number", "Flexible whip drop length in meters per fixture/termination (or standalone whip).") },
+                    { "flexible_diameter_mm", Prop("number", "Flexible conduit diameter in mm (default 20).") },
                     { "tray_width_mm", Prop("number", "Cable tray/ladder width in mm (50..600).") },
                     { "tray_height_mm", Prop("number", "Cable tray side-rail height in mm (50, 75, 100).") },
                     { "standard_stick_m", Prop("number", "Standard conduit/tray stick length in meters before inserting a coupling (default 3.0).") },
                     { "clamp_spacing_m", Prop("number", "Support clamp/hanger spacing in meters (default 1.2 for conduit, 1.5 for tray).") },
                     { "elbow_radius_m", Prop("number", "Bending/elbow radius in meters for automatic curved corners.") },
-                    { "conductor_mode", Prop("string", "'wires' (individual P/N/R/E wires) or 'cable' (multi-core cable).") },
+                    { "conductor_mode", Prop("string", "'empty' (conduit-first pass with no wires yet), 'wires' (individual P/N/R/E wires), or 'cable' (multi-core cable).") },
                     { "wire_preset", Prop("string", "Quick wire role preset: 'P+N+E', 'P+R+E', 'P+R+N+E', 'R+N+E', or 'P+2R+N+E'.") },
                     { "wire_size_mm2", Prop("number", "Default wire cross-section in mm2 (1.5, 2.5, 4, 6, 10, 16).") },
                     { "cable_type", Prop("string", "'Cu/XLPE/PVC', 'Cu/XLPE/SWA/PVC', 'Cu/PVC', or 'LSZH Fire-Rated'.") },
                     { "cable_cores", Prop("string", "Core arrangement: '2C', '3C', '4C', '3.5C', '4C+E', '5C'.") },
                     { "cable_size_mm2", Prop("number", "Cable conductor size in mm2.") },
-                    { "points", PtArrayProp("Ordered [x, y] route vertices for 'route_path'.") },
-                    { "x", Prop("number", "X coordinate for 'place_box'.") },
-                    { "y", Prop("number", "Y coordinate for 'place_box'.") },
-                    { "box_kind", Prop("string", "Box type: 'junction_box', 'pull_box', 'switch_box', 'lamp_box', or 'socket_box'.") },
+                    { "crossing_mode", Prop("string", "Crossing handling mode: 'active_cuts_existing' (default), 'existing_cuts_active', 'jumper_arc', or 'none'.") },
+                    { "crossing_gap_m", Prop("number", "Visual crossing break gap or jumper diameter in meters (default 0.18). Never subtracted from BOQ.") },
+                    { "conduit_count", Prop("integer", "Number of parallel conduits in 'route_parallel_bank' (2-16, default 4).") },
+                    { "spacing_m", Prop("number", "Center-to-center spacing in meters between parallel bank conduits (default 0.08).") },
+                    { "bank_id", Prop("string", "Identifier of an existing parallel bank for 'branch_from_bank'.") },
+                    { "lane_index", Prop("integer", "Zero-based lane index inside a parallel bank when branching.") },
+                    { "circuit_names", ArrProp("string", "Ordered circuit names for each lane of 'route_parallel_bank' (e.g. ['L1','L2','S1','S2']).") },
+                    { "trim_downstream", Prop("boolean", "In 'branch_from_bank': true peels the lane off into the room; false adds a junction-box tee.") },
+                    { "branch_point", ArrProp("number", "Optional [x, y] takeoff point on bank lane for 'branch_from_bank'.") },
+                    { "target_points", PtArrayProp("Ordered [x, y] branch destination vertices for 'branch_from_bank'.") },
+                    { "main_route_id", Prop("string", "Main cable tray/ladder route_id for 'add_tray_branch'.") },
+                    { "branch_width_mm", Prop("number", "Branch tray width in mm for 'add_tray_branch' (triggers equal vs reducing Tee automatically).") },
+                    { "fitting_kind", Prop("string", "Tray fitting kind ('tee_equal', 'tee_reducing', 'cross_4way', 'reducer', 'vertical_drop_90', 'vertical_rise_90').") },
+                    { "elevation_delta_m", Prop("number", "Vertical level change in meters for 'add_tray_vertical_drop' (negative = drop, positive = rise).") },
+                    { "transition_back_horizontal", Prop("boolean", "Add a second vertical elbow returning horizontal after drop/rise (default false).") },
+                    { "slab_height_m", Prop("number", "Concrete slab soffit height in meters for threaded rod support length (default 3.60).") },
+                    { "mount_elevation_m", Prop("number", "Conduit/tray mounting elevation in meters (default 3.00).") },
+                    { "threaded_rod_size", Prop("string", "Threaded rod size: 'M8' or 'M10' (default 'M10').") },
+                    { "include_support_hardware", Prop("boolean", "Include threaded rods, Fischer anchors, Unistrut C-channels & nuts/washers in live BOQ (default true).") },
+                    { "points", PtArrayProp("Ordered [x, y] route vertices for 'route_path', 'route_parallel_bank', or 'add_tray_branch'.") },
+                    { "x", Prop("number", "X coordinate for 'place_box', 'place_device', 'assign_wires_to_route', or 'add_flexible_whip'.") },
+                    { "y", Prop("number", "Y coordinate for 'place_box', 'place_device', 'assign_wires_to_route', or 'add_flexible_whip'.") },
+                    { "box_kind", Prop("string", "Box type for place_box: 'junction_box', 'pull_box', 'switch_box', 'lamp_box', or 'socket_box'.") },
+                    { "device_kind", Prop("string", "Device kind for place_device: 'socket_16a', 'socket_double', 'socket_ac_20a', 'switch_1g', 'switch_2g', 'switch_2way', 'luminaire', 'pull_box', 'back_box', or 'flex_whip'.") },
+                    { "legend_tag", Prop("string", "Optional Legend tag (e.g. 'L1') when placing a luminaire device.") },
+                    { "count", Prop("integer", "Device count for place_device (default 1).") },
                     { "reuse_offcuts", Prop("boolean", "Use 1D bin packing for cut offcut reuse in stick counts (default true).") },
-                    { "auto_tag", Prop("boolean", "Automatically place clear-space Leader tag on route (default true).") },
+                    { "auto_tag", Prop("boolean", "Automatically place clear-space Leader tag on route or primary parallel-bank lane (default true).") },
                     { "update_boq", Prop("boolean", "Automatically append/update cumulative BOQ table (default true).") },
                     { "export_excel", Prop("boolean", "Export Shop Drawing BOQ workbook to .xlsx.") }
                 }, new string[] { "action" })));
+
+            tools.Add(Tool("project_boq_and_manpower",
+                "Live Architectural & Finishes BOQ, Gypsum Board Zones, Skilled/Helper/Engineer Man-Hours Scheduler & Flexible Custom Formula Engine: computes net masonry (shared walls once minus openings), net interior plaster/paint (deducting doors & windows), bathroom/kitchen wall ceramic, floor marble/porcelain/ceramic/HDF, net skirting minus doors, plain ceilings, Gypsum Board & cove lighting polygons, calculates manpower/man-hours (Skilled Worker + Helper + Engineer hours & crew headcounts), saves customizable productivity norms & arithmetic custom rules into project_database.json (working live without C# recompilation), renders tables on _AI_ARCH_BOQ_TABLE & _AI_MANPOWER_TABLE, and exports multi-sheet .xlsx.",
+                ObjSchema(new Dictionary<string, object>
+                {
+                    { "action", Prop("string", "Action: 'full_boq_and_manpower' (default), 'arch_boq', 'manpower_schedule', 'set_room_finish', 'add_gypsum_zone', 'remove_gypsum_zone', 'set_productivity_norm', 'set_custom_rule', 'delete_custom_rule', 'list_norms_and_rules', or 'export_excel'.") },
+                    { "ceiling_height_m", Prop("number", "Floor-to-ceiling clear height in meters (default 3.00).") },
+                    { "door_height_m", Prop("number", "Door opening height in meters deducted from walls (default 2.15).") },
+                    { "window_height_m", Prop("number", "Window opening height in meters deducted from walls (default 1.20).") },
+                    { "wet_wall_tile_height_m", Prop("number", "Ceramic wall tile height in meters for bathrooms/kitchens (default 2.40).") },
+                    { "hours_per_day", Prop("number", "Shift duration in hours per workday (default 8.0).") },
+                    { "target_duration_days", Prop("number", "Optional target execution duration in days to size crew headcounts (Skilled + Helper + Engineer).") },
+                    { "auto_update", Prop("boolean", "Enable automatic live refresh of Arch BOQ & Manpower tables whenever rooms/openings/shop routes change.") },
+                    { "auto_update_arch_boq", Prop("boolean", "Enable auto-refresh for _AI_ARCH_BOQ_TABLE on Dynamic Architecture edits.") },
+                    { "auto_update_manpower", Prop("boolean", "Enable auto-refresh for _AI_MANPOWER_TABLE on BOQ edits.") },
+                    { "room_name", Prop("string", "Room name, room_id, or category for set_room_finish / add_gypsum_zone.") },
+                    { "floor_finish", Prop("string", "Floor material: 'marble', 'porcelain', 'ceramic', 'hdf', or 'epoxy'.") },
+                    { "wall_finish", Prop("string", "Wall material: 'paint' or 'ceramic'.") },
+                    { "ceiling_finish", Prop("string", "Ceiling material: 'plaster', 'gypsum_flat', 'gypsum_dropped', or 'gypsum_moisture'.") },
+                    { "gypsum_cove_m", Prop("number", "Additional gypsum cove/beit-nour linear meters for the room.") },
+                    { "zone_id", Prop("string", "Gypsum zone identifier for add_gypsum_zone / remove_gypsum_zone.") },
+                    { "name", Prop("string", "Display name for gypsum zone.") },
+                    { "gypsum_kind", Prop("string", "'flat', 'dropped', 'moisture_resistant', or 'cove_soffit'.") },
+                    { "drop_cm", Prop("number", "Ceiling drop depth in cm (default 15).") },
+                    { "cove_light_m", Prop("number", "Optional explicit cove light linear meters (defaults to zone perimeter for dropped/cove zones).") },
+                    { "vertices_m", PtArrayProp("Polygon vertices [[x_m, y_m], ...] in meters defining a Gypsum Board ceiling zone.") },
+                    { "x_m", Prop("number", "Rectangle origin X in meters for add_gypsum_zone when vertices_m omitted.") },
+                    { "y_m", Prop("number", "Rectangle origin Y in meters for add_gypsum_zone when vertices_m omitted.") },
+                    { "width_m", Prop("number", "Rectangle width in meters for add_gypsum_zone.") },
+                    { "depth_m", Prop("number", "Rectangle depth in meters for add_gypsum_zone.") },
+                    { "norm_key", Prop("string", "Productivity norm key to customize (e.g. 'elec_wire_m', 'arch_plaster_m2', 'arch_gypsum_m2').") },
+                    { "rule_id", Prop("string", "Custom BOQ rule ID for set_custom_rule / delete_custom_rule.") },
+                    { "title_ar", Prop("string", "Arabic item title for set_productivity_norm or set_custom_rule.") },
+                    { "trade", Prop("string", "Trade category: 'كهرباء', 'معماري وتشطيبات', or 'مخصص'.") },
+                    { "unit", Prop("string", "Unit of measure (e.g. 'م²', 'م.ط', 'حبة').") },
+                    { "formula_expr", Prop("string", "Safe arithmetic formula using live metrics (e.g. 'wet_rooms_floor_m2 * 1.15 + ceil(doors_count / 2)').") },
+                    { "manual_quantity", Prop("number", "Fallback or fixed numeric quantity if no formula_expr is set.") },
+                    { "crew_output_per_day", Prop("number", "Crew daily productivity rate per crew-day in the item's unit.") },
+                    { "skilled_workers_per_crew", Prop("number", "Number of skilled technicians/craftsmen per crew.") },
+                    { "helpers_per_crew", Prop("number", "Number of helpers/assistants per crew.") },
+                    { "engineer_hours_per_crew_day", Prop("number", "Supervising engineer hours allocated per crew-day.") },
+                    { "waste_percent", Prop("number", "Material waste percentage (e.g. 5, 8).") },
+                    { "unit_price", Prop("number", "Optional unit price for estimated cost calculation.") },
+                    { "export_excel", Prop("boolean", "Export full unified Shop + Arch + Manpower workbook to .xlsx.") }
+                })));
 
             return tools;
         }

@@ -53,9 +53,15 @@ namespace AIEngineer.AutoCAD
             ConnectionReviewChannel.Start();
             OperatorCommandChannel.Start();
             OperatorCommandChannel.TryPublishNow();
+#if !PANEL_MFG_STANDALONE
+            DynamicArchCommands.RegisterDynWallGripSystem();
+#endif
         }
         public void Terminate()
         {
+#if !PANEL_MFG_STANDALONE
+            DynamicArchCommands.UnregisterDynWallGripSystem();
+#endif
             OperatorCommandChannel.Stop();
             ConnectionReviewChannel.Stop();
             DrawingChangeTracker.Stop();

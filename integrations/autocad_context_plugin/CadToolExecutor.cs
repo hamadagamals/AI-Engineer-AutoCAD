@@ -111,7 +111,7 @@ namespace AIEngineer.AutoCAD
         private static bool _docDestroyedHooked = false;
         private static int _undoSeq = 0;
 
-        private static void EnsureDocDestroyedHook()
+        internal static void EnsureDocDestroyedHook()
         {
             if (_docDestroyedHooked) return;
             try
@@ -163,7 +163,18 @@ namespace AIEngineer.AutoCAD
                     s_guidedInventoryByDb.Remove(key);
                     s_archPlanByDb.Remove(key);
                     s_shopStateByDb.Remove(key);
+                    s_dynArchStateByDb.Remove(key);
                 }
+#if !PANEL_MFG_STANDALONE
+                try { ShopDrawingCommands.OnDocumentDestroyed(e.Document); }
+                catch (System.Exception exShop) { CadDiagnosticLog.Warn("CadToolExecutor.ShopUiEvict", exShop); }
+                try { DynamicArchCommands.OnDocumentDestroyed(e.Document); }
+                catch (System.Exception exDyn) { CadDiagnosticLog.Warn("CadToolExecutor.DynArchUiEvict", exDyn); }
+#endif
+                try { EvictSpatialCachesForDb(e.Document.Database, key); }
+                catch (System.Exception exSpat) { CadDiagnosticLog.Warn("CadToolExecutor.SpatialCacheEvict", exSpat); }
+                try { EvictBoqManpowerCacheForDb(key); }
+                catch (System.Exception exBoq) { CadDiagnosticLog.Warn("CadToolExecutor.BoqManpowerEvict", exBoq); }
             }
             catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadToolExecutor:L167", __swallowed4); }
         }
@@ -463,6 +474,8 @@ namespace AIEngineer.AutoCAD
                         return GuidedCircuitInventory(doc, args);
                     case "electrical_shop_drawing":
                         return ExecuteElectricalShopDrawing(doc, args);
+                    case "project_boq_and_manpower":
+                        return ExecuteProjectBoqAndManpower(doc, args);
                     case "capture_visual_view":
                         return CaptureVisualView(doc, args);
                     case "manage_attributes":
@@ -485,6 +498,8 @@ namespace AIEngineer.AutoCAD
                         return DesignArchitecturalFloorplan(doc, args);
                     case "extract_sketch_from_cad":
                         return ExtractSketchFromCad(doc, args);
+                    case "dynamic_architecture":
+                        return ExecuteDynamicArchitecture(doc, args);
                     case "design_electrical_floorplan":
                         return DesignElectricalFloorplan(doc, args);
                     case "export_dialux_stf":
@@ -563,6 +578,7 @@ namespace AIEngineer.AutoCAD
                 "extract_load_schedule", "quantity_takeoff", "find_blocks_along_path", "manage_attributes", "text_tools",
                 "advanced_geometry_ops", "drawing_qa_cleanup", "layout_and_plot_tools", "manage_block_library",
                 "lighting_design_engine", "rebalance_lighting_from_dialux", "export_dialux_stf", "calculate_lv_electrical", "build_distribution_network_and_sld",
+                "electrical_shop_drawing", "dynamic_architecture", "project_boq_and_manpower",
                 "manage_layers", "measure_and_compare", "duplicate_drawing", "zoom_view", "execute_template",
                 "approve_or_rollback_preview", "get_plugin_diagnostics"
             };
@@ -598,6 +614,8 @@ namespace AIEngineer.AutoCAD
                    string.Equals(layerName, "_AI_EXCEL_TABLE", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(layerName, "_AI_PANEL_SCHEDULE", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(layerName, "_AI_BOQ_TABLE", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(layerName, "_AI_ARCH_BOQ_TABLE", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(layerName, "_AI_MANPOWER_TABLE", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(layerName, "_AI_LIGHTING_TABLE", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(layerName, "_AI_CIRCUIT_SCHEDULE", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(layerName, "_AI_LV_CALC_TABLE", StringComparison.OrdinalIgnoreCase) ||
@@ -616,6 +634,7 @@ namespace AIEngineer.AutoCAD
                    string.Equals(layerName, "_AI_COORD_CALLOUTS", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(layerName, "_AI_AREA_LABELS", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(layerName, "_AI_LIGHTING_LABELS", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(layerName, "_AI_GYPSUM_ZONES", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(layerName, "_AI_REV_CLOUD", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(layerName, "_AI_QA_ISSUE", StringComparison.OrdinalIgnoreCase) ||
                    string.Equals(layerName, DrawingExecutionCommands.ReviewLayerName, StringComparison.OrdinalIgnoreCase);

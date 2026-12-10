@@ -388,13 +388,24 @@ namespace AIEngineer.AutoCAD
                                 {
                                     Dictionary<string, object> d = o as Dictionary<string, object>;
                                     if (d == null) continue;
+                                    double bw = GetDouble(d, "width_mm", 20.0);
+                                    double bt = GetDouble(d, "thickness_mm", 5.0);
+                                    int bruns = Math.Max(1, GetInt(d, "runs", 1));
+                                    string bDesig = GetStr(d, "designation") ?? GetStr(d, "spec");
+                                    if (string.IsNullOrWhiteSpace(bDesig))
+                                    {
+                                        bDesig = bruns > 1
+                                            ? string.Format(CultureInfo.InvariantCulture, "{0}x({1:0.##}x{2:0.##}) Cu", bruns, bw, bt)
+                                            : string.Format(CultureInfo.InvariantCulture, "{0:0.##}x{1:0.##} Cu", bw, bt);
+                                    }
+                                    double bAmps = GetDouble(d, "max_amps_35k", GetDouble(d, "ampacity_a", 270.0));
                                     parsed.Busbars.Add(new CopperBusbarSpec
                                     {
-                                        Designation = GetStr(d, "designation") ?? "20x5 Cu",
-                                        WidthMm = GetDouble(d, "width_mm", 20.0),
-                                        ThicknessMm = GetDouble(d, "thickness_mm", 5.0),
-                                        Runs = Math.Max(1, GetInt(d, "runs", 1)),
-                                        MaxAmps35K = GetDouble(d, "max_amps_35k", 270.0),
+                                        Designation = bDesig,
+                                        WidthMm = bw,
+                                        ThicknessMm = bt,
+                                        Runs = bruns,
+                                        MaxAmps35K = bAmps,
                                         ResistanceMohmPerM = GetDouble(d, "resistance_mohm_per_m", 0.193)
                                     });
                                 }

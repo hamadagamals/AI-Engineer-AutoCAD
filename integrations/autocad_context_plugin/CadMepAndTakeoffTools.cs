@@ -183,7 +183,7 @@ namespace AIEngineer.AutoCAD
 
             string[] tableLayers = new string[]
             {
-                "_AI_BLOCK_LEGEND", "_AI_COORD_TABLE", "_AI_EXCEL_TABLE", "_AI_PANEL_SCHEDULE", "_AI_BOQ_TABLE", "_AI_LIGHTING_TABLE", "_AI_CIRCUIT_SCHEDULE", "_AI_LV_CALC_TABLE", "_AI_SLD", "_AI_ELECTRICAL_QA"
+                "_AI_BLOCK_LEGEND", "_AI_COORD_TABLE", "_AI_EXCEL_TABLE", "_AI_PANEL_SCHEDULE", "_AI_BOQ_TABLE", "_AI_ARCH_BOQ_TABLE", "_AI_MANPOWER_TABLE", "_AI_LIGHTING_TABLE", "_AI_CIRCUIT_SCHEDULE", "_AI_LV_CALC_TABLE", "_AI_SLD", "_AI_ELECTRICAL_QA"
             };
             List<Extents3d> blockers = new List<Extents3d>();
             for (int i = 0; i < tableLayers.Length; i++)

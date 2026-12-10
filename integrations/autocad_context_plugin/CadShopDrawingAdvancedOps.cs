@@ -1,0 +1,1235 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
+
+namespace AIEngineer.AutoCAD
+{
+    internal static partial class CadToolExecutor
+    {
+        // ==================== Phase 12: Crossings, Parallel Conduit Banks, Tray T/L/Cross/Drops & Support Hardware ====================
+
+        internal sealed class RouteCrossingHit
+        {
+            public Point2d Point;
+            public double DistAlongAM;
+            public double DistAlongBM;
+        }
+
+        // Exact 2D segment-segment intersection finder for conduits & trays; excludes near-endpoint T-junctions
+        internal static List<RouteCrossingHit> FindRouteCrossings(
+            List<Point2d> vertsA,
+            List<Point2d> vertsB,
+            double unitsPerM,
+            double minEndClearanceM)
+        {
+            List<RouteCrossingHit> hits = new List<RouteCrossingHit>();
+            if (vertsA == null || vertsB == null || vertsA.Count < 2 || vertsB.Count < 2)
+                return hits;
+            double upm = unitsPerM > 1e-6 ? unitsPerM : 1.0;
+
+            double[] cumAM = new double[vertsA.Count];
+            for (int i = 1; i < vertsA.Count; i++)
+                cumAM[i] = cumAM[i - 1] + vertsA[i - 1].GetDistanceTo(vertsA[i]) / upm;
+            double totalAM = cumAM[vertsA.Count - 1];
+
+            double[] cumBM = new double[vertsB.Count];
+            for (int i = 1; i < vertsB.Count; i++)
+                cumBM[i] = cumBM[i - 1] + vertsB[i - 1].GetDistanceTo(vertsB[i]) / upm;
+            double totalBM = cumBM[vertsB.Count - 1];
+
+            double endTol = Math.Max(0.02, minEndClearanceM);
+
+            for (int i = 0; i < vertsA.Count - 1; i++)
+            {
+                Point2d a1 = vertsA[i];
+                Point2d a2 = vertsA[i + 1];
+                double rX = a2.X - a1.X;
+                double rY = a2.Y - a1.Y;
+                double lenAM = Math.Sqrt(rX * rX + rY * rY) / upm;
+                if (lenAM < 1e-4) continue;
+
+                for (int j = 0; j < vertsB.Count - 1; j++)
+                {
+                    Point2d b1 = vertsB[j];
+                    Point2d b2 = vertsB[j + 1];
+                    double sX = b2.X - b1.X;
+                    double sY = b2.Y - b1.Y;
+                    double lenBM = Math.Sqrt(sX * sX + sY * sY) / upm;
+                    if (lenBM < 1e-4) continue;
+
+                    double denom = rX * sY - rY * sX;
+                    if (Math.Abs(denom) < 1e-9) continue; // Parallel
+
+                    double qPx = b1.X - a1.X;
+                    double qPy = b1.Y - a1.Y;
+                    double t = (qPx * sY - qPy * sX) / denom;
+                    double u = (qPx * rY - qPy * rX) / denom;
+
+                    if (t <= 1e-4 || t >= 1.0 - 1e-4 || u <= 1e-4 || u >= 1.0 - 1e-4)
+                        continue;
+
+                    double distAM = cumAM[i] + t * lenAM;
+                    double distBM = cumBM[j] + u * lenBM;
+                    if (distAM < endTol || distAM > totalAM - endTol ||
+                        distBM < endTol || distBM > totalBM - endTol)
+                        continue;
+
+                    Point2d pt = new Point2d(a1.X + t * rX, a1.Y + t * rY);
+                    bool dup = false;
+                    for (int h = 0; h < hits.Count; h++)
+                    {
+                        if (hits[h].Point.GetDistanceTo(pt) / upm < 0.05)
+                        {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (!dup)
+                    {
+                        hits.Add(new RouteCrossingHit
+                        {
+                            Point = pt,
+                            DistAlongAM = Math.Round(distAM, 3),
+                            DistAlongBM = Math.Round(distBM, 3)
+                        });
+                    }
+                }
+            }
+            return hits;
+        }
+
+        private static List<double[]> MergeBreakIntervalsU(
+            List<double[]> breakIntervalsM,
+            double spanD0U,
+            double spanD1U,
+            double unitsPerM)
+        {
+            List<double[]> raw = new List<double[]>();
+            if (breakIntervalsM != null)
+            {
+                double minKeepU = 0.015 * unitsPerM;
+                for (int i = 0; i < breakIntervalsM.Count; i++)
+                {
+                    double[] bm = breakIntervalsM[i];
+                    if (bm == null || bm.Length < 2) continue;
+                    double sU = Math.Min(bm[0], bm[1]) * unitsPerM;
+                    double eU = Math.Max(bm[0], bm[1]) * unitsPerM;
+                    if (eU <= spanD0U + minKeepU || sU >= spanD1U - minKeepU) continue;
+                    sU = Math.Max(spanD0U + minKeepU, sU);
+                    eU = Math.Min(spanD1U - minKeepU, eU);
+                    if (eU - sU > 1e-4 * unitsPerM)
+                        raw.Add(new double[] { sU, eU });
+                }
+            }
+            raw.Sort(delegate(double[] x, double[] y) { return x[0].CompareTo(y[0]); });
+
+            List<double[]> merged = new List<double[]>();
+            for (int i = 0; i < raw.Count; i++)
+            {
+                if (merged.Count == 0 || raw[i][0] > merged[merged.Count - 1][1] + 1e-4 * unitsPerM)
+                    merged.Add(new double[] { raw[i][0], raw[i][1] });
+                else if (raw[i][1] > merged[merged.Count - 1][1])
+                    merged[merged.Count - 1][1] = raw[i][1];
+            }
+            return merged;
+        }
+
+        // Visually splits a drawn span polyline at crossing break gaps (or draws jumper Arc) without reducing BOQ lengths!
+        private static string RenderSpanWithVisualBreaks(
+            Database db,
+            BlockTableRecord ms,
+            Transaction tr,
+            Polyline masterPl,
+            Polyline fullSpanPl,
+            ShopRouteRecord route,
+            int spanIndex,
+            double spanD0U,
+            double spanD1U,
+            bool isTray,
+            string carrierLayer,
+            int carrierColor,
+            double unitsPerM,
+            List<ObjectId> createdIds)
+        {
+            List<double[]> gapsU = MergeBreakIntervalsU(route.VisualBreakIntervalsM, spanD0U, spanD1U, unitsPerM);
+            if (gapsU.Count == 0)
+            {
+                fullSpanPl.Layer = carrierLayer;
+                fullSpanPl.ColorIndex = ClampColor(carrierColor);
+                ms.AppendEntity(fullSpanPl);
+                tr.AddNewlyCreatedDBObject(fullSpanPl, true);
+                if (createdIds != null) createdIds.Add(fullSpanPl.ObjectId);
+                string hStr = fullSpanPl.Handle.ToString();
+                route.SpanHandles.Add(hStr);
+
+                Dictionary<string, object> spanMeta = new Dictionary<string, object>
+                {
+                    { "route_id", route.RouteId },
+                    { "span_index", spanIndex },
+                    { "panel", route.Config.PanelName },
+                    { "circuit", route.Config.CircuitName }
+                };
+                AttachShopXData(db, tr, fullSpanPl, ShopRouteRegApp, SimpleJson.Serialize(spanMeta));
+
+                if (isTray)
+                    DrawTraySideRails(db, ms, tr, fullSpanPl, route.Config.TrayWidthMm / 1000.0 * unitsPerM, carrierLayer, route.RouteId, route.SpanHandles, createdIds);
+                return hStr;
+            }
+
+            fullSpanPl.Dispose();
+
+            List<double[]> keepRangesU = new List<double[]>();
+            double cur = spanD0U;
+            for (int gi = 0; gi < gapsU.Count; gi++)
+            {
+                if (gapsU[gi][0] - cur > 0.005 * unitsPerM)
+                    keepRangesU.Add(new double[] { cur, gapsU[gi][0] });
+                cur = gapsU[gi][1];
+            }
+            if (spanD1U - cur > 0.005 * unitsPerM)
+                keepRangesU.Add(new double[] { cur, spanD1U });
+
+            string firstHandle = "";
+            for (int ki = 0; ki < keepRangesU.Count; ki++)
+            {
+                Polyline subPl = ExtractSubPolylineByDistance(masterPl, keepRangesU[ki][0], keepRangesU[ki][1]);
+                if (subPl == null || subPl.NumberOfVertices < 2) continue;
+
+                subPl.Layer = carrierLayer;
+                subPl.ColorIndex = ClampColor(carrierColor);
+                ms.AppendEntity(subPl);
+                tr.AddNewlyCreatedDBObject(subPl, true);
+                if (createdIds != null) createdIds.Add(subPl.ObjectId);
+                string sh = subPl.Handle.ToString();
+                if (string.IsNullOrEmpty(firstHandle)) firstHandle = sh;
+                route.SpanHandles.Add(sh);
+
+                AttachShopXData(db, tr, subPl, ShopRouteRegApp, SimpleJson.Serialize(new Dictionary<string, object>
+                {
+                    { "route_id", route.RouteId },
+                    { "span_index", spanIndex },
+                    { "sub_part", ki },
+                    { "panel", route.Config.PanelName },
+                    { "circuit", route.Config.CircuitName }
+                }));
+
+                if (isTray)
+                    DrawTraySideRails(db, ms, tr, subPl, route.Config.TrayWidthMm / 1000.0 * unitsPerM, carrierLayer, route.RouteId, route.SpanHandles, createdIds);
+            }
+
+            // Optional jumper bridge Arc across each crossing break when CrossingMode == "jumper_arc"
+            if (string.Equals(route.Config.CrossingMode, "jumper_arc", StringComparison.OrdinalIgnoreCase))
+            {
+                for (int gi = 0; gi < gapsU.Count; gi++)
+                {
+                    try
+                    {
+                        Point3d pStart = masterPl.GetPointAtDist(gapsU[gi][0]);
+                        Point3d pEnd = masterPl.GetPointAtDist(gapsU[gi][1]);
+                        double dx = pEnd.X - pStart.X;
+                        double dy = pEnd.Y - pStart.Y;
+                        double radius = Math.Sqrt(dx * dx + dy * dy) * 0.5;
+                        if (radius > 1e-4)
+                        {
+                            Point3d cen = new Point3d((pStart.X + pEnd.X) * 0.5, (pStart.Y + pEnd.Y) * 0.5, 0.0);
+                            double baseAng = Math.Atan2(dy, dx);
+                            Arc arc = new Arc(cen, radius, baseAng, baseAng + Math.PI);
+                            arc.Layer = carrierLayer;
+                            arc.ColorIndex = ClampColor(carrierColor);
+                            ms.AppendEntity(arc);
+                            tr.AddNewlyCreatedDBObject(arc, true);
+                            if (createdIds != null) createdIds.Add(arc.ObjectId);
+                            route.CrossingArcHandles.Add(arc.Handle.ToString());
+                            AttachShopXData(db, tr, arc, ShopRouteRegApp, route.RouteId + ":jumper");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        CadDiagnosticLog.Warn("ShopDrawing.JumperArc", ex);
+                    }
+                }
+            }
+            return firstHandle;
+        }
+
+        private static bool AddUniqueBreakIntervalM(List<double[]> list, double startM, double endM)
+        {
+            if (list == null || endM <= startM + 0.01) return false;
+            double mid = (startM + endM) * 0.5;
+            for (int i = 0; i < list.Count; i++)
+            {
+                double[] ex = list[i];
+                if (ex != null && ex.Length >= 2 && Math.Abs(((ex[0] + ex[1]) * 0.5) - mid) < 0.04)
+                    return false;
+            }
+            list.Add(new double[] { Math.Round(Math.Max(0.02, startM), 3), Math.Round(endM, 3) });
+            return true;
+        }
+
+        private static void ResolveRouteCrossingsAndTrayJunctions(
+            Document doc,
+            ShopRouteRecord activeRoute,
+            List<ObjectId> createdIds,
+            List<ObjectId> erasedIds)
+        {
+            if (doc == null || doc.Database == null || activeRoute == null || activeRoute.Vertices.Count < 2)
+                return;
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+
+            string cMode = (activeRoute.Config.CrossingMode ?? "active_cuts_existing").Trim().ToLowerInvariant();
+            double halfGap = Math.Max(0.04, activeRoute.Config.CrossingGapM * 0.5);
+            bool activeIsTray = IsCarrierTrayOrLadder(activeRoute.Config.CarrierKind);
+
+            List<ShopRouteRecord> dirtyExisting = new List<ShopRouteRecord>();
+            bool activeNeedsRedraw = false;
+            bool stateDirty = false;
+
+            for (int i = 0; i < state.Routes.Count; i++)
+            {
+                ShopRouteRecord other = state.Routes[i];
+                if (other == null || string.Equals(other.RouteId, activeRoute.RouteId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (other.Vertices == null || other.Vertices.Count < 2) continue;
+
+                // Same parallel bank lanes shouldn't self-cut
+                if (!string.IsNullOrEmpty(activeRoute.BankId) &&
+                    string.Equals(activeRoute.BankId, other.BankId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                bool otherIsTray = IsCarrierTrayOrLadder(other.Config.CarrierKind);
+                if (activeIsTray && otherIsTray &&
+                    Math.Abs(activeRoute.Config.MountElevationM - other.Config.MountElevationM) <= 0.15)
+                {
+                    if (TryDetectAndEmitTrayJunction(doc, db, state, other, activeRoute, unitsPerM, createdIds))
+                        stateDirty = true;
+                }
+
+                if (cMode == "none") continue;
+
+                List<RouteCrossingHit> hits = FindRouteCrossings(activeRoute.Vertices, other.Vertices, unitsPerM, 0.08);
+                if (hits.Count == 0) continue;
+
+                for (int hi = 0; hi < hits.Count; hi++)
+                {
+                    RouteCrossingHit hit = hits[hi];
+                    if (cMode == "active_cuts_existing")
+                    {
+                        if (AddUniqueBreakIntervalM(other.VisualBreakIntervalsM, hit.DistAlongBM - halfGap, hit.DistAlongBM + halfGap))
+                        {
+                            other.CrossingsResolvedCount++;
+                            if (!dirtyExisting.Contains(other)) dirtyExisting.Add(other);
+                            stateDirty = true;
+                        }
+                    }
+                    else if (cMode == "existing_cuts_active" || cMode == "jumper_arc")
+                    {
+                        if (AddUniqueBreakIntervalM(activeRoute.VisualBreakIntervalsM, hit.DistAlongAM - halfGap, hit.DistAlongAM + halfGap))
+                        {
+                            activeRoute.CrossingsResolvedCount++;
+                            activeNeedsRedraw = true;
+                            stateDirty = true;
+                        }
+                    }
+                }
+            }
+
+            if (stateDirty)
+            {
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    SaveShopStateToDwgNod(db, tr, state);
+                    tr.Commit();
+                }
+            }
+
+            for (int di = 0; di < dirtyExisting.Count; di++)
+            {
+                MaterializeShopRouteInDwg(doc, dirtyExisting[di], true, false, createdIds, erasedIds, false);
+            }
+            if (activeNeedsRedraw)
+            {
+                MaterializeShopRouteInDwg(doc, activeRoute, true, false, createdIds, erasedIds, false);
+            }
+        }
+
+        private static bool IsCarrierTrayOrLadder(string carrierKind)
+        {
+            string ck = (carrierKind ?? "").Trim().ToLowerInvariant();
+            return ck == "tray" || ck == "ladder" || ck == "trunking";
+        }
+
+        private static Dictionary<string, object> ExecuteResolveCrossingsAction(
+            Document doc,
+            Dictionary<string, object> args)
+        {
+            if (doc == null || doc.Database == null)
+                return Err("لا توجد لوحة أوتوكاد مفتوحة.");
+
+            Database db = doc.Database;
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+            string routeId = GetStr(args, "route_id");
+            string crossingMode = (GetStr(args, "crossing_mode") ?? "active_cuts_existing").Trim().ToLowerInvariant();
+            double gapM = Math.Max(0.05, Math.Min(0.60, GetDouble(args, "crossing_gap_m", 0.18)));
+
+            Point2d? nearPt = null;
+            if (args.ContainsKey("x") && args.ContainsKey("y"))
+                nearPt = new Point2d(GetDouble(args, "x", 0.0), GetDouble(args, "y", 0.0));
+
+            ShopRouteRecord target = FindBestShopRouteTarget(db, state, routeId, nearPt, GetStr(args, "panel_name"), GetStr(args, "circuit_name"));
+            if (target == null && state.Routes.Count > 0)
+                target = state.Routes[state.Routes.Count - 1];
+            if (target == null)
+                return Err("لا توجد مسارات شوب دروينج لحساب تقاطعاتها.");
+
+            // Clear old breaks for recomputation under requested rule
+            for (int i = 0; i < state.Routes.Count; i++)
+            {
+                state.Routes[i].VisualBreakIntervalsM.Clear();
+                state.Routes[i].CrossingsResolvedCount = 0;
+            }
+            target.Config.CrossingMode = crossingMode;
+            target.Config.CrossingGapM = gapM;
+
+            List<ObjectId> created = new List<ObjectId>();
+            List<ObjectId> erased = new List<ObjectId>();
+
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                SaveShopStateToDwgNod(db, tr, state);
+                tr.Commit();
+            }
+
+            for (int i = 0; i < state.Routes.Count; i++)
+            {
+                if (!object.ReferenceEquals(state.Routes[i], target))
+                    MaterializeShopRouteInDwg(doc, state.Routes[i], false, false, created, erased, false);
+            }
+            MaterializeShopRouteInDwg(doc, target, true, true, created, erased, true);
+
+            PushUndoEntry(doc, new CadUndoEntry
+            {
+                ToolName = "electrical_shop_drawing",
+                Summary = "Resolve Route Crossings (" + crossingMode + ")",
+                CreatedIds = created,
+                ErasedIds = erased
+            });
+
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "route_id", target.RouteId },
+                { "crossing_mode", crossingMode },
+                { "crossing_gap_m", gapM },
+                { "crossings_resolved", target.CrossingsResolvedCount },
+                { "routes_count", state.Routes.Count }
+            };
+        }
+
+        // ==================== Parallel Conduit Bank & Room Fan-Out ====================
+
+        internal static List<Point2d> ComputeParallelOffsetVertices(
+            List<Point2d> spine,
+            double signedOffsetUnits)
+        {
+            List<Point2d> res = new List<Point2d>();
+            if (spine == null || spine.Count < 2) return res;
+            if (Math.Abs(signedOffsetUnits) < 1e-7)
+            {
+                res.AddRange(spine);
+                return res;
+            }
+
+            int n = spine.Count;
+            List<Point2d> pA = new List<Point2d>();
+            List<Point2d> pB = new List<Point2d>();
+            List<double> ux = new List<double>();
+            List<double> uy = new List<double>();
+
+            for (int i = 0; i < n - 1; i++)
+            {
+                double dx = spine[i + 1].X - spine[i].X;
+                double dy = spine[i + 1].Y - spine[i].Y;
+                double len = Math.Sqrt(dx * dx + dy * dy);
+                if (len < 1e-6) continue;
+                double vx = dx / len;
+                double vy = dy / len;
+                double nx = -vy * signedOffsetUnits;
+                double ny = vx * signedOffsetUnits;
+                ux.Add(vx);
+                uy.Add(vy);
+                pA.Add(new Point2d(spine[i].X + nx, spine[i].Y + ny));
+                pB.Add(new Point2d(spine[i + 1].X + nx, spine[i + 1].Y + ny));
+            }
+            if (pA.Count == 0) return res;
+
+            res.Add(pA[0]);
+            double maxMiter = Math.Abs(signedOffsetUnits) * 3.5;
+            for (int i = 0; i < pA.Count - 1; i++)
+            {
+                double det = ux[i] * uy[i + 1] - uy[i] * ux[i + 1];
+                if (Math.Abs(det) < 1e-4)
+                {
+                    res.Add(pB[i]);
+                }
+                else
+                {
+                    double rx = pA[i + 1].X - pA[i].X;
+                    double ry = pA[i + 1].Y - pA[i].Y;
+                    double t = (rx * uy[i + 1] - ry * ux[i + 1]) / det;
+                    Point2d cand = new Point2d(pA[i].X + t * ux[i], pA[i].Y + t * uy[i]);
+                    if (cand.GetDistanceTo(spine[i + 1]) > maxMiter)
+                    {
+                        res.Add(pB[i]);
+                        res.Add(pA[i + 1]);
+                    }
+                    else
+                    {
+                        res.Add(cand);
+                    }
+                }
+            }
+            res.Add(pB[pB.Count - 1]);
+            return res;
+        }
+
+        private static Dictionary<string, object> ExecuteRouteParallelBank(
+            Document doc,
+            Dictionary<string, object> args)
+        {
+            if (doc == null || doc.Database == null)
+                return Err("لا توجد لوحة أوتوكاد مفتوحة.");
+
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+
+            List<Point2d> spine = new List<Point2d>();
+            foreach (object pObj in AsListObj(args.ContainsKey("points") ? args["points"] : null))
+            {
+                List<object> xy = AsListObj(pObj);
+                if (xy.Count >= 2)
+                    spine.Add(new Point2d(
+                        Convert.ToDouble(xy[0], CultureInfo.InvariantCulture),
+                        Convert.ToDouble(xy[1], CultureInfo.InvariantCulture)));
+            }
+            if (spine.Count < 2)
+                return Err("route_parallel_bank requires at least 2 [x,y] points.");
+
+            List<string> circuitNames = ExtractStringListArg(args, "circuit_names");
+            int conduitCount = Math.Max(2, Math.Min(16, GetInt(args, "conduit_count", Math.Max(2, circuitNames.Count > 0 ? circuitNames.Count : 4))));
+            double spacingM = Math.Max(0.03, Math.Min(0.50, GetDouble(args, "spacing_m", 0.08)));
+
+            ShopRouteConfig baseCfg = DictToShopConfig(args.ContainsKey("config") ? args["config"] as Dictionary<string, object> : args);
+            string wirePreset = GetStr(args, "wire_preset");
+            if (!string.Equals(baseCfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(wirePreset) && !args.ContainsKey("wires"))
+            {
+                ApplyWirePreset(baseCfg, wirePreset, GetDouble(args, "wire_size_mm2", 2.5));
+            }
+            if (string.IsNullOrWhiteSpace(baseCfg.CarrierKind))
+                baseCfg.CarrierKind = "conduit";
+
+            string bankId = GetStr(args, "bank_id") ?? ("BANK_" + Guid.NewGuid().ToString("N").Substring(0, 6));
+            double baseBendM = Math.Max(0.12, baseCfg.ElbowRadiusM);
+            bool autoTag = GetBool(args, "auto_tag", true);
+
+            List<ObjectId> created = new List<ObjectId>();
+            List<ObjectId> erased = new List<ObjectId>();
+            List<object> lanesSummary = new List<object>();
+
+            for (int k = 0; k < conduitCount; k++)
+            {
+                double signedOffU = (k - (conduitCount - 1) * 0.5) * spacingM * unitsPerM;
+                List<Point2d> laneVerts = ComputeParallelOffsetVertices(spine, signedOffU);
+
+                ShopRouteConfig laneCfg = baseCfg.Clone();
+                laneCfg.RouteId = bankId + "_L" + (k + 1);
+                laneCfg.ElbowRadiusM = Math.Round(baseBendM + k * spacingM * 0.5, 3);
+                if (k < circuitNames.Count && !string.IsNullOrWhiteSpace(circuitNames[k]))
+                    laneCfg.CircuitName = circuitNames[k].Trim().ToUpperInvariant();
+                else
+                    laneCfg.CircuitName = (string.IsNullOrWhiteSpace(baseCfg.CircuitName) ? "L" : baseCfg.CircuitName.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9')) + (k + 1);
+
+                ShopRouteRecord lane = new ShopRouteRecord();
+                lane.RouteId = laneCfg.RouteId;
+                lane.CreatedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                lane.Config = laneCfg;
+                lane.Vertices = laneVerts;
+                lane.BankId = bankId;
+                lane.BankLaneIndex = k;
+                lane.BankTotalLanes = conduitCount;
+                lane.BankSpacingM = spacingM;
+
+                bool tagThisLane = autoTag && (k == 0);
+                MaterializeShopRouteInDwg(doc, lane, tagThisLane, false, created, erased, true);
+
+                lanesSummary.Add(new Dictionary<string, object>
+                {
+                    { "route_id", lane.RouteId },
+                    { "lane_index", k },
+                    { "circuit", lane.Config.CircuitName },
+                    { "horizontal_m", lane.TotalHorizontalM },
+                    { "hanger_stations", lane.HangerStationsCount },
+                    { "threaded_rod_m", lane.ThreadedRodTotalM },
+                    { "fischer_anchors", lane.FischerAnchorsCount },
+                    { "unistrut_m", lane.UnistrutChannelTotalM }
+                });
+            }
+
+            Dictionary<string, object> boqOut = UpsertShopBoqTable(doc, created, erased, false);
+            PushUndoEntry(doc, new CadUndoEntry
+            {
+                ToolName = "electrical_shop_drawing",
+                Summary = "Parallel Conduit Bank " + bankId + " (" + conduitCount + " lanes)",
+                CreatedIds = created,
+                ErasedIds = erased
+            });
+
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "bank_id", bankId },
+                { "conduit_count", conduitCount },
+                { "spacing_m", spacingM },
+                { "lanes", lanesSummary },
+                { "boq", boqOut }
+            };
+        }
+
+        private static Dictionary<string, object> ExecuteBranchFromBank(
+            Document doc,
+            Dictionary<string, object> args)
+        {
+            if (doc == null || doc.Database == null)
+                return Err("لا توجد لوحة أوتوكاد مفتوحة.");
+
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+
+            List<Point2d> targetPts = new List<Point2d>();
+            foreach (object pObj in AsListObj(args.ContainsKey("target_points") ? args["target_points"] : (args.ContainsKey("points") ? args["points"] : null)))
+            {
+                List<object> xy = AsListObj(pObj);
+                if (xy.Count >= 2)
+                    targetPts.Add(new Point2d(
+                        Convert.ToDouble(xy[0], CultureInfo.InvariantCulture),
+                        Convert.ToDouble(xy[1], CultureInfo.InvariantCulture)));
+            }
+            if (targetPts.Count == 0)
+                return Err("branch_from_bank requires target_points ([[x,y], ...]) leading into the room.");
+
+            Point2d? branchPt = null;
+            List<object> bpArr = AsListObj(args.ContainsKey("branch_point") ? args["branch_point"] : null);
+            if (bpArr.Count >= 2)
+            {
+                branchPt = new Point2d(
+                    Convert.ToDouble(bpArr[0], CultureInfo.InvariantCulture),
+                    Convert.ToDouble(bpArr[1], CultureInfo.InvariantCulture));
+            }
+            else if (args.ContainsKey("x") && args.ContainsKey("y"))
+            {
+                branchPt = new Point2d(GetDouble(args, "x", 0.0), GetDouble(args, "y", 0.0));
+            }
+            else
+            {
+                branchPt = targetPts[0];
+            }
+
+            ShopRouteRecord lane = FindBestShopRouteTarget(
+                db, state, GetStr(args, "route_id"), branchPt, GetStr(args, "panel_name"), GetStr(args, "circuit_name"));
+            string bankId = GetStr(args, "bank_id");
+            if (lane == null && !string.IsNullOrWhiteSpace(bankId))
+            {
+                int laneIdx = GetInt(args, "lane_index", 0);
+                for (int i = 0; i < state.Routes.Count; i++)
+                {
+                    if (string.Equals(state.Routes[i].BankId, bankId, StringComparison.OrdinalIgnoreCase) &&
+                        state.Routes[i].BankLaneIndex == laneIdx)
+                    {
+                        lane = state.Routes[i];
+                        break;
+                    }
+                }
+            }
+            if (lane == null || lane.Vertices == null || lane.Vertices.Count < 2)
+                return Err("لم يتم العثور على مسار ماسورة/حزمة مطابق للتفريع منه.");
+
+            // Find closest segment & point on lane
+            int bestSeg = 0;
+            Point2d snapPt = lane.Vertices[0];
+            double bestDist = double.MaxValue;
+            for (int i = 0; i < lane.Vertices.Count - 1; i++)
+            {
+                Point2d a = lane.Vertices[i];
+                Point2d b = lane.Vertices[i + 1];
+                double dx = b.X - a.X;
+                double dy = b.Y - a.Y;
+                double lenSq = dx * dx + dy * dy;
+                double t = lenSq > 1e-12 ? ((branchPt.Value.X - a.X) * dx + (branchPt.Value.Y - a.Y) * dy) / lenSq : 0.0;
+                t = Math.Max(0.05, Math.Min(0.95, t));
+                Point2d cand = new Point2d(a.X + t * dx, a.Y + t * dy);
+                double d = cand.GetDistanceTo(branchPt.Value);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestSeg = i;
+                    snapPt = cand;
+                }
+            }
+
+            bool trimDownstream = GetBool(args, "trim_downstream", true);
+            List<ObjectId> created = new List<ObjectId>();
+            List<ObjectId> erased = new List<ObjectId>();
+
+            if (trimDownstream)
+            {
+                List<Point2d> newVerts = new List<Point2d>();
+                for (int i = 0; i <= bestSeg; i++)
+                    newVerts.Add(lane.Vertices[i]);
+                if (newVerts[newVerts.Count - 1].GetDistanceTo(snapPt) > 1e-3 * unitsPerM)
+                    newVerts.Add(snapPt);
+                for (int ti = 0; ti < targetPts.Count; ti++)
+                {
+                    if (newVerts[newVerts.Count - 1].GetDistanceTo(targetPts[ti]) > 1e-3 * unitsPerM)
+                        newVerts.Add(targetPts[ti]);
+                }
+                lane.Vertices = newVerts;
+                MaterializeShopRouteInDwg(doc, lane, true, true, created, erased, true);
+
+                PushUndoEntry(doc, new CadUndoEntry
+                {
+                    ToolName = "electrical_shop_drawing",
+                    Summary = "Peel-off Conduit Branch " + lane.Config.PanelName + "/" + lane.Config.CircuitName,
+                    CreatedIds = created,
+                    ErasedIds = erased
+                });
+
+                Dictionary<string, object> res = ShopRouteToDict(lane);
+                res["ok"] = true;
+                res["branch_mode"] = "peel_off_trim";
+                return res;
+            }
+            else
+            {
+                // Keep ongoing trunk and insert Junction Box + spawn new sub-branch route
+                string boxMsg;
+                TryInsertBoxOnExistingRoute(doc, snapPt, "junction_box", created, erased, out boxMsg);
+
+                ShopRouteRecord subBranch = new ShopRouteRecord();
+                subBranch.RouteId = lane.RouteId + "_BR" + (state.Routes.Count + 1);
+                subBranch.CreatedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+                subBranch.Config = lane.Config.Clone();
+                subBranch.Config.RouteId = subBranch.RouteId;
+                subBranch.Config.CircuitName = GetStr(args, "circuit_name") ?? (lane.Config.CircuitName + "-BR");
+                subBranch.Vertices.Add(snapPt);
+                for (int ti = 0; ti < targetPts.Count; ti++)
+                {
+                    if (subBranch.Vertices[subBranch.Vertices.Count - 1].GetDistanceTo(targetPts[ti]) > 1e-3 * unitsPerM)
+                        subBranch.Vertices.Add(targetPts[ti]);
+                }
+                MaterializeShopRouteInDwg(doc, subBranch, true, true, created, erased, true);
+
+                PushUndoEntry(doc, new CadUndoEntry
+                {
+                    ToolName = "electrical_shop_drawing",
+                    Summary = "Tee Conduit Branch " + subBranch.Config.CircuitName,
+                    CreatedIds = created,
+                    ErasedIds = erased
+                });
+
+                Dictionary<string, object> res = ShopRouteToDict(subBranch);
+                res["ok"] = true;
+                res["branch_mode"] = "junction_tee";
+                return res;
+            }
+        }
+
+        // ==================== Tray T / L / Cross / Reducer / Vertical Drop Fittings ====================
+
+        internal static string FormatTrayFittingLabelAr(ShopTrayFittingRecord f)
+        {
+            if (f == null) return "إكسسوار تراي";
+            string cTitle = string.Equals(f.CarrierKind, "ladder", StringComparison.OrdinalIgnoreCase)
+                ? "لادر"
+                : (string.Equals(f.CarrierKind, "trunking", StringComparison.OrdinalIgnoreCase) ? "ترنكنج" : "تراي");
+            string k = (f.FittingKind ?? "").Trim().ToLowerInvariant();
+
+            if (k == "tee_equal")
+                return string.Format(CultureInfo.InvariantCulture, "حرف T متساوي {0} {1:0}x{2:0}mm", cTitle, f.MainWidthMm, f.HeightMm);
+            if (k == "tee_reducing")
+                return string.Format(CultureInfo.InvariantCulture, "حرف T مسلوب {0} {1:0}->{2:0}x{3:0}mm", cTitle, f.MainWidthMm, f.BranchWidthMm, f.HeightMm);
+            if (k == "cross_equal")
+                return string.Format(CultureInfo.InvariantCulture, "تقاطع + Cross متساوي {0} {1:0}x{2:0}mm", cTitle, f.MainWidthMm, f.HeightMm);
+            if (k == "cross_reducing")
+                return string.Format(CultureInfo.InvariantCulture, "تقاطع + Cross مسلوب {0} {1:0}->{2:0}x{3:0}mm", cTitle, f.MainWidthMm, f.BranchWidthMm, f.HeightMm);
+            if (k == "reducer")
+                return string.Format(CultureInfo.InvariantCulture, "مسلوب Reducer {0} {1:0}->{2:0}x{3:0}mm", cTitle, f.MainWidthMm, f.BranchWidthMm, f.HeightMm);
+            if (k == "vertical_drop_90")
+                return string.Format(CultureInfo.InvariantCulture, "كوع نزول رأسي {0} {1:0}x{2:0}mm ({3:0.##}م)", cTitle, f.MainWidthMm, f.HeightMm, f.ElevationDeltaM);
+            if (k == "vertical_rise_90")
+                return string.Format(CultureInfo.InvariantCulture, "كوع صعود رأسي {0} {1:0}x{2:0}mm (+{3:0.##}م)", cTitle, f.MainWidthMm, f.HeightMm, Math.Abs(f.ElevationDeltaM));
+            if (k == "elbow_45")
+                return string.Format(CultureInfo.InvariantCulture, "كوع أفقي L 45° {0} {1:0}x{2:0}mm", cTitle, f.MainWidthMm, f.HeightMm);
+            return string.Format(CultureInfo.InvariantCulture, "كوع أفقي L 90° {0} {1:0}x{2:0}mm", cTitle, f.MainWidthMm, f.HeightMm);
+        }
+
+        private static bool TryDetectAndEmitTrayJunction(
+            Document doc,
+            Database db,
+            ShopDynamicNetworkState state,
+            ShopRouteRecord mainTray,
+            ShopRouteRecord branchTray,
+            double unitsPerM,
+            List<ObjectId> createdIds)
+        {
+            if (mainTray == null || branchTray == null || branchTray.Vertices.Count < 2) return false;
+            Point2d p0 = branchTray.Vertices[0];
+            Point2d p1 = branchTray.Vertices[1];
+            double tolU = Math.Max(0.25, (mainTray.Config.TrayWidthMm / 1000.0) * 0.75) * unitsPerM;
+
+            double bestDist = double.MaxValue;
+            Point2d snapPt = p0;
+            double mainAngle = 0.0;
+            for (int i = 0; i < mainTray.Vertices.Count - 1; i++)
+            {
+                Point2d a = mainTray.Vertices[i];
+                Point2d b = mainTray.Vertices[i + 1];
+                double dx = b.X - a.X;
+                double dy = b.Y - a.Y;
+                double lenSq = dx * dx + dy * dy;
+                double t = lenSq > 1e-12 ? ((p0.X - a.X) * dx + (p0.Y - a.Y) * dy) / lenSq : 0.0;
+                t = Math.Max(0.05, Math.Min(0.95, t));
+                Point2d proj = new Point2d(a.X + t * dx, a.Y + t * dy);
+                double d = proj.GetDistanceTo(p0);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    snapPt = proj;
+                    mainAngle = Math.Atan2(dy, dx);
+                }
+            }
+
+            if (bestDist > tolU) return false;
+
+            // Skip if fitting already recorded right at this point
+            for (int fi = 0; fi < state.TrayFittings.Count; fi++)
+            {
+                ShopTrayFittingRecord ex = state.TrayFittings[fi];
+                double dx = ex.X - snapPt.X;
+                double dy = ex.Y - snapPt.Y;
+                if (Math.Sqrt(dx * dx + dy * dy) <= 0.15 * unitsPerM)
+                    return false;
+            }
+
+            double mainW = Math.Max(mainTray.Config.TrayWidthMm, branchTray.Config.TrayWidthMm);
+            double brW = Math.Min(mainTray.Config.TrayWidthMm, branchTray.Config.TrayWidthMm);
+            bool equalW = Math.Abs(mainTray.Config.TrayWidthMm - branchTray.Config.TrayWidthMm) < 5.0;
+
+            ShopTrayFittingRecord tf = new ShopTrayFittingRecord();
+            tf.FittingId = "TF_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            tf.FittingKind = equalW ? "tee_equal" : "tee_reducing";
+            tf.CarrierKind = mainTray.Config.CarrierKind;
+            tf.MainWidthMm = mainW;
+            tf.BranchWidthMm = brW;
+            tf.HeightMm = Math.Max(mainTray.Config.TrayHeightMm, branchTray.Config.TrayHeightMm);
+            tf.X = snapPt.X;
+            tf.Y = snapPt.Y;
+            tf.AngleRad = mainAngle;
+            tf.LabelAr = FormatTrayFittingLabelAr(tf);
+
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                DrawTrayFittingSymbolInDwg(db, ms, tr, tf, unitsPerM, createdIds);
+                state.TrayFittings.Add(tf);
+                SaveShopStateToDwgNod(db, tr, state);
+                tr.Commit();
+            }
+            return true;
+        }
+
+        private static void DrawTrayFittingSymbolInDwg(
+            Database db,
+            BlockTableRecord ms,
+            Transaction tr,
+            ShopTrayFittingRecord f,
+            double unitsPerM,
+            List<ObjectId> createdIds)
+        {
+            if (db == null || ms == null || tr == null || f == null) return;
+            string fitLayer = EnsureLayerSafe(db, tr, ShopFittingLayer, 1, "Continuous");
+            double halfMainU = Math.Max(0.06, (f.MainWidthMm / 1000.0) * 0.5) * unitsPerM;
+            double halfBrU = Math.Max(0.05, (f.BranchWidthMm / 1000.0) * 0.5) * unitsPerM;
+            double ca = Math.Cos(f.AngleRad);
+            double sa = Math.Sin(f.AngleRad);
+            double nx = -sa;
+            double ny = ca;
+
+            Func<double, double, Point3d> toWorld = delegate(double lx, double ly)
+            {
+                return new Point3d(f.X + lx * ca - ly * sa, f.Y + lx * sa + ly * ca, 0.0);
+            };
+
+            List<Entity> ents = new List<Entity>();
+            string k = (f.FittingKind ?? "").Trim().ToLowerInvariant();
+            if (k.StartsWith("vertical_"))
+            {
+                // Draw crisp drop/rise box + diagonal half-fill triangle + elevation tag
+                Polyline box = new Polyline();
+                box.AddVertexAt(0, new Point2d(toWorld(-halfMainU, -halfMainU).X, toWorld(-halfMainU, -halfMainU).Y), 0, 0, 0);
+                box.AddVertexAt(1, new Point2d(toWorld(halfMainU, -halfMainU).X, toWorld(halfMainU, -halfMainU).Y), 0, 0, 0);
+                box.AddVertexAt(2, new Point2d(toWorld(halfMainU, halfMainU).X, toWorld(halfMainU, halfMainU).Y), 0, 0, 0);
+                box.AddVertexAt(3, new Point2d(toWorld(-halfMainU, halfMainU).X, toWorld(-halfMainU, halfMainU).Y), 0, 0, 0);
+                box.Closed = true;
+                ents.Add(box);
+                ents.Add(new Line(toWorld(-halfMainU, -halfMainU), toWorld(halfMainU, halfMainU)));
+                ents.Add(new Line(toWorld(-halfMainU, halfMainU), toWorld(halfMainU, -halfMainU)));
+            }
+            else if (k.StartsWith("cross"))
+            {
+                double arm = Math.Max(halfMainU, halfBrU) * 1.45;
+                Polyline cBox = new Polyline();
+                cBox.AddVertexAt(0, new Point2d(toWorld(-arm, -halfMainU).X, toWorld(-arm, -halfMainU).Y), 0, 0, 0);
+                cBox.AddVertexAt(1, new Point2d(toWorld(arm, -halfMainU).X, toWorld(arm, -halfMainU).Y), 0, 0, 0);
+                cBox.AddVertexAt(2, new Point2d(toWorld(arm, halfMainU).X, toWorld(arm, halfMainU).Y), 0, 0, 0);
+                cBox.AddVertexAt(3, new Point2d(toWorld(-arm, halfMainU).X, toWorld(-arm, halfMainU).Y), 0, 0, 0);
+                cBox.Closed = true;
+                ents.Add(cBox);
+                ents.Add(new Line(toWorld(-halfBrU, -arm), toWorld(-halfBrU, arm)));
+                ents.Add(new Line(toWorld(halfBrU, -arm), toWorld(halfBrU, arm)));
+            }
+            else if (k == "reducer")
+            {
+                double halfLen = Math.Max(halfMainU, 0.15 * unitsPerM);
+                Polyline red = new Polyline();
+                red.AddVertexAt(0, new Point2d(toWorld(-halfLen, -halfMainU).X, toWorld(-halfLen, -halfMainU).Y), 0, 0, 0);
+                red.AddVertexAt(1, new Point2d(toWorld(halfLen, -halfBrU).X, toWorld(halfLen, -halfBrU).Y), 0, 0, 0);
+                red.AddVertexAt(2, new Point2d(toWorld(halfLen, halfBrU).X, toWorld(halfLen, halfBrU).Y), 0, 0, 0);
+                red.AddVertexAt(3, new Point2d(toWorld(-halfLen, halfMainU).X, toWorld(-halfLen, halfMainU).Y), 0, 0, 0);
+                red.Closed = true;
+                ents.Add(red);
+            }
+            else
+            {
+                // Tee (Equal or Reducing) with chamfered throat
+                double arm = Math.Max(halfMainU, halfBrU) * 1.5;
+                double dropL = halfMainU + Math.Max(0.15 * unitsPerM, halfBrU);
+                Polyline tee = new Polyline();
+                tee.AddVertexAt(0, new Point2d(toWorld(-arm, -halfMainU).X, toWorld(-arm, -halfMainU).Y), 0, 0, 0);
+                tee.AddVertexAt(1, new Point2d(toWorld(arm, -halfMainU).X, toWorld(arm, -halfMainU).Y), 0, 0, 0);
+                tee.AddVertexAt(2, new Point2d(toWorld(arm, halfMainU).X, toWorld(arm, halfMainU).Y), 0, 0, 0);
+                tee.AddVertexAt(3, new Point2d(toWorld(halfBrU, halfMainU).X, toWorld(halfBrU, halfMainU).Y), 0, 0, 0);
+                tee.AddVertexAt(4, new Point2d(toWorld(halfBrU, dropL).X, toWorld(halfBrU, dropL).Y), 0, 0, 0);
+                tee.AddVertexAt(5, new Point2d(toWorld(-halfBrU, dropL).X, toWorld(-halfBrU, dropL).Y), 0, 0, 0);
+                tee.AddVertexAt(6, new Point2d(toWorld(-halfBrU, halfMainU).X, toWorld(-halfBrU, halfMainU).Y), 0, 0, 0);
+                tee.AddVertexAt(7, new Point2d(toWorld(-arm, halfMainU).X, toWorld(-arm, halfMainU).Y), 0, 0, 0);
+                tee.Closed = true;
+                ents.Add(tee);
+            }
+
+            DBText lbl = new DBText();
+            lbl.TextString = f.LabelAr;
+            lbl.Height = Math.Max(0.08, 0.11) * unitsPerM;
+            lbl.Position = new Point3d(f.X + nx * (halfMainU + 0.18 * unitsPerM), f.Y + ny * (halfMainU + 0.18 * unitsPerM), 0.0);
+            ents.Add(lbl);
+
+            for (int i = 0; i < ents.Count; i++)
+            {
+                Entity e = ents[i];
+                e.Layer = fitLayer;
+                e.ColorIndex = 1;
+                ms.AppendEntity(e);
+                tr.AddNewlyCreatedDBObject(e, true);
+                AttachShopXData(db, tr, e, ShopFittingRegApp, f.FittingId);
+                f.EntityHandles.Add(e.Handle.ToString());
+                if (createdIds != null) createdIds.Add(e.ObjectId);
+            }
+        }
+
+        private static Dictionary<string, object> ExecuteAddTrayBranch(
+            Document doc,
+            Dictionary<string, object> args)
+        {
+            if (doc == null || doc.Database == null)
+                return Err("لا توجد لوحة أوتوكاد مفتوحة.");
+
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+
+            List<Point2d> pts = new List<Point2d>();
+            foreach (object pObj in AsListObj(args.ContainsKey("points") ? args["points"] : null))
+            {
+                List<object> xy = AsListObj(pObj);
+                if (xy.Count >= 2)
+                    pts.Add(new Point2d(
+                        Convert.ToDouble(xy[0], CultureInfo.InvariantCulture),
+                        Convert.ToDouble(xy[1], CultureInfo.InvariantCulture)));
+            }
+            if (pts.Count < 2)
+                return Err("add_tray_branch requires at least 2 [x,y] points starting near main tray.");
+
+            ShopRouteRecord mainTray = FindBestShopRouteTarget(db, state, GetStr(args, "main_route_id"), pts[0], null, null);
+            if (mainTray == null)
+            {
+                for (int i = 0; i < state.Routes.Count; i++)
+                {
+                    if (IsCarrierTrayOrLadder(state.Routes[i].Config.CarrierKind))
+                    {
+                        mainTray = state.Routes[i];
+                        break;
+                    }
+                }
+            }
+            if (mainTray == null)
+                return Err("لم يتم العثور على حامل كابلات رئيسي (Tray/Ladder) للتفريع منه.");
+
+            double brWidth = Math.Max(50.0, GetDouble(args, "branch_width_mm", GetDouble(args, "tray_width_mm", mainTray.Config.TrayWidthMm)));
+            double heightMm = Math.Max(25.0, GetDouble(args, "tray_height_mm", mainTray.Config.TrayHeightMm));
+
+            // Snap first point onto mainTray centerline
+            double mainAngle = 0.0;
+            Point2d snapStart = pts[0];
+            double bestD = double.MaxValue;
+            for (int i = 0; i < mainTray.Vertices.Count - 1; i++)
+            {
+                Point2d a = mainTray.Vertices[i];
+                Point2d b = mainTray.Vertices[i + 1];
+                double dx = b.X - a.X;
+                double dy = b.Y - a.Y;
+                double lenSq = dx * dx + dy * dy;
+                double t = lenSq > 1e-12 ? ((pts[0].X - a.X) * dx + (pts[0].Y - a.Y) * dy) / lenSq : 0.0;
+                t = Math.Max(0.05, Math.Min(0.95, t));
+                Point2d proj = new Point2d(a.X + t * dx, a.Y + t * dy);
+                double d = proj.GetDistanceTo(pts[0]);
+                if (d < bestD)
+                {
+                    bestD = d;
+                    snapStart = proj;
+                    mainAngle = Math.Atan2(dy, dx);
+                }
+            }
+            pts[0] = snapStart;
+
+            ShopRouteRecord branch = new ShopRouteRecord();
+            branch.RouteId = "TBR_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            branch.CreatedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+            branch.Config = mainTray.Config.Clone();
+            branch.Config.RouteId = branch.RouteId;
+            branch.Config.TrayWidthMm = brWidth;
+            branch.Config.TrayHeightMm = heightMm;
+            branch.Config.CircuitName = GetStr(args, "circuit_name") ?? (mainTray.Config.CircuitName + "-T");
+            branch.Vertices = pts;
+
+            List<ObjectId> created = new List<ObjectId>();
+            List<ObjectId> erased = new List<ObjectId>();
+            MaterializeShopRouteInDwg(doc, branch, true, false, created, erased, false);
+
+            bool equalW = Math.Abs(mainTray.Config.TrayWidthMm - brWidth) < 5.0;
+            string reqKind = (GetStr(args, "fitting_kind") ?? "").Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(reqKind))
+                reqKind = equalW ? "tee_equal" : "tee_reducing";
+
+            ShopTrayFittingRecord tf = new ShopTrayFittingRecord();
+            tf.FittingId = "TF_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            tf.FittingKind = reqKind;
+            tf.CarrierKind = mainTray.Config.CarrierKind;
+            tf.MainWidthMm = Math.Max(mainTray.Config.TrayWidthMm, brWidth);
+            tf.BranchWidthMm = Math.Min(mainTray.Config.TrayWidthMm, brWidth);
+            tf.HeightMm = heightMm;
+            tf.X = snapStart.X;
+            tf.Y = snapStart.Y;
+            tf.AngleRad = mainAngle;
+            tf.LabelAr = FormatTrayFittingLabelAr(tf);
+
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                DrawTrayFittingSymbolInDwg(db, ms, tr, tf, unitsPerM, created);
+                state = GetOrLoadShopState(db);
+                state.TrayFittings.Add(tf);
+                SaveShopStateToDwgNod(db, tr, state);
+                tr.Commit();
+            }
+
+            Dictionary<string, object> boqOut = UpsertShopBoqTable(doc, created, erased, false);
+            PushUndoEntry(doc, new CadUndoEntry
+            {
+                ToolName = "electrical_shop_drawing",
+                Summary = "Add Tray Branch (" + tf.LabelAr + ")",
+                CreatedIds = created,
+                ErasedIds = erased
+            });
+
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "branch_route_id", branch.RouteId },
+                { "fitting_id", tf.FittingId },
+                { "fitting_kind", tf.FittingKind },
+                { "fitting_label_ar", tf.LabelAr },
+                { "boq", boqOut }
+            };
+        }
+
+        private static Dictionary<string, object> ExecuteAddTrayVerticalDrop(
+            Document doc,
+            Dictionary<string, object> args)
+        {
+            if (doc == null || doc.Database == null)
+                return Err("لا توجد لوحة أوتوكاد مفتوحة.");
+
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+
+            double deltaM = GetDouble(args, "elevation_delta_m", -1.50);
+            if (Math.Abs(deltaM) < 0.05) deltaM = -1.50;
+            bool transitionBack = GetBool(args, "transition_back_horizontal", false);
+
+            Point2d pt = Point2d.Origin;
+            if (args.ContainsKey("x") && args.ContainsKey("y"))
+                pt = new Point2d(GetDouble(args, "x", 0.0), GetDouble(args, "y", 0.0));
+
+            ShopRouteRecord route = FindBestShopRouteTarget(db, state, GetStr(args, "route_id"), pt, GetStr(args, "panel_name"), GetStr(args, "circuit_name"));
+            if (route == null && state.Routes.Count > 0)
+            {
+                for (int i = 0; i < state.Routes.Count; i++)
+                {
+                    if (IsCarrierTrayOrLadder(state.Routes[i].Config.CarrierKind))
+                    {
+                        route = state.Routes[i];
+                        break;
+                    }
+                }
+            }
+            if (route != null && !args.ContainsKey("x") && route.Vertices.Count > 0)
+                pt = route.Vertices[route.Vertices.Count - 1];
+
+            double trayW = route != null ? route.Config.TrayWidthMm : GetDouble(args, "tray_width_mm", 300.0);
+            double trayH = route != null ? route.Config.TrayHeightMm : GetDouble(args, "tray_height_mm", 50.0);
+            string carrierKind = route != null ? route.Config.CarrierKind : (GetStr(args, "carrier_kind") ?? "tray");
+
+            int bendCount = transitionBack ? 2 : 1;
+            List<ObjectId> created = new List<ObjectId>();
+            List<ObjectId> erased = new List<ObjectId>();
+            List<string> fitIds = new List<string>();
+            string primaryLabel = "";
+
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+
+                for (int bi = 0; bi < bendCount; bi++)
+                {
+                    ShopTrayFittingRecord tf = new ShopTrayFittingRecord();
+                    tf.FittingId = "TFV_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+                    tf.FittingKind = deltaM < 0 ? "vertical_drop_90" : "vertical_rise_90";
+                    tf.CarrierKind = carrierKind;
+                    tf.MainWidthMm = trayW;
+                    tf.BranchWidthMm = trayW;
+                    tf.HeightMm = trayH;
+                    tf.ElevationDeltaM = Math.Round(deltaM, 3);
+                    tf.X = pt.X;
+                    tf.Y = pt.Y;
+                    tf.AngleRad = 0.0;
+                    tf.LabelAr = FormatTrayFittingLabelAr(tf);
+                    if (bi == 0)
+                    {
+                        primaryLabel = tf.LabelAr;
+                        DrawTrayFittingSymbolInDwg(db, ms, tr, tf, unitsPerM, created);
+                    }
+                    state.TrayFittings.Add(tf);
+                    fitIds.Add(tf.FittingId);
+                }
+
+                if (route != null)
+                {
+                    route.VerticalTrayRunM = Math.Round(route.VerticalTrayRunM + Math.Abs(deltaM), 3);
+                    route.TotalVerticalDropM = Math.Round(route.TotalVerticalDropM + Math.Abs(deltaM), 3);
+                    route.TotalConductorRunM = Math.Round(route.TotalConductorRunM + Math.Abs(deltaM), 3);
+                }
+
+                SaveShopStateToDwgNod(db, tr, state);
+                tr.Commit();
+            }
+
+            Dictionary<string, object> boqOut = UpsertShopBoqTable(doc, created, erased, false);
+            PushUndoEntry(doc, new CadUndoEntry
+            {
+                ToolName = "electrical_shop_drawing",
+                Summary = "Vertical Tray Drop (" + deltaM.ToString("0.##", CultureInfo.InvariantCulture) + "m)",
+                CreatedIds = created,
+                ErasedIds = erased
+            });
+
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "fitting_ids", fitIds.ToArray() },
+                { "fitting_label_ar", primaryLabel },
+                { "vertical_tray_m_added", Math.Round(Math.Abs(deltaM), 3) },
+                { "elbows_added", bendCount },
+                { "boq", boqOut }
+            };
+        }
+
+        // ==================== Support Hardware Calculator (Threaded Rods, Fischer Anchors, Unistrut, Nuts) ====================
+
+        internal static void ComputeRouteSupportHardware(ShopRouteRecord r)
+        {
+            if (r == null) return;
+            r.HangerStationsCount = 0;
+            r.ThreadedRodPiecesCount = 0;
+            r.ThreadedRodTotalM = 0.0;
+            r.FischerAnchorsCount = 0;
+            r.UnistrutChannelTotalM = 0.0;
+            r.NutsAndWashersSetsCount = 0;
+
+            if (r.Config == null || !r.Config.IncludeSupportHardwareInBoq) return;
+            string ck = (r.Config.CarrierKind ?? "conduit").Trim().ToLowerInvariant();
+            if (ck == "direct_cable") return;
+            if (r.TotalHorizontalM <= 0.25) return;
+
+            int stations = Math.Max(1, (int)Math.Ceiling(r.TotalHorizontalM / Math.Max(0.40, r.Config.ClampSpacingM)));
+            bool isTrayOrLadder = IsCarrierTrayOrLadder(ck);
+            bool isParallelBankPrimary = !string.IsNullOrEmpty(r.BankId) && r.BankTotalLanes > 1 && r.BankLaneIndex == 0;
+            bool isParallelBankSecondary = !string.IsNullOrEmpty(r.BankId) && r.BankTotalLanes > 1 && r.BankLaneIndex > 0;
+
+            if (isTrayOrLadder || isParallelBankPrimary)
+            {
+                double rodLenEachM = Math.Max(0.25, r.Config.SlabHeightM - r.Config.MountElevationM + 0.15);
+                r.HangerStationsCount = stations;
+                r.ThreadedRodPiecesCount = stations * 2;
+                r.ThreadedRodTotalM = Math.Round(r.ThreadedRodPiecesCount * rodLenEachM, 2);
+                r.FischerAnchorsCount = stations * 2;
+
+                double spanWidthM = isTrayOrLadder
+                    ? (Math.Max(50.0, r.Config.TrayWidthMm) / 1000.0 + 0.15)
+                    : ((r.BankTotalLanes - 1) * Math.Max(0.03, r.BankSpacingM) + (r.Config.ConduitDiameterMm / 1000.0) + 0.15);
+                r.UnistrutChannelTotalM = Math.Round(stations * spanWidthM, 2);
+                r.NutsAndWashersSetsCount = stations * 4;
+            }
+            else if (isParallelBankSecondary)
+            {
+                // Shared trapeze hanger & threaded rods already tallied on lane 0
+                return;
+            }
+            else
+            {
+                // Single conduit saddle clamp + 2 Fischer plugs & screws per support
+                int clamps = Math.Max(1, r.TotalClamps > 0 ? r.TotalClamps : stations);
+                r.HangerStationsCount = clamps;
+                r.FischerAnchorsCount = clamps * 2;
+            }
+        }
+    }
+}

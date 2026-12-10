@@ -1,5 +1,57 @@
 # Changelog
 
+## 2026-12-02 - Phase 12: Route Crossings, Parallel Conduit Banks, Tray T/Cross/Reducer/Vertical Drops & Support Hardware BOQ
+
+- **Route Crossing / Intersection Handling (`CadShopDrawingAdvancedOps.cs`, `CadElectricalShopDrawingEngine.cs`, `CadElectricalShopDrawingUI.cs`):**
+  - Added exact 2D polyline crossing detection (`FindRouteCrossings`, ignoring near-endpoint T-touches) and 4 configurable crossing modes (`crossing_mode`: `active_cuts_existing`, `existing_cuts_active`, `jumper_arc` with semi-circular `Arc` bridge, `none`) plus interactive right-click submenu inside `ShowCascadingShopMenu` and `resolve_crossings` tool action.
+  - Gaps/arcs are applied **purely graphically** during `RenderSpanWithVisualBreaks` AFTER full-span `EvaluateSpanGeometryAndMaterials`, ensuring `0m` false deduction from BOQ conduit/wire/cable lengths.
+- **Parallel Conduit Banks & Room Fan-Out (`AIENGSHOPBANK` / `route_parallel_bank` / `branch_from_bank`):**
+  - Routes `2..16` center-to-center parallel conduit runs along a shared mitered spine (`ComputeParallelOffsetVertices`) with concentric corner elbow radii (`R_k = R_0 + k * spacing * 0.5`), automatic single callout leader on lane 0, and interactive `AIENGSHOPBANK` command.
+  - Added `branch_from_bank` supporting clean room peel-off (`trim_downstream: true`) or junction-box tee (`trim_downstream: false`).
+- **Tray / Ladder Junctions & Elevation Drops (`AIENGTRAYFIT` / `add_tray_branch` / `add_tray_vertical_drop`):**
+  - Added automatic and explicit width-scaled CAD fitting symbols & live BOQ tally (`ShopTrayFittingRecord`) for Equal Tees (`تي متساوي`), Reducing Tees (`تي مسلوب`), 4-Way Crosses (`كروس`), Reducers (`مسلوب`), and Vertical Drops/Rises (`نازل/صاعد رأسي ΔZ`) including `VerticalTrayRunM` vertical cable/tray footage.
+- **Full Support Hardware in Shop & Manpower BOQ (`ComputeRouteSupportHardware`, `CadLiveBoqAndManpowerEngine.cs`):**
+  - Automatically computes Threaded Rods (`تيشات M8/M10` from `SlabHeightM - MountElevationM + 0.15m`), ceiling Fischer Anchors (`فيشر`), C-Channel Unistrut trapeze rails (`يونسترات 41x41mm`), and Nuts/Washers (`صواميل وورد`) — sharing trapezes on `BankLaneIndex == 0` so parallel conduit banks never double-count hangers — plus `elec_support_hanger_ea` and `elec_tray_fitting_ea` manpower productivity norms.
+
+## 2026-12-02 - Phase 11: Real-Time Shop/Arch BOQ, 3-Mode Context Menus, 2-Pass Conduits, Manpower & AI Custom Rules
+
+- **Interactive Shop Drawing Phase 2 (`CadElectricalShopDrawingEngine.cs`, `CadElectricalShopDrawingUI.cs`):**
+  - Added **3-mode context-aware work switcher** (`مواسير وفليكسبل` / `أسلاك` / `كابلات وتراي`) inside `ShopQuickBarForm` and `ShowCascadingShopMenu` so right-click menus immediately prioritize mode-specific tools right at the cursor.
+  - Added **2-pass Conduit-First Workflow**: draw empty conduits first (`conductor_mode: "empty"`), then assign multi-role wires or cables later (`assign_wires_to_route` / `AIENGSHOPWIRE`) with live **NEC/IEC Conduit Fill Ratio (`ComputeConduitFillCheck`)** warnings and auto-upgrade recommendations.
+  - Added **Flexible Conduit Whips & Auto Pull-Box Advisories (`FlexibleConduitM`, `PullBoxRecommended`)**, live point/device placement (`place_device` / `AIENGSHOPDEV` for 16A/double/20A AC sockets, 1G/2G/2-way switches, Legend luminaires, back boxes, pull boxes, flexible whips), live Plan block scanning (`CollectLiveDrawingDevicesForShopBoq`), `ObjectErased` reactor sync, and clean BOQ decrement on `delete_route`.
+- **Live Architectural & Finishes BOQ + Gypsum Zones + Manpower Scheduler (`CadLiveBoqAndManpowerEngine.cs`, `CadDynamicArchEngine.cs`, `CadDynamicArchUI.cs`):**
+  - Added `project_boq_and_manpower` (49th direct CAD tool) plus `AIENGARCHBOQ` and `AIENGMANPOWER` AutoCAD commands.
+  - Computes geometrically exact architectural finishes (`ComputeArchitecturalFinishesTakeoff`) including curved `Bulge` wall tessellation, **shared-wall deduplication for Masonry**, **automatic Door/Window deductions on wall plaster/paint & ceramic**, **Skirting minus door widths**, room floor material rollups (Marble, Porcelain, Ceramic, HDF), plain vs **Gypsum Board & Cove Light (`_AI_GYPSUM_ZONES`)** takeoffs, and live rebuild hooks inside `CadDynamicArchEngine`.
+  - Computes **Skilled Worker / Helper / Engineer Man-Hours & Crew Sizing** (`ComputeManpowerSchedule`) + multi-sheet `.xlsx` export across Electrical, Architectural, Custom Rules, and Manpower tabs.
+  - Added **Safe Zero-Eval Arithmetic Formula Parser (`EvaluateSafeMathFormula`)** and persistent per-project norms/rules in `project_database.json` (`boq_manpower_config` via `CadProjectLegendDb.cs`), letting AI adjust productivity rates or add custom BOQ rules instantaneously without C# recompilation.
+
+## 2026-12-02 - Phase 10: Precision EN 12464-1/ECP Lighting Engine, L/U/Curved Solvers, Full Legend Integration & Performance Cache
+
+- **Code-Accurate Photometric & Point-by-Point Lighting Math (`CadLightingAndDialuxTools.cs`):**
+  - Fixed generalized Room Index $K = \frac{2A}{P \cdot H_m}$ for rectangular, L-shaped, U-shaped, and curved rooms (replacing inflated bounding-box $K$).
+  - Upgraded `EstimateUtilizationFactor` to IESNA/CIBSE Zonal Cavity (`CCR`/`FCR`, BZ-calibrated Direct Ratio, Sumpner surface inter-reflection) and upgraded `SampleCandela` to flux-conserving cosine-power lobes with fixture rotation transformation and `.ies`/`.ldt` beam/SHR/downward-flux integration.
+  - Upgraded `EvaluateRoomIlluminanceGrid` to EN 12464-1 calculation grid pitch ($p = 0.2 \cdot 5^{\log_{10} d}$), mandatory `0.50m` wall border exclusion, Sumpner room inter-reflection (eliminating indirect flux double counting), nearest-neighbor `SHR` check, and optional `_AI_LUX_HEATMAP` Isolux overlay (`draw_isolux: true`).
+- **Irregular Room Distribution & Closed-Loop Auto-Solver (`CadLightingAndDialuxTools.cs`, `CadSpatialIndex.cs`):**
+  - Added exact arc `Bulge` tessellation plus closed `Circle`, `Ellipse`, and `Spline` room support via `TessellateClosedBoundaryPoints`.
+  - Added rectilinear sub-zone decomposition (`DecomposeRectilinearIntoSubZones` for L/U/stepped rooms), concentric polar rings (`BuildPolarRingFixtures`), farthest-point + Constrained Lloyd Relaxation (`BuildCurvedLloydFixtures`), mandatory wall-clearance nudging, interior pole-of-inaccessibility placement (`ComputeInteriorVisualCenter`), polygon-aware 3-phase wiring (`IsSegmentInsidePolygon`), and closed-loop iterative solver (`SolveOptimalRoomFixtures`).
+- **Legend-Driven 3-Mode Luminaire Engine (`CadProjectLegendDb.cs`, `CadLightingAndDialuxTools.cs`, `DirectCadAgent.cs`):**
+  - Extended `ProjectLegendSpecItem` and `ParseSpecFromLegendDescription` (with compiled Regexes) to extract `Lumens`, `EfficacyLmW` (`lm/W` guarded from `lm`), `WidthM`/`LengthM`/`Ø`, `CctKelvin`, `Cri`, `IpRating`, `MountingType`, `BeamAngleDeg`, and `IesPath`, wired cleanly into `LightingDesignEngine` (`fixture_source`: `auto` | `legend` | `manual`), `ExportDialuxStf`, and `RebalanceLightingFromDialux`, reusing real Legend CAD blocks whenever present.
+- **Performance Snapshot Cache & Dynamic Arch Polish (`CadSpatialIndex.cs`, `CadToolExecutor.cs`, `CadDynamicArchEngine.cs`, `CadDynamicArchUI.cs`):**
+  - Added O(1) DB version tracking (`ObjectAppended`/`ObjectModified`/`ObjectErased`) and single-pass `GetOrBuildRoomAndTextSnapshot` with `SpatialGrid2D<NearbyTextItem>` + full disposal in `EvictSpatialCachesForDb`; placed dynamic arch room labels at `ComputeInteriorVisualCenter`, skipped unchanged `RefPoly`/`MText` writes, and debounced rapid-fire syncs.
+
+## 2026-12-01 - Phase 8.3 + Phase 9: AI On-Demand Dynamic Lego Rooms, ACIS Wall Fusion & Audit/CI Fixes
+
+- **AI On-Demand Dynamic Lego Rooms, Sliding Doors/Windows & ACIS Wall Fusion (`CadDynamicArchEngine.cs`, `CadDynamicArchUI.cs`, `DirectCadAgent.cs`, `CadToolExecutor.cs`, `build.ps1`):**
+  - Added `dynamic_architecture` (48th direct CAD tool) plus lazy on-demand commands (`AIENGDYNARCH`, `AIENGDYNDOOR`, `AIENGDYNWIN`, `AIENGDYNNOTCH`, `AIENGDYNSYNC`, `AIENGDYNBAKE`) that stay completely idle (`0` background reactor overhead) until invoked by the engineer.
+  - Added `convert_in_place` to recognize existing CAD plans/sketches at their exact coordinates (detecting closed polylines or parallel double-line walls, inferring wall thickness, and extracting existing door arcs/blocks & window openings while backing up originals to locked/frozen `A-ORIG-BACKUP`).
+  - Implemented ACIS `Region` Boolean wall fusion (`BoolUnite` / `BoolSubtract`) so adjacent "Lego" rooms melt shared walls cleanly into a single wall thickness `t` (never `2t`), while seamlessly supporting straight/slanted walls, `U`-notches (`add_notch_u`), curved `Arc` edges (`set_edge_curve`), variable wall thickness (`set_wall_thickness`), structural columns (`add_column`), and native AutoCAD `COPY`/`MIRROR`/`MOVE`/Grip edits.
+  - Added parametric framed doors (`AIENG_DYN_DOOR_*` with jambs, leaf, swing arc, flip hinge/swing) and double-glazed windows (`AIENG_DYN_WIN_*` with sills, frames, mullions) that slide smoothly along any straight or curved wall edge with `DefaultJambClearanceM` corner snapping, automatically healing old cutouts and punching new openings, updating live chain dimensions + `m²` room labels, and syncing `A-ROOMS` / `s_archPlanByDb` for downstream Lighting, DIALux, and Electrical MEP tools.
+  - Added `bake_and_freeze` to cleanly strip control polylines and detach reactors once architectural editing is finished, plus `restore_original` rollback.
+- **Phase 8.3 Audit Fixes, Leak Eviction & Catalog Sync (`CadElectricalShopDrawingUI.cs`, `CadElectricalShopDrawingEngine.cs`, `PaletteCommands.cs`, `SETUP-AI-ENGINEER.ps1`, `data/switchgear_3d_catalog.json`, `tests/test_arch_mep_pipeline.py`, `tests/test_security_and_packaging_hardening.py`):**
+  - Fixed GitHub Actions CI SHA-256 verification failure on `data/switchgear_3d_catalog.json` by checking LF/CRLF normalized hashes (`crlf_sha`) alongside `actual_sha` and `lf_sha`.
+  - Fixed unmanaged `ResultBuffer` leaks across `CadElectricalShopDrawingUI.cs` and `CadElectricalShopDrawingEngine.cs` (`using (ResultBuffer ...)`), and wired `ShopDrawingCommands.OnDocumentDestroyed` + `DynamicArchCommands.OnDocumentDestroyed` into `CadToolExecutor.OnDocumentToBeDestroyed` to prevent `IntPtr` DB aliasing and event-handler leaks across closed drawings.
+  - Replaced the last typed empty `catch (System.Exception) { }` in `PaletteCommands.cs` with `CadDiagnosticLog.Warn`, tightened the regex in `test_no_empty_catch_blocks_in_direct_plugins`, registered all `AIENGSHOP*` and `AIENGDYN*` commands in `PackageContents.xml` (`net4x` + `net8`), and synced `data/switchgear_3d_catalog.json` to all **127 verified switchgear components** (EasyPact CVS 2024 + ComPact NSX/NSXm `LVPED217032EN` + `METSECT5CC010`/`020` + `METSEPM2120` + busbars/enclosures/fans).
+
 ## 2026-11-30 - Phase 8.2: Commercial Security, .NET 8 AutoCAD Support, Installer DPAPI & LV Short-Circuit Hardening
 
 - **Installer & DPAPI Security Hardening (`SETUP-AI-ENGINEER.ps1`, `SETUP-AI-ENGINEER.bat`):**

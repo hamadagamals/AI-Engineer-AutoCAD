@@ -16,7 +16,7 @@ namespace AIEngineer.AutoCAD
     {
         // ==================== Phase 3: Persistent Project Legend Spec Database ====================
 
-        private sealed class ProjectLegendSpecItem
+        internal sealed class ProjectLegendSpecItem
         {
             public string BlockName = "";
             public string LegendTag = "";
@@ -25,6 +25,17 @@ namespace AIEngineer.AutoCAD
             public double? Va;
             public double? VoltageV;
             public double? PowerFactor;
+            public double? Lumens;
+            public double? EfficacyLmW;
+            public double? WidthM;
+            public double? LengthM;
+            public double? HeightM;
+            public double? BeamAngleDeg;
+            public int? CctKelvin;
+            public int? Cri;
+            public string IpRating = "";
+            public string MountingType = "";
+            public string IesPath = "";
             public bool IsEmergency;
             public string InheritedFrom = "";
             public string Category = "lighting";
@@ -56,6 +67,17 @@ namespace AIEngineer.AutoCAD
                 { "va", item.Va.HasValue ? (object)Math.Round(item.Va.Value, 2) : null },
                 { "voltage_v", item.VoltageV.HasValue ? (object)Math.Round(item.VoltageV.Value, 1) : null },
                 { "power_factor", item.PowerFactor.HasValue ? (object)Math.Round(item.PowerFactor.Value, 3) : null },
+                { "lumens", item.Lumens.HasValue ? (object)Math.Round(item.Lumens.Value, 0) : null },
+                { "efficacy_lm_w", item.EfficacyLmW.HasValue ? (object)Math.Round(item.EfficacyLmW.Value, 1) : null },
+                { "width_m", item.WidthM.HasValue ? (object)Math.Round(item.WidthM.Value, 3) : null },
+                { "length_m", item.LengthM.HasValue ? (object)Math.Round(item.LengthM.Value, 3) : null },
+                { "height_m", item.HeightM.HasValue ? (object)Math.Round(item.HeightM.Value, 3) : null },
+                { "beam_angle_deg", item.BeamAngleDeg.HasValue ? (object)Math.Round(item.BeamAngleDeg.Value, 1) : null },
+                { "cct_kelvin", item.CctKelvin.HasValue ? (object)item.CctKelvin.Value : null },
+                { "cri", item.Cri.HasValue ? (object)item.Cri.Value : null },
+                { "ip_rating", item.IpRating ?? "" },
+                { "mounting_type", item.MountingType ?? "" },
+                { "ies_path", item.IesPath ?? "" },
                 { "is_emergency", item.IsEmergency },
                 { "inherited_from", item.InheritedFrom ?? "" },
                 { "category", item.Category ?? "lighting" },
@@ -79,6 +101,17 @@ namespace AIEngineer.AutoCAD
                 Va = GetNullableDouble(d, "va"),
                 VoltageV = GetNullableDouble(d, "voltage_v"),
                 PowerFactor = GetNullableDouble(d, "power_factor"),
+                Lumens = GetNullableDouble(d, "lumens"),
+                EfficacyLmW = GetNullableDouble(d, "efficacy_lm_w"),
+                WidthM = GetNullableDouble(d, "width_m"),
+                LengthM = GetNullableDouble(d, "length_m"),
+                HeightM = GetNullableDouble(d, "height_m"),
+                BeamAngleDeg = GetNullableDouble(d, "beam_angle_deg"),
+                CctKelvin = GetNullableInt(d, "cct_kelvin"),
+                Cri = GetNullableInt(d, "cri"),
+                IpRating = GetStr(d, "ip_rating") ?? "",
+                MountingType = GetStr(d, "mounting_type") ?? "",
+                IesPath = GetStr(d, "ies_path") ?? "",
                 IsEmergency = GetBool(d, "is_emergency", false),
                 InheritedFrom = GetStr(d, "inherited_from") ?? "",
                 Category = !string.IsNullOrWhiteSpace(GetStr(d, "category")) ? GetStr(d, "category").Trim().ToLowerInvariant() : "lighting",
@@ -99,6 +132,17 @@ namespace AIEngineer.AutoCAD
                 Va = s.Va,
                 VoltageV = s.VoltageV,
                 PowerFactor = s.PowerFactor,
+                Lumens = s.Lumens,
+                EfficacyLmW = s.EfficacyLmW,
+                WidthM = s.WidthM,
+                LengthM = s.LengthM,
+                HeightM = s.HeightM,
+                BeamAngleDeg = s.BeamAngleDeg,
+                CctKelvin = s.CctKelvin,
+                Cri = s.Cri,
+                IpRating = s.IpRating ?? "",
+                MountingType = s.MountingType ?? "",
+                IesPath = s.IesPath ?? "",
                 IsEmergency = s.IsEmergency,
                 InheritedFrom = s.InheritedFrom ?? "",
                 Category = s.Category ?? "lighting",
@@ -305,6 +349,14 @@ namespace AIEngineer.AutoCAD
                         rMap[rkv.Key] = new Dictionary<string, object>(rv, StringComparer.OrdinalIgnoreCase);
                     }
                 }
+
+                Dictionary<string, object> boqManRaw = root.ContainsKey("boq_manpower_config")
+                    ? (root["boq_manpower_config"] as Dictionary<string, object>)
+                    : null;
+                if (boqManRaw != null && !s_boqManpowerConfigByDb.ContainsKey(dbPtr))
+                {
+                    s_boqManpowerConfigByDb[dbPtr] = DictToBoqManpowerConfig(boqManRaw);
+                }
             }
             catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("CadProjectLegendDb:L309", __swallowed3); }
         }
@@ -397,6 +449,7 @@ namespace AIEngineer.AutoCAD
                 }
 
                 Dictionary<string, object> existingDiskDialuxRooms = null;
+                Dictionary<string, object> existingDiskBoqManConfig = null;
                 if (!string.IsNullOrEmpty(existingDiskPath))
                 {
                     try
@@ -404,6 +457,8 @@ namespace AIEngineer.AutoCAD
                         Dictionary<string, object> dr2 = readSer.DeserializeObject(File.ReadAllText(existingDiskPath, Encoding.UTF8)) as Dictionary<string, object>;
                         if (dr2 != null && dr2.ContainsKey("dialux_rooms"))
                             existingDiskDialuxRooms = dr2["dialux_rooms"] as Dictionary<string, object>;
+                        if (dr2 != null && dr2.ContainsKey("boq_manpower_config"))
+                            existingDiskBoqManConfig = dr2["boq_manpower_config"] as Dictionary<string, object>;
                     }
                     catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadProjectLegendDb:L408", __swallowed5); }
                 }
@@ -427,6 +482,13 @@ namespace AIEngineer.AutoCAD
                     }
                 }
 
+                Dictionary<string, object> boqManSerialized = existingDiskBoqManConfig;
+                BoqManpowerProjectConfig memBoqMan;
+                if (s_boqManpowerConfigByDb.TryGetValue(dbPtr, out memBoqMan) && memBoqMan != null)
+                {
+                    boqManSerialized = BoqManpowerConfigToDict(memBoqMan);
+                }
+
                 string dwgDir = !string.IsNullOrEmpty(docPath) ? (Path.GetDirectoryName(docPath) ?? "") : "";
                 string utcNow = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
                 Dictionary<string, object> payload = new Dictionary<string, object>
@@ -440,6 +502,10 @@ namespace AIEngineer.AutoCAD
                     { "circuits", circSerialized },
                     { "dialux_rooms", dialuxRoomsSerialized }
                 };
+                if (boqManSerialized != null)
+                {
+                    payload["boq_manpower_config"] = boqManSerialized;
+                }
 
                 JavaScriptSerializer ser = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
                 string json = ser.Serialize(payload);
@@ -788,9 +854,9 @@ namespace AIEngineer.AutoCAD
             string u = text.ToUpperInvariant();
             if (IsAsAboveReferenceText(u)) return true;
             return Regex.IsMatch(u,
-                @"\b(WATTS?|KVA|KW|LED|FIXTURE|LIGHTING|DOWNLIGHT|BOLLARD|FLOOD|SPOT|RECESSED|SURFACE|WALL|WEATHER\s*PROOF|LUMINAIRE|SWITCH|SOCKET|OUTLET|RECEPTACLE|STREET|COLUMN|COLUMON|EMERGENCY|BACKUP|BATTERY|POLYCARBONATE|POLYSTYRENE)\b" +
-                @"|\b\d+(?:\.\d+)?\s*(?:W|VA|LM|K|V)\b|\bIP\s*\d{2}\b|\bIK\s*\d{2}\b" +
-                @"|كشاف|لمبة|إنارة|انارة|وات|واط|طوارئ|بريزة|مفتاح");
+                @"\b(WATTS?|KVA|KW|LED|FIXTURE|LIGHTING|DOWNLIGHT|BOLLARD|FLOOD|SPOT|RECESSED|SURFACE|SUSPENDED|PENDANT|HIGHBAY|WALL|WEATHER\s*PROOF|LUMINAIRE|LUMENS?|BEAM|CRI|SWITCH|SOCKET|OUTLET|RECEPTACLE|STREET|COLUMN|COLUMON|EMERGENCY|BACKUP|BATTERY|POLYCARBONATE|POLYSTYRENE)\b" +
+                @"|\b\d+(?:[.,]\d+)?\s*(?:W|VA|LM|KLM|LUMENS?|K|V)\b|\bIP\s*\d{2}\b|\bIK\s*\d{2}\b" +
+                @"|كشاف|لمبة|إنارة|انارة|وات|واط|لومن|طوارئ|بريزة|مفتاح");
         }
 
         private static bool IsLegendCodeTagToken(string text)
@@ -830,7 +896,60 @@ namespace AIEngineer.AutoCAD
             return "lighting";
         }
 
-        private static ProjectLegendSpecItem ParseSpecFromLegendDescription(string blockName, string description, string source)
+        private static readonly Regex s_rxCompoundLumens = new Regex(
+            @"(\d+)\s*[xX×\*]\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?!\s*/\s*(?:W|وات|واط))(?:LM(?=\b|[\s,;.)]|$)|LUMENS?(?=\b|[\s,;.)]|$)|لو?من(?!\s*/))",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex s_rxKiloLumens = new Regex(
+            @"(?:^|[\s,;(/:])(\d+(?:\.\d+)?)\s*KLM(?=\b|[\s,;.)]|$)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex s_rxSingleLumens = new Regex(
+            @"(?:^|[\s,;(/:])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?:LM(?!\s*/)(?=\b|[\s,;.)]|$)|LUMENS?(?!\s*/)(?=\b|[\s,;.)]|$)|لو?من(?!\s*/))",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex s_rxEfficacy = new Regex(
+            @"(\d+(?:\.\d+)?)\s*(?:LM\s*/\s*W|لومن\s*/\s*وات)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex s_rxDimRect = new Regex(
+            @"(?:^|[\s,;(/:-])(\d+(?:\.\d+)?)\s*[xX×\*]\s*(\d+(?:\.\d+)?)\s*(MM|CM|M|مم|سم|م)?(?=$|[\s,;./)])",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex s_rxDimDia = new Regex(
+            @"(?:Ø|DIA\.?|DIAMETER|D\s*=|قطر)\s*(\d+(?:\.\d+)?)\s*(MM|CM|M|مم|سم|م)?(?=$|[\s,;./)])",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex s_rxCct = new Regex(
+            @"(?:^|[\s,;(/:-])([2-8]\d{3})\s*K(?=\b|[\s,;./)]|$)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex s_rxCri = new Regex(
+            @"(?:CRI|RA)\s*(?:>=|>|:|=)?\s*(\d{2,3})\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex s_rxIp = new Regex(
+            @"\b(IP\s*\d{2})\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex s_rxBeam = new Regex(
+            @"(?:BEAM(?:\s*ANGLE)?\s*[:=]?\s*(\d{2,3})\s*(?:°|DEG)?|(\d{2,3})\s*(?:°|DEG\b))",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static double ConvertLegendLinearUnitToMeters(double rawA, double rawB, string unitToken, out double lenM, out double widM)
+        {
+            string u = (unitToken ?? "").Trim().ToLowerInvariant();
+            double scale = 1.0;
+            if (u == "mm" || u == "مم") scale = 0.001;
+            else if (u == "cm" || u == "سم") scale = 0.01;
+            else if (u == "m" || u == "م") scale = 1.0;
+            else
+            {
+                double maxR = Math.Max(rawA, rawB);
+                double minR = Math.Min(rawA, rawB);
+                if (maxR >= 100.0) scale = 0.001;
+                else if (minR >= 8.0 && maxR <= 250.0) scale = 0.01;
+                else scale = 1.0;
+            }
+            double aM = rawA * scale;
+            double bM = rawB * scale;
+            lenM = Math.Max(aM, bM);
+            widM = Math.Min(aM, bM);
+            return scale;
+        }
+
+        internal static ProjectLegendSpecItem ParseSpecFromLegendDescription(string blockName, string description, string source)
         {
             string desc = (description ?? "").Trim();
             ProjectLegendSpecItem item = new ProjectLegendSpecItem
@@ -970,6 +1089,142 @@ namespace AIEngineer.AutoCAD
                     }
                 }
             }
+
+            // 7. Luminous Flux (lm / klm / compound) & Luminous Efficacy (lm/W)
+            string combinedText = (desc + " " + (item.BlockName ?? "")).Trim();
+            Match mCompLm = s_rxCompoundLumens.Match(desc);
+            if (mCompLm.Success)
+            {
+                double cnt, unitLm;
+                if (double.TryParse(mCompLm.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out cnt) &&
+                    double.TryParse(mCompLm.Groups[2].Value.Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out unitLm) &&
+                    cnt >= 1.0 && unitLm >= 50.0 && (cnt * unitLm) <= 250000.0)
+                {
+                    item.Lumens = Math.Round(cnt * unitLm, 0);
+                }
+            }
+            if (!item.Lumens.HasValue)
+            {
+                Match mKlm = s_rxKiloLumens.Match(desc);
+                double klmVal;
+                if (mKlm.Success && double.TryParse(mKlm.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out klmVal) &&
+                    klmVal >= 0.05 && klmVal <= 250.0)
+                {
+                    item.Lumens = Math.Round(klmVal * 1000.0, 0);
+                }
+            }
+            if (!item.Lumens.HasValue)
+            {
+                Match mLm = s_rxSingleLumens.Match(desc);
+                double lmVal;
+                if (mLm.Success && double.TryParse(mLm.Groups[1].Value.Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out lmVal) &&
+                    lmVal >= 50.0 && lmVal <= 250000.0)
+                {
+                    item.Lumens = Math.Round(lmVal, 0);
+                }
+            }
+
+            Match mEff = s_rxEfficacy.Match(desc);
+            if (mEff.Success)
+            {
+                double effVal;
+                if (double.TryParse(mEff.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out effVal) &&
+                    effVal >= 30.0 && effVal <= 250.0)
+                {
+                    item.EfficacyLmW = Math.Round(effVal, 1);
+                }
+            }
+            if (!item.Lumens.HasValue && item.Watt.HasValue && item.Watt.Value > 0.5 && item.EfficacyLmW.HasValue)
+                item.Lumens = Math.Round(item.Watt.Value * item.EfficacyLmW.Value, 0);
+            else if (item.Lumens.HasValue && item.Watt.HasValue && item.Watt.Value > 0.5 && !item.EfficacyLmW.HasValue)
+                item.EfficacyLmW = Math.Round(item.Lumens.Value / item.Watt.Value, 1);
+
+            // 8. Physical Dimensions (Rect WxL or Round Diameter)
+            MatchCollection rectMatches = s_rxDimRect.Matches(combinedText);
+            for (int mi = 0; mi < rectMatches.Count; mi++)
+            {
+                Match mr = rectMatches[mi];
+                string tailAfter = combinedText.Substring(mr.Index + mr.Length);
+                if (Regex.IsMatch(tailAfter, @"^\s*(?:WATTS?|W(?=\b|[\s,;./)]|$)|KW|VA|KVA|LM|LUMENS?|KLM|وات|واط|لومن)", RegexOptions.IgnoreCase))
+                    continue;
+                double dA, dB;
+                if (!double.TryParse(mr.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out dA) ||
+                    !double.TryParse(mr.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out dB))
+                    continue;
+                string uTok = mr.Groups[3].Value;
+                if (string.IsNullOrWhiteSpace(uTok))
+                {
+                    // Without explicit unit (mm/cm/m), avoid misreading integer lamp counts unless >= 10 (cm/mm) or decimal meters
+                    if (Math.Max(dA, dB) < 10.0 && mr.Groups[1].Value.IndexOf('.') < 0 && mr.Groups[2].Value.IndexOf('.') < 0)
+                        continue;
+                    if (Math.Max(dA, dB) < 2.5 && Math.Min(dA, dB) < 0.05) continue;
+                }
+                double lM, wM;
+                ConvertLegendLinearUnitToMeters(dA, dB, uTok, out lM, out wM);
+                if (wM >= 0.05 && wM <= 2.5 && lM >= 0.05 && lM <= 3.5)
+                {
+                    item.LengthM = Math.Round(lM, 3);
+                    item.WidthM = Math.Round(wM, 3);
+                    break;
+                }
+            }
+            if (!item.WidthM.HasValue)
+            {
+                Match mDia = s_rxDimDia.Match(combinedText);
+                double diaVal;
+                if (mDia.Success && double.TryParse(mDia.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out diaVal))
+                {
+                    double lM, wM;
+                    ConvertLegendLinearUnitToMeters(diaVal, diaVal, mDia.Groups[2].Value, out lM, out wM);
+                    if (wM >= 0.05 && wM <= 1.8)
+                    {
+                        item.WidthM = Math.Round(wM, 3);
+                        item.LengthM = Math.Round(wM, 3);
+                    }
+                }
+            }
+
+            // 9. CCT, CRI, IP, Beam Angle, Mounting Type
+            Match mCct = s_rxCct.Match(combinedText);
+            if (mCct.Success)
+            {
+                int cct;
+                if (int.TryParse(mCct.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out cct) && cct >= 2000 && cct <= 8000)
+                    item.CctKelvin = cct;
+            }
+            Match mCri = s_rxCri.Match(desc);
+            if (mCri.Success)
+            {
+                int cri;
+                if (int.TryParse(mCri.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out cri) && cri >= 50 && cri <= 100)
+                    item.Cri = cri;
+            }
+            Match mIp = s_rxIp.Match(combinedText);
+            if (mIp.Success)
+                item.IpRating = Regex.Replace(mIp.Groups[1].Value.ToUpperInvariant(), @"\s+", "");
+
+            Match mBeam = s_rxBeam.Match(combinedText);
+            if (mBeam.Success)
+            {
+                string bStr = !string.IsNullOrEmpty(mBeam.Groups[1].Value) ? mBeam.Groups[1].Value : mBeam.Groups[2].Value;
+                double bDeg;
+                if (double.TryParse(bStr, NumberStyles.Float, CultureInfo.InvariantCulture, out bDeg) && bDeg >= 10.0 && bDeg <= 180.0)
+                    item.BeamAngleDeg = Math.Round(bDeg, 1);
+            }
+
+            string descUp = combinedText.ToUpperInvariant();
+            if (descUp.Contains("WEATHERPROOF") || descUp.Contains("WATERPROOF") || descUp.Contains("IP65") || descUp.Contains("ضد الماء"))
+                item.MountingType = "Waterproof";
+            else if (descUp.Contains("HIGHBAY") || descUp.Contains("HIGH BAY"))
+                item.MountingType = "Highbay";
+            else if (descUp.Contains("SUSPENDED") || descUp.Contains("PENDANT") || descUp.Contains("معلق"))
+                item.MountingType = "Suspended";
+            else if (descUp.Contains("SURFACE") || descUp.Contains("لطش") || descUp.Contains("بارز"))
+                item.MountingType = "Surface";
+            else if (descUp.Contains("WALL") || descUp.Contains("جداري") || descUp.Contains("أبليك"))
+                item.MountingType = "Wall";
+            else if (descUp.Contains("RECESSED") || descUp.Contains("غاطس") || descUp.Contains("ساقط"))
+                item.MountingType = "Recessed";
 
             item.Category = InferCategoryFromLegendText(item.BlockName, desc);
             return item;
@@ -1853,20 +2108,7 @@ namespace AIEngineer.AutoCAD
                         parsed.LegendTag = rowTag;
                         if (IsAsAboveReferenceText(combinedDesc) && lastGridSpec != null)
                         {
-                            if (!parsed.Watt.HasValue && lastGridSpec.Watt.HasValue)
-                            {
-                                parsed.Watt = lastGridSpec.Watt;
-                                parsed.InheritedFrom = lastGridSpec.BlockName;
-                            }
-                            if (!parsed.Va.HasValue && lastGridSpec.Va.HasValue)
-                            {
-                                parsed.Va = lastGridSpec.Va;
-                                if (string.IsNullOrEmpty(parsed.InheritedFrom)) parsed.InheritedFrom = lastGridSpec.BlockName;
-                            }
-                            if (!parsed.VoltageV.HasValue && lastGridSpec.VoltageV.HasValue)
-                                parsed.VoltageV = lastGridSpec.VoltageV;
-                            if (parsed.Category == "lighting" && !string.IsNullOrEmpty(lastGridSpec.Category))
-                                parsed.Category = lastGridSpec.Category;
+                            InheritMissingSpecsFromPrevious(parsed, lastGridSpec);
                         }
 
                         if (parsed.Watt.HasValue || parsed.Va.HasValue)
@@ -2933,20 +3175,7 @@ namespace AIEngineer.AutoCAD
 
                         if (IsAsAboveReferenceText(combinedDesc) && lastSpec != null)
                         {
-                            if (!parsed.Watt.HasValue && lastSpec.Watt.HasValue)
-                            {
-                                parsed.Watt = lastSpec.Watt;
-                                parsed.InheritedFrom = lastSpec.BlockName;
-                            }
-                            if (!parsed.Va.HasValue && lastSpec.Va.HasValue)
-                            {
-                                parsed.Va = lastSpec.Va;
-                                if (string.IsNullOrEmpty(parsed.InheritedFrom)) parsed.InheritedFrom = lastSpec.BlockName;
-                            }
-                            if (!parsed.VoltageV.HasValue && lastSpec.VoltageV.HasValue)
-                                parsed.VoltageV = lastSpec.VoltageV;
-                            if (parsed.Category == "lighting" && !string.IsNullOrEmpty(lastSpec.Category))
-                                parsed.Category = lastSpec.Category;
+                            InheritMissingSpecsFromPrevious(parsed, lastSpec);
                         }
 
                         if (parsed.Watt.HasValue || parsed.Va.HasValue)
@@ -3302,10 +3531,36 @@ namespace AIEngineer.AutoCAD
                             double? vaOpt = GetNullableDouble(d, "va");
                             double? vOpt = GetNullableDouble(d, "voltage_v");
                             double? pfOpt = GetNullableDouble(d, "power_factor");
+                            double? lmOpt = GetNullableDouble(d, "lumens");
+                            double? effOpt = GetNullableDouble(d, "efficacy_lm_w");
+                            double? wmOpt = GetNullableDouble(d, "width_m");
+                            double? lnmOpt = GetNullableDouble(d, "length_m");
+                            double? hmOpt = GetNullableDouble(d, "height_m");
+                            double? beamOpt = GetNullableDouble(d, "beam_angle_deg");
+                            int? cctOpt = GetNullableInt(d, "cct_kelvin");
+                            int? criOpt = GetNullableInt(d, "cri");
                             if (wOpt.HasValue && wOpt.Value > 0) cur.Watt = Math.Round(wOpt.Value, 2);
                             if (vaOpt.HasValue && vaOpt.Value > 0) cur.Va = Math.Round(vaOpt.Value, 2);
                             if (vOpt.HasValue && vOpt.Value > 0) cur.VoltageV = Math.Round(vOpt.Value, 1);
                             if (pfOpt.HasValue && pfOpt.Value >= 0.4 && pfOpt.Value <= 1.0) cur.PowerFactor = Math.Round(pfOpt.Value, 3);
+                            if (lmOpt.HasValue && lmOpt.Value > 10.0) cur.Lumens = Math.Round(lmOpt.Value, 0);
+                            if (effOpt.HasValue && effOpt.Value >= 20.0 && effOpt.Value <= 250.0) cur.EfficacyLmW = Math.Round(effOpt.Value, 1);
+                            if (wmOpt.HasValue && wmOpt.Value > 0.02) cur.WidthM = Math.Round(wmOpt.Value, 3);
+                            if (lnmOpt.HasValue && lnmOpt.Value > 0.02) cur.LengthM = Math.Round(lnmOpt.Value, 3);
+                            if (hmOpt.HasValue && hmOpt.Value > 0.01) cur.HeightM = Math.Round(hmOpt.Value, 3);
+                            if (beamOpt.HasValue && beamOpt.Value >= 10.0 && beamOpt.Value <= 180.0) cur.BeamAngleDeg = Math.Round(beamOpt.Value, 1);
+                            if (cctOpt.HasValue && cctOpt.Value >= 2000 && cctOpt.Value <= 8000) cur.CctKelvin = cctOpt.Value;
+                            if (criOpt.HasValue && criOpt.Value >= 50 && criOpt.Value <= 100) cur.Cri = criOpt.Value;
+                            string ipStr = GetStr(d, "ip_rating");
+                            if (!string.IsNullOrWhiteSpace(ipStr)) cur.IpRating = ipStr.Trim().ToUpperInvariant();
+                            string mtStr = GetStr(d, "mounting_type");
+                            if (!string.IsNullOrWhiteSpace(mtStr)) cur.MountingType = mtStr.Trim();
+                            string iesStr = GetStr(d, "ies_path");
+                            if (!string.IsNullOrWhiteSpace(iesStr)) cur.IesPath = iesStr.Trim();
+                            if (!cur.Lumens.HasValue && cur.Watt.HasValue && cur.EfficacyLmW.HasValue)
+                                cur.Lumens = Math.Round(cur.Watt.Value * cur.EfficacyLmW.Value, 0);
+                            else if (cur.Lumens.HasValue && cur.Watt.HasValue && cur.Watt.Value > 0.5 && !cur.EfficacyLmW.HasValue)
+                                cur.EfficacyLmW = Math.Round(cur.Lumens.Value / cur.Watt.Value, 1);
                             if (d.ContainsKey("is_emergency")) cur.IsEmergency = GetBool(d, "is_emergency", cur.IsEmergency);
                             string catStr = GetStr(d, "category");
                             if (!string.IsNullOrWhiteSpace(catStr)) cur.Category = catStr.Trim().ToLowerInvariant();
@@ -3331,13 +3586,16 @@ namespace AIEngineer.AutoCAD
                     if (sheet == null || sheet.Rows == null || sheet.Rows.Count == 0)
                         return Err("ملف الإكسيل فارغ أو لا يحتوي على صفوف صالحة.");
 
-                    int idxBlock = 0, idxDesc = 1, idxWatt = -1, idxVa = -1, idxCat = -1;
+                    int idxBlock = 0, idxDesc = 1, idxWatt = -1, idxVa = -1, idxCat = -1, idxLumens = -1, idxIp = -1, idxTag = -1;
                     for (int hi = 0; hi < sheet.Headers.Count; hi++)
                     {
                         string h = (sheet.Headers[hi] ?? "").Trim().ToLowerInvariant();
-                        if (h.Contains("block") || h.Contains("البلوك") || h.Contains("رمز")) idxBlock = hi;
+                        if (h.Contains("block") || h.Contains("البلوك")) idxBlock = hi;
+                        else if (h.Contains("tag") || h.Contains("رمز")) idxTag = hi;
                         else if (h.Contains("desc") || h.Contains("وصف") || h.Contains("المواصفات")) idxDesc = hi;
                         else if (h.Contains("watt") || h.Contains("وات") || h.Contains("واط") || h == "w") idxWatt = hi;
+                        else if (h.Contains("lumen") || h.Contains("لومن") || h.Contains("(lm)")) idxLumens = hi;
+                        else if (h == "ip" || h.Contains("ip ")) idxIp = hi;
                         else if (h.Contains("va")) idxVa = hi;
                         else if (h.Contains("cat") || h.Contains("فئة") || h.Contains("نوع")) idxCat = hi;
                     }
@@ -3362,10 +3620,16 @@ namespace AIEngineer.AutoCAD
                             double parsedNum;
                             if (idxWatt >= 0 && idxWatt < row.Count && double.TryParse((row[idxWatt] ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsedNum) && parsedNum > 0)
                                 cur.Watt = Math.Round(parsedNum, 2);
+                            if (idxLumens >= 0 && idxLumens < row.Count && double.TryParse((row[idxLumens] ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsedNum) && parsedNum > 10)
+                                cur.Lumens = Math.Round(parsedNum, 0);
                             if (idxVa >= 0 && idxVa < row.Count && double.TryParse((row[idxVa] ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsedNum) && parsedNum > 0)
                                 cur.Va = Math.Round(parsedNum, 2);
                             if (idxCat >= 0 && idxCat < row.Count && !string.IsNullOrWhiteSpace(row[idxCat]))
                                 cur.Category = row[idxCat].Trim().ToLowerInvariant();
+                            if (idxIp >= 0 && idxIp < row.Count && !string.IsNullOrWhiteSpace(row[idxIp]))
+                                cur.IpRating = row[idxIp].Trim().ToUpperInvariant();
+                            if (idxTag >= 0 && idxTag < row.Count && !string.IsNullOrWhiteSpace(row[idxTag]))
+                                cur.LegendTag = row[idxTag].Trim();
                             cat[bn] = cur;
                             upsertedCount++;
                         }
@@ -3466,17 +3730,25 @@ namespace AIEngineer.AutoCAD
                 {
                     Title = "قاعدة بيانات مواصفات وقدرات بلوكات المشروع (Project Legend Database)",
                     SheetName = "Project_Legend_DB",
-                    Headers = new List<string> { "م", "اسم البلوك", "الفئة", "القدرة (W)", "القدرة (VA)", "الجهد (V)", "طوارئ", "موروث من", "المصدر", "الوصف الهندسي" }
+                    Headers = new List<string> { "م", "رمز الليجند", "اسم البلوك", "الفئة", "القدرة (W)", "اللّومن (lm)", "الأبعاد (m)", "CCT", "IP", "القدرة (VA)", "الجهد (V)", "طوارئ", "موروث من", "المصدر", "الوصف الهندسي" }
                 };
                 for (int i = 0; i < snapshot.Count; i++)
                 {
                     ProjectLegendSpecItem s = snapshot[i];
+                    string dimTxt = (s.WidthM.HasValue && s.LengthM.HasValue)
+                        ? (s.LengthM.Value.ToString("0.00", CultureInfo.InvariantCulture) + "x" + s.WidthM.Value.ToString("0.00", CultureInfo.InvariantCulture))
+                        : "";
                     xl.Rows.Add(new List<string>
                     {
                         (i + 1).ToString(CultureInfo.InvariantCulture),
+                        s.LegendTag ?? "",
                         s.BlockName,
                         s.Category,
                         s.Watt.HasValue ? s.Watt.Value.ToString("0.##", CultureInfo.InvariantCulture) : "",
+                        s.Lumens.HasValue ? s.Lumens.Value.ToString("0", CultureInfo.InvariantCulture) : "",
+                        dimTxt,
+                        s.CctKelvin.HasValue ? (s.CctKelvin.Value.ToString(CultureInfo.InvariantCulture) + "K") : "",
+                        s.IpRating ?? "",
                         s.Va.HasValue ? s.Va.Value.ToString("0.##", CultureInfo.InvariantCulture) : "",
                         s.VoltageV.HasValue ? s.VoltageV.Value.ToString("0.#", CultureInfo.InvariantCulture) : "",
                         s.IsEmergency ? "نعم (Emergency)" : "لا",
@@ -3487,7 +3759,7 @@ namespace AIEngineer.AutoCAD
                 }
                 xl.FooterRow = new List<string>
                 {
-                    "الإجمالي", snapshot.Count.ToString(CultureInfo.InvariantCulture) + " بلوك", "", "", "", "", "", "", "", ""
+                    "الإجمالي", "", snapshot.Count.ToString(CultureInfo.InvariantCulture) + " بلوك", "", "", "", "", "", "", "", "", "", "", "", ""
                 };
                 string reqXl = GetStr(args, "excel_path") ?? ExcelTableInterop.ResolveDefaultExportPath(doc, "project_legend_db", ".xlsx");
                 excelOutPath = ExcelTableInterop.WriteSpreadsheet(reqXl, xl);
@@ -3575,6 +3847,351 @@ namespace AIEngineer.AutoCAD
                 }
                 SaveProjectDatabaseToDiskLocked(doc, doc.Database);
             }
+        }
+
+        private static void InheritMissingSpecsFromPrevious(ProjectLegendSpecItem parsed, ProjectLegendSpecItem prev)
+        {
+            if (parsed == null || prev == null) return;
+            if (!parsed.Watt.HasValue && prev.Watt.HasValue)
+            {
+                parsed.Watt = prev.Watt;
+                parsed.InheritedFrom = prev.BlockName;
+            }
+            if (!parsed.Va.HasValue && prev.Va.HasValue)
+            {
+                parsed.Va = prev.Va;
+                if (string.IsNullOrEmpty(parsed.InheritedFrom)) parsed.InheritedFrom = prev.BlockName;
+            }
+            if (!parsed.VoltageV.HasValue && prev.VoltageV.HasValue)
+                parsed.VoltageV = prev.VoltageV;
+            if (!parsed.Lumens.HasValue && prev.Lumens.HasValue)
+                parsed.Lumens = prev.Lumens;
+            if (!parsed.EfficacyLmW.HasValue && prev.EfficacyLmW.HasValue)
+                parsed.EfficacyLmW = prev.EfficacyLmW;
+            if (!parsed.WidthM.HasValue && prev.WidthM.HasValue)
+                parsed.WidthM = prev.WidthM;
+            if (!parsed.LengthM.HasValue && prev.LengthM.HasValue)
+                parsed.LengthM = prev.LengthM;
+            if (!parsed.BeamAngleDeg.HasValue && prev.BeamAngleDeg.HasValue)
+                parsed.BeamAngleDeg = prev.BeamAngleDeg;
+            if (!parsed.CctKelvin.HasValue && prev.CctKelvin.HasValue)
+                parsed.CctKelvin = prev.CctKelvin;
+            if (string.IsNullOrEmpty(parsed.IpRating) && !string.IsNullOrEmpty(prev.IpRating))
+                parsed.IpRating = prev.IpRating;
+            if (string.IsNullOrEmpty(parsed.MountingType) && !string.IsNullOrEmpty(prev.MountingType))
+                parsed.MountingType = prev.MountingType;
+            if (parsed.Category == "lighting" && !string.IsNullOrEmpty(prev.Category))
+                parsed.Category = prev.Category;
+        }
+
+        private static void MeasureBlockDefDimensionsM(
+            Transaction tr,
+            BlockTable bt,
+            string blockName,
+            double unitsPerM,
+            out double? widthM,
+            out double? lengthM)
+        {
+            widthM = null;
+            lengthM = null;
+            if (tr == null || bt == null || string.IsNullOrWhiteSpace(blockName) || unitsPerM <= 1e-9) return;
+            if (!bt.Has(blockName)) return;
+            try
+            {
+                BlockTableRecord btr = tr.GetObject(bt[blockName], OpenMode.ForRead) as BlockTableRecord;
+                if (btr == null) return;
+                bool hasEx = false;
+                Extents3d ex = new Extents3d();
+                foreach (ObjectId oid in btr)
+                {
+                    if (oid.IsErased) continue;
+                    Entity ent = tr.GetObject(oid, OpenMode.ForRead) as Entity;
+                    if (ent == null || ent.IsErased) continue;
+                    try
+                    {
+                        Extents3d sub = ent.GeometricExtents;
+                        if (!IsFiniteBounds(sub)) continue;
+                        if (!hasEx) { ex = sub; hasEx = true; }
+                        else ex.AddExtents(sub);
+                    }
+                    catch (System.Exception __exMeas) { CadDiagnosticLog.Warn("CadProjectLegendDb.MeasureEnt", __exMeas); }
+                }
+                if (!hasEx) return;
+                double dxM = Math.Abs(ex.MaxPoint.X - ex.MinPoint.X) / unitsPerM;
+                double dyM = Math.Abs(ex.MaxPoint.Y - ex.MinPoint.Y) / unitsPerM;
+                double maxDim = Math.Max(dxM, dyM);
+                double minDim = Math.Min(dxM, dyM);
+                if (maxDim >= 0.05 && maxDim <= 2.50)
+                {
+                    lengthM = Math.Round(maxDim, 3);
+                    widthM = Math.Round(Math.Max(0.05, minDim), 3);
+                }
+            }
+            catch (System.Exception ex)
+            {
+                CadDiagnosticLog.Warn("CadProjectLegendDb.MeasureBlockDef", ex);
+            }
+        }
+
+        internal static bool TryResolveLegendLuminaire(
+            Document doc,
+            Database db,
+            Transaction tr,
+            BlockTable bt,
+            double unitsPerM,
+            string queryOrBlock,
+            string explicitLegendTag,
+            bool checkSelectedLegendBlock,
+            out ProjectLegendSpecItem resolvedSpec,
+            out string matchedBy)
+        {
+            resolvedSpec = null;
+            matchedBy = "";
+            if (doc == null || db == null) return false;
+            IntPtr dbPtr = db.UnmanagedObject;
+            if (dbPtr == IntPtr.Zero) return false;
+
+            string selBlockCandidate = null;
+            if (checkSelectedLegendBlock)
+            {
+                List<string> selHandles = GetSelectedHandleStrings(doc);
+                if (selHandles != null && selHandles.Count > 0 && tr != null)
+                {
+                    for (int si = 0; si < selHandles.Count; si++)
+                    {
+                        long hv;
+                        if (!long.TryParse(selHandles[si], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out hv)) continue;
+                        ObjectId oid;
+                        if (!db.TryGetObjectId(new Handle(hv), out oid) || oid.IsNull || oid.IsErased) continue;
+                        BlockReference br = tr.GetObject(oid, OpenMode.ForRead) as BlockReference;
+                        if (br == null) continue;
+                        string bn = ResolveBlockName(tr, br);
+                        if (!string.IsNullOrWhiteSpace(bn) && !IsAnonymousBlockName(bn) && !IsSystemBlockName(bn) && !IsLegendContainerBlockName(bn))
+                        {
+                            selBlockCandidate = bn;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            List<string> probes = new List<string>();
+            if (!string.IsNullOrWhiteSpace(explicitLegendTag)) probes.Add(explicitLegendTag.Trim());
+            if (!string.IsNullOrWhiteSpace(queryOrBlock) && !queryOrBlock.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase))
+                probes.Add(queryOrBlock.Trim());
+            if (!string.IsNullOrWhiteSpace(selBlockCandidate)) probes.Add(selBlockCandidate.Trim());
+
+            if (probes.Count == 0) return false;
+
+            lock (s_lastCoordLock)
+            {
+                EnsureProjectLegendDbLoadedLocked(doc, db);
+                Dictionary<string, ProjectLegendSpecItem> catPre;
+                if (!s_legendCatalogByDb.TryGetValue(dbPtr, out catPre) || catPre == null || catPre.Count == 0)
+                {
+                    // Release lock briefly for EnsureAutoDrawingLegendExtracted if empty
+                }
+            }
+            EnsureAutoDrawingLegendExtracted(doc, probes);
+
+            lock (s_lastCoordLock)
+            {
+                EnsureProjectLegendDbLoadedLocked(doc, db);
+                Dictionary<string, ProjectLegendSpecItem> cat;
+                if (s_legendCatalogByDb.TryGetValue(dbPtr, out cat) && cat != null && cat.Count > 0)
+                {
+                    // Priority 1: Exact or normalized BlockName match
+                    for (int pi = 0; pi < probes.Count; pi++)
+                    {
+                        string q = probes[pi];
+                        ProjectLegendSpecItem hit;
+                        if (cat.TryGetValue(q, out hit) && hit != null)
+                        {
+                            resolvedSpec = CloneLegendSpec(hit);
+                            matchedBy = "legend_block_name";
+                            break;
+                        }
+                        string qNorm = Regex.Replace(q.ToUpperInvariant(), @"[\s_\-]+", "");
+                        foreach (KeyValuePair<string, ProjectLegendSpecItem> kv in cat)
+                        {
+                            if (kv.Value == null) continue;
+                            string kNorm = Regex.Replace(kv.Key.ToUpperInvariant(), @"[\s_\-]+", "");
+                            if (kNorm == qNorm)
+                            {
+                                resolvedSpec = CloneLegendSpec(kv.Value);
+                                matchedBy = "legend_block_norm";
+                                break;
+                            }
+                        }
+                        if (resolvedSpec != null) break;
+                    }
+
+                    // Priority 2: Exact LegendTag match (e.g. "F1", "A", "L2")
+                    if (resolvedSpec == null)
+                    {
+                        for (int pi = 0; pi < probes.Count; pi++)
+                        {
+                            string q = probes[pi];
+                            string qNorm = Regex.Replace(q.ToUpperInvariant(), @"[\s_\-]+", "");
+                            foreach (KeyValuePair<string, ProjectLegendSpecItem> kv in cat)
+                            {
+                                if (kv.Value == null || string.IsNullOrWhiteSpace(kv.Value.LegendTag)) continue;
+                                string tNorm = Regex.Replace(kv.Value.LegendTag.ToUpperInvariant(), @"[\s_\-]+", "");
+                                if (string.Equals(kv.Value.LegendTag.Trim(), q, StringComparison.OrdinalIgnoreCase) || tNorm == qNorm)
+                                {
+                                    resolvedSpec = CloneLegendSpec(kv.Value);
+                                    matchedBy = "legend_tag";
+                                    break;
+                                }
+                            }
+                            if (resolvedSpec != null) break;
+                        }
+                    }
+
+                    // Priority 3: Description / Block substring match for lighting items
+                    if (resolvedSpec == null)
+                    {
+                        for (int pi = 0; pi < probes.Count; pi++)
+                        {
+                            string qUp = probes[pi].ToUpperInvariant();
+                            if (qUp.Length < 2) continue;
+                            foreach (KeyValuePair<string, ProjectLegendSpecItem> kv in cat)
+                            {
+                                ProjectLegendSpecItem item = kv.Value;
+                                if (item == null || !string.Equals(item.Category, "lighting", StringComparison.OrdinalIgnoreCase)) continue;
+                                string hay = ((item.BlockName ?? "") + " " + (item.LegendTag ?? "") + " " + (item.Description ?? "")).ToUpperInvariant();
+                                if (hay.Contains(qUp))
+                                {
+                                    resolvedSpec = CloneLegendSpec(item);
+                                    matchedBy = "legend_description";
+                                    break;
+                                }
+                            }
+                            if (resolvedSpec != null) break;
+                        }
+                    }
+                }
+            }
+
+            if (resolvedSpec == null && !string.IsNullOrWhiteSpace(selBlockCandidate))
+            {
+                resolvedSpec = ParseSpecFromLegendDescription(selBlockCandidate, selBlockCandidate, "selected_block");
+                matchedBy = "selected_block_geometry";
+            }
+
+            if (resolvedSpec != null && (!resolvedSpec.WidthM.HasValue || !resolvedSpec.LengthM.HasValue))
+            {
+                double? mw, ml;
+                MeasureBlockDefDimensionsM(tr, bt, resolvedSpec.BlockName, unitsPerM, out mw, out ml);
+                if (mw.HasValue && ml.HasValue)
+                {
+                    if (!resolvedSpec.WidthM.HasValue) resolvedSpec.WidthM = mw.Value;
+                    if (!resolvedSpec.LengthM.HasValue) resolvedSpec.LengthM = ml.Value;
+                }
+            }
+            return resolvedSpec != null;
+        }
+
+        internal static bool TryAutoPickLegendLuminaireForSpace(
+            Document doc,
+            Database db,
+            Transaction tr,
+            BlockTable bt,
+            double unitsPerM,
+            string spaceCategory,
+            double targetLux,
+            out ProjectLegendSpecItem picked)
+        {
+            picked = null;
+            if (doc == null || db == null || db.UnmanagedObject == IntPtr.Zero) return false;
+            IntPtr dbPtr = db.UnmanagedObject;
+
+            EnsureAutoDrawingLegendExtracted(doc, null);
+
+            string spLow = (spaceCategory ?? "").ToLowerInvariant();
+            bool wantWet = spLow.Contains("restroom") || spLow.Contains("wc") || spLow.Contains("bath") ||
+                           spLow.Contains("parking") || spLow.Contains("workshop") || spLow.Contains("elec");
+            bool wantHighbay = spLow.Contains("warehouse") || spLow.Contains("storage");
+            bool wantPanel = spLow.Contains("office") || spLow.Contains("hospital") || spLow.Contains("medical") ||
+                             spLow.Contains("clinic") || spLow.Contains("class") || spLow.Contains("lab") ||
+                             spLow.Contains("meeting") || spLow.Contains("kitchen") || spLow.Contains("library") ||
+                             spLow.Contains("school") || targetLux >= 300.0;
+            bool wantDownlight = !wantWet && !wantHighbay && !wantPanel;
+
+            int bestScore = int.MinValue;
+            lock (s_lastCoordLock)
+            {
+                EnsureProjectLegendDbLoadedLocked(doc, db);
+                Dictionary<string, ProjectLegendSpecItem> cat;
+                if (!s_legendCatalogByDb.TryGetValue(dbPtr, out cat) || cat == null || cat.Count == 0)
+                    return false;
+
+                foreach (ProjectLegendSpecItem item in cat.Values)
+                {
+                    if (item == null || !string.Equals(item.Category, "lighting", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (item.IsEmergency) continue;
+                    bool hasEnergy = (item.Watt.HasValue && item.Watt.Value > 0.5) || (item.Lumens.HasValue && item.Lumens.Value > 50.0);
+                    if (!hasEnergy) continue;
+
+                    string up = ((item.BlockName ?? "") + " " + (item.Description ?? "") + " " + (item.IpRating ?? "") + " " + (item.MountingType ?? "")).ToUpperInvariant();
+                    if (up.Contains("STREET") || up.Contains("POLE") || up.Contains("BOLLARD") || up.Contains("FLOOD")) continue;
+
+                    double wVal = item.Watt ?? (item.Lumens.HasValue ? item.Lumens.Value / 100.0 : 18.0);
+                    int score = 0;
+
+                    if (wantWet)
+                    {
+                        if (up.Contains("IP44") || up.Contains("IP54") || up.Contains("IP65") || up.Contains("WATERPROOF") || up.Contains("WEATHERPROOF")) score += 45;
+                        if (spLow.Contains("restroom") && (up.Contains("SPOT") || up.Contains("DOWNLIGHT") || wVal <= 24.0)) score += 20;
+                        if ((spLow.Contains("parking") || spLow.Contains("workshop") || spLow.Contains("elec")) && (up.Contains("BATTEN") || up.Contains("LINEAR") || wVal >= 24.0)) score += 20;
+                    }
+                    else if (wantHighbay)
+                    {
+                        if (up.Contains("HIGHBAY") || up.Contains("HIGH BAY")) score += 55;
+                        if (wVal >= 60.0) score += 25;
+                    }
+                    else if (wantPanel)
+                    {
+                        if (up.Contains("PANEL") || up.Contains("60X60") || up.Contains("600X600") || up.Contains("120X30") || up.Contains("LINEAR") || up.Contains("TROFFER")) score += 40;
+                        if (up.Contains("UGR") || up.Contains("CLEANROOM")) score += 20;
+                        if (wVal >= 24.0 && wVal <= 65.0) score += 20;
+                        if (up.Contains("IP44") && !spLow.Contains("hospital")) score -= 10;
+                    }
+                    else if (wantDownlight)
+                    {
+                        if (up.Contains("DOWNLIGHT") || up.Contains("SPOT") || up.Contains("DL_")) score += 40;
+                        if (wVal >= 7.0 && wVal <= 28.0) score += 25;
+                        if (up.Contains("PANEL") && wVal >= 36.0) score -= 5;
+                    }
+
+                    if (item.Lumens.HasValue && item.Lumens.Value > 50.0) score += 10;
+                    if (bt != null && bt.Has(item.BlockName)) score += 15;
+                    if (string.Equals(item.Source, "user_verified", StringComparison.OrdinalIgnoreCase)) score += 10;
+
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        picked = CloneLegendSpec(item);
+                    }
+                }
+            }
+
+            if (picked != null && bestScore >= 25)
+            {
+                if (!picked.WidthM.HasValue || !picked.LengthM.HasValue)
+                {
+                    double? mw, ml;
+                    MeasureBlockDefDimensionsM(tr, bt, picked.BlockName, unitsPerM, out mw, out ml);
+                    if (mw.HasValue && ml.HasValue)
+                    {
+                        if (!picked.WidthM.HasValue) picked.WidthM = mw.Value;
+                        if (!picked.LengthM.HasValue) picked.LengthM = ml.Value;
+                    }
+                }
+                return true;
+            }
+            picked = null;
+            return false;
         }
     }
 }

@@ -101,7 +101,7 @@ def test_switchgear_catalog_has_provenance_and_ci_exists() -> None:
 
 
 def test_no_empty_catch_blocks_in_direct_plugins() -> None:
-    empty_catch = re.compile(r"catch\s*\{\s*\}")
+    empty_catch = re.compile(r"catch\s*(?:\([^)]*\))?\s*\{\s*\}")
     for folder in (ACAD_DIR, REVIT_DIR):
         for cs in folder.glob("*.cs"):
             if cs.name == "SimpleJson.cs":

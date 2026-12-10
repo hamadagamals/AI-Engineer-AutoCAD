@@ -17,11 +17,13 @@ namespace AIEngineer.AutoCAD
         private const string ShopTrayLayer = "_AI_SHOP_TRAY";
         private const string ShopFittingLayer = "_AI_SHOP_FITTINGS";
         private const string ShopBoxLayer = "_AI_SHOP_BOXES";
+        private const string ShopDevLayer = "_AI_SHOP_DEVICES";
         private const string ShopTagLayer = "_AI_SHOP_TAGS";
         private const string ShopBoqLayer = "_AI_BOQ_TABLE";
 
         private const string ShopRouteRegApp = "AIENG_SHOP_ROUTE";
         private const string ShopBoxRegApp = "AIENG_SHOP_BOX";
+        private const string ShopDevRegApp = "AIENG_SHOP_DEV";
         private const string ShopFittingRegApp = "AIENG_SHOP_FITTING";
         private const string ShopTagRegApp = "AIENG_SHOP_TAG";
         private const string ShopDictName = "AIENG_SHOP_BOQ_V1";
@@ -63,15 +65,20 @@ namespace AIEngineer.AutoCAD
             public string RouteId = "";
             public string PanelName = "DB-1";
             public string CircuitName = "L1";
+            public string WorkMode = "conduit"; // conduit | wires | cable
             public string CarrierKind = "conduit"; // conduit | tray | ladder | trunking | direct_cable
             public string ConduitType = "EMT";
             public double ConduitDiameterMm = 20.0;
+            public double FlexibleDropLengthM = 0.0;
+            public double FlexibleDiameterMm = 20.0;
+            public double AutoPullBoxMaxRunM = 25.0;
+            public double AutoPullBoxMaxBendDeg = 270.0;
             public double TrayWidthMm = 150.0;
             public double TrayHeightMm = 50.0;
             public double StandardStickLengthM = 3.0;
             public double ClampSpacingM = 1.2;
             public double ElbowRadiusM = 0.18;
-            public string ConductorMode = "wires"; // wires | cable
+            public string ConductorMode = "wires"; // wires | cable | empty
             public List<ShopWireSpec> Wires = new List<ShopWireSpec>();
             public string CableType = "Cu/XLPE/PVC";
             public string CableCores = "4C";
@@ -84,6 +91,12 @@ namespace AIEngineer.AutoCAD
             public double BoxHeightM = 3.00;
             public double SlackPerTerminationM = 0.35;
             public bool ReuseCutOffcuts = true;
+            public string CrossingMode = "active_cuts_existing"; // active_cuts_existing | existing_cuts_active | jumper_arc | none
+            public double CrossingGapM = 0.18;
+            public double SlabHeightM = 3.60;
+            public double MountElevationM = 3.00;
+            public string ThreadedRodSize = "M10"; // M8 | M10
+            public bool IncludeSupportHardwareInBoq = true;
 
             public static ShopRouteConfig CreateDefault()
             {
@@ -123,6 +136,8 @@ namespace AIEngineer.AutoCAD
 
             public string FormatConductorSummary()
             {
+                if (string.Equals(ConductorMode, "empty", StringComparison.OrdinalIgnoreCase))
+                    return "مواسير فقط (بدون أسلاك بعد)";
                 if (string.Equals(ConductorMode, "cable", StringComparison.OrdinalIgnoreCase))
                 {
                     return string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}mm2 {2}",
@@ -193,6 +208,8 @@ namespace AIEngineer.AutoCAD
             public double TotalHorizontalM;
             public double TotalVerticalDropM;
             public double TotalConductorRunM;
+            public double FlexibleConduitM;
+            public int FlexibleAdapters;
             public int TotalSticksRaw;
             public int TotalSticksWithOffcutReuse;
             public double WastePercentWithReuse;
@@ -201,11 +218,66 @@ namespace AIEngineer.AutoCAD
             public int TotalElbows;
             public int TotalBoxAdapters;
             public int TotalClamps;
+            public double TotalBendAngleDeg;
+            public bool PullBoxRecommended;
+            public string PullBoxRecommendationNote = "";
+            public double ConduitFillPercent;
+            public double ConduitFillMaxPercent = 40.0;
+            public bool ConduitFillCompliant = true;
+            public string ConduitFillNote = "";
+            public string BankId = "";
+            public int BankLaneIndex = 0;
+            public int BankTotalLanes = 1;
+            public double BankSpacingM = 0.08;
+            public List<double[]> VisualBreakIntervalsM = new List<double[]>();
+            public List<string> CrossingArcHandles = new List<string>();
+            public int CrossingsResolvedCount;
+            public int HangerStationsCount;
+            public int ThreadedRodPiecesCount;
+            public double ThreadedRodTotalM;
+            public int FischerAnchorsCount;
+            public double UnistrutChannelTotalM;
+            public int NutsAndWashersSetsCount;
+            public double VerticalTrayRunM;
+        }
+
+        internal sealed class ShopTrayFittingRecord
+        {
+            public string FittingId = "";
+            public string FittingKind = "tee_equal"; // tee_equal, tee_reducing, cross_equal, cross_reducing, elbow_90, elbow_45, reducer, vertical_drop_90, vertical_rise_90
+            public string CarrierKind = "tray";      // tray, ladder, trunking
+            public double MainWidthMm = 300.0;
+            public double BranchWidthMm = 150.0;
+            public double HeightMm = 50.0;
+            public double ElevationDeltaM = 0.0;
+            public double X;
+            public double Y;
+            public double AngleRad;
+            public string LabelAr = "";
+            public List<string> EntityHandles = new List<string>();
+        }
+
+        internal sealed class ShopDeviceRecord
+        {
+            public string DeviceId = "";
+            public string DeviceKind = "socket_16a"; // socket_16a, socket_double, socket_ac_20a, switch_1g, switch_2g, switch_2way, luminaire, pull_box, back_box, flex_whip
+            public string LabelAr = "بريزة 16A + علبة حائط";
+            public string LegendTag = "";
+            public string SpecSummary = "";
+            public string PanelName = "DB-1";
+            public string CircuitName = "";
+            public double X;
+            public double Y;
+            public double FlexibleDropM;
+            public string BlockHandle = "";
+            public int Count = 1;
         }
 
         internal sealed class ShopDynamicNetworkState
         {
             public List<ShopRouteRecord> Routes = new List<ShopRouteRecord>();
+            public List<ShopDeviceRecord> Devices = new List<ShopDeviceRecord>();
+            public List<ShopTrayFittingRecord> TrayFittings = new List<ShopTrayFittingRecord>();
         }
 
         private static readonly Dictionary<IntPtr, ShopDynamicNetworkState> s_shopStateByDb = new Dictionary<IntPtr, ShopDynamicNetworkState>();
@@ -297,7 +369,10 @@ namespace AIEngineer.AutoCAD
                     tvs.Add(new TypedValue((int)DxfCode.Text, json.Substring(i, len)));
                 }
                 if (tvs.Count == 0) tvs.Add(new TypedValue((int)DxfCode.Text, "{}"));
-                xrec.Data = new ResultBuffer(tvs.ToArray());
+                using (ResultBuffer rb = new ResultBuffer(tvs.ToArray()))
+                {
+                    xrec.Data = rb;
+                }
             }
             catch (Exception ex)
             {
@@ -310,7 +385,54 @@ namespace AIEngineer.AutoCAD
             List<object> routesOut = new List<object>();
             for (int i = 0; i < state.Routes.Count; i++)
                 routesOut.Add(ShopRouteToDict(state.Routes[i]));
-            return new Dictionary<string, object> { { "routes", routesOut } };
+            List<object> devicesOut = new List<object>();
+            for (int i = 0; i < state.Devices.Count; i++)
+            {
+                ShopDeviceRecord dev = state.Devices[i];
+                if (dev == null) continue;
+                devicesOut.Add(new Dictionary<string, object>
+                {
+                    { "device_id", dev.DeviceId },
+                    { "device_kind", dev.DeviceKind },
+                    { "label_ar", dev.LabelAr },
+                    { "legend_tag", dev.LegendTag },
+                    { "spec_summary", dev.SpecSummary },
+                    { "panel_name", dev.PanelName },
+                    { "circuit_name", dev.CircuitName },
+                    { "x", Math.Round(dev.X, 4) },
+                    { "y", Math.Round(dev.Y, 4) },
+                    { "flexible_drop_m", Math.Round(dev.FlexibleDropM, 3) },
+                    { "block_handle", dev.BlockHandle },
+                    { "count", Math.Max(1, dev.Count) }
+                });
+            }
+            List<object> trayFittingsOut = new List<object>();
+            for (int i = 0; i < state.TrayFittings.Count; i++)
+            {
+                ShopTrayFittingRecord tf = state.TrayFittings[i];
+                if (tf == null) continue;
+                trayFittingsOut.Add(new Dictionary<string, object>
+                {
+                    { "fitting_id", tf.FittingId },
+                    { "fitting_kind", tf.FittingKind },
+                    { "carrier_kind", tf.CarrierKind },
+                    { "main_width_mm", tf.MainWidthMm },
+                    { "branch_width_mm", tf.BranchWidthMm },
+                    { "height_mm", tf.HeightMm },
+                    { "elevation_delta_m", Math.Round(tf.ElevationDeltaM, 3) },
+                    { "x", Math.Round(tf.X, 4) },
+                    { "y", Math.Round(tf.Y, 4) },
+                    { "angle_rad", Math.Round(tf.AngleRad, 5) },
+                    { "label_ar", tf.LabelAr },
+                    { "entity_handles", tf.EntityHandles.ToArray() }
+                });
+            }
+            return new Dictionary<string, object>
+            {
+                { "routes", routesOut },
+                { "devices", devicesOut },
+                { "tray_fittings", trayFittingsOut }
+            };
         }
 
         private static ShopDynamicNetworkState DeserializeShopState(Dictionary<string, object> root)
@@ -321,6 +443,47 @@ namespace AIEngineer.AutoCAD
             {
                 Dictionary<string, object> rd = arr[i] as Dictionary<string, object>;
                 if (rd != null) state.Routes.Add(DictToShopRoute(rd));
+            }
+            List<object> dArr = AsListObj(root != null && root.ContainsKey("devices") ? root["devices"] : null);
+            for (int i = 0; i < dArr.Count; i++)
+            {
+                Dictionary<string, object> dd = dArr[i] as Dictionary<string, object>;
+                if (dd == null) continue;
+                ShopDeviceRecord dev = new ShopDeviceRecord();
+                dev.DeviceId = GetStr(dd, "device_id") ?? Guid.NewGuid().ToString("N").Substring(0, 6);
+                dev.DeviceKind = GetStr(dd, "device_kind") ?? "socket_16a";
+                dev.LabelAr = GetStr(dd, "label_ar") ?? DefaultDeviceLabelAr(dev.DeviceKind);
+                dev.LegendTag = GetStr(dd, "legend_tag") ?? "";
+                dev.SpecSummary = GetStr(dd, "spec_summary") ?? "";
+                dev.PanelName = GetStr(dd, "panel_name") ?? "DB-1";
+                dev.CircuitName = GetStr(dd, "circuit_name") ?? "";
+                dev.X = GetDouble(dd, "x", 0.0);
+                dev.Y = GetDouble(dd, "y", 0.0);
+                dev.FlexibleDropM = Math.Max(0.0, GetDouble(dd, "flexible_drop_m", 0.0));
+                dev.BlockHandle = GetStr(dd, "block_handle") ?? "";
+                dev.Count = Math.Max(1, GetInt(dd, "count", 1));
+                state.Devices.Add(dev);
+            }
+            List<object> tfArr = AsListObj(root != null && root.ContainsKey("tray_fittings") ? root["tray_fittings"] : null);
+            for (int i = 0; i < tfArr.Count; i++)
+            {
+                Dictionary<string, object> fd = tfArr[i] as Dictionary<string, object>;
+                if (fd == null) continue;
+                ShopTrayFittingRecord tf = new ShopTrayFittingRecord();
+                tf.FittingId = GetStr(fd, "fitting_id") ?? Guid.NewGuid().ToString("N").Substring(0, 6);
+                tf.FittingKind = GetStr(fd, "fitting_kind") ?? "tee_equal";
+                tf.CarrierKind = GetStr(fd, "carrier_kind") ?? "tray";
+                tf.MainWidthMm = GetDouble(fd, "main_width_mm", 300.0);
+                tf.BranchWidthMm = GetDouble(fd, "branch_width_mm", 150.0);
+                tf.HeightMm = GetDouble(fd, "height_mm", 50.0);
+                tf.ElevationDeltaM = GetDouble(fd, "elevation_delta_m", 0.0);
+                tf.X = GetDouble(fd, "x", 0.0);
+                tf.Y = GetDouble(fd, "y", 0.0);
+                tf.AngleRad = GetDouble(fd, "angle_rad", 0.0);
+                tf.LabelAr = GetStr(fd, "label_ar") ?? FormatTrayFittingLabelAr(tf);
+                foreach (object h in AsListObj(fd.ContainsKey("entity_handles") ? fd["entity_handles"] : null))
+                    if (h != null) tf.EntityHandles.Add(h.ToString());
+                state.TrayFittings.Add(tf);
             }
             return state;
         }
@@ -356,9 +519,14 @@ namespace AIEngineer.AutoCAD
                 { "route_id", cfg.RouteId },
                 { "panel_name", cfg.PanelName },
                 { "circuit_name", cfg.CircuitName },
+                { "work_mode", cfg.WorkMode },
                 { "carrier_kind", cfg.CarrierKind },
                 { "conduit_type", cfg.ConduitType },
                 { "conduit_diameter_mm", cfg.ConduitDiameterMm },
+                { "flexible_drop_m", cfg.FlexibleDropLengthM },
+                { "flexible_diameter_mm", cfg.FlexibleDiameterMm },
+                { "auto_pull_box_max_run_m", cfg.AutoPullBoxMaxRunM },
+                { "auto_pull_box_max_bend_deg", cfg.AutoPullBoxMaxBendDeg },
                 { "tray_width_mm", cfg.TrayWidthMm },
                 { "tray_height_mm", cfg.TrayHeightMm },
                 { "standard_stick_m", cfg.StandardStickLengthM },
@@ -376,7 +544,13 @@ namespace AIEngineer.AutoCAD
                 { "fixture_height_m", cfg.FixtureHeightM },
                 { "box_height_m", cfg.BoxHeightM },
                 { "slack_m", cfg.SlackPerTerminationM },
-                { "reuse_offcuts", cfg.ReuseCutOffcuts }
+                { "reuse_offcuts", cfg.ReuseCutOffcuts },
+                { "crossing_mode", cfg.CrossingMode },
+                { "crossing_gap_m", cfg.CrossingGapM },
+                { "slab_height_m", cfg.SlabHeightM },
+                { "mount_elevation_m", cfg.MountElevationM },
+                { "threaded_rod_size", cfg.ThreadedRodSize },
+                { "include_support_hardware", cfg.IncludeSupportHardwareInBoq }
             };
         }
 
@@ -387,9 +561,14 @@ namespace AIEngineer.AutoCAD
             cfg.RouteId = GetStr(d, "route_id") ?? "";
             cfg.PanelName = GetStr(d, "panel_name") ?? cfg.PanelName;
             cfg.CircuitName = GetStr(d, "circuit_name") ?? cfg.CircuitName;
+            cfg.WorkMode = GetStr(d, "work_mode") ?? cfg.WorkMode;
             cfg.CarrierKind = GetStr(d, "carrier_kind") ?? cfg.CarrierKind;
             cfg.ConduitType = GetStr(d, "conduit_type") ?? cfg.ConduitType;
             cfg.ConduitDiameterMm = Math.Max(10.0, GetDouble(d, "conduit_diameter_mm", cfg.ConduitDiameterMm));
+            cfg.FlexibleDropLengthM = Math.Max(0.0, GetDouble(d, "flexible_drop_m", cfg.FlexibleDropLengthM));
+            cfg.FlexibleDiameterMm = Math.Max(10.0, GetDouble(d, "flexible_diameter_mm", cfg.FlexibleDiameterMm));
+            cfg.AutoPullBoxMaxRunM = Math.Max(5.0, GetDouble(d, "auto_pull_box_max_run_m", cfg.AutoPullBoxMaxRunM));
+            cfg.AutoPullBoxMaxBendDeg = Math.Max(90.0, GetDouble(d, "auto_pull_box_max_bend_deg", cfg.AutoPullBoxMaxBendDeg));
             cfg.TrayWidthMm = Math.Max(25.0, GetDouble(d, "tray_width_mm", cfg.TrayWidthMm));
             cfg.TrayHeightMm = Math.Max(25.0, GetDouble(d, "tray_height_mm", cfg.TrayHeightMm));
             cfg.StandardStickLengthM = Math.Max(0.5, GetDouble(d, "standard_stick_m", cfg.StandardStickLengthM));
@@ -407,6 +586,17 @@ namespace AIEngineer.AutoCAD
             cfg.BoxHeightM = Math.Max(0.5, GetDouble(d, "box_height_m", cfg.BoxHeightM));
             cfg.SlackPerTerminationM = Math.Max(0.0, GetDouble(d, "slack_m", cfg.SlackPerTerminationM));
             cfg.ReuseCutOffcuts = GetBool(d, "reuse_offcuts", cfg.ReuseCutOffcuts);
+            cfg.CrossingMode = GetStr(d, "crossing_mode") ?? cfg.CrossingMode;
+            cfg.CrossingGapM = Math.Max(0.05, Math.Min(0.60, GetDouble(d, "crossing_gap_m", cfg.CrossingGapM)));
+            cfg.SlabHeightM = Math.Max(2.2, GetDouble(d, "slab_height_m", cfg.SlabHeightM));
+            cfg.MountElevationM = Math.Max(0.5, GetDouble(d, "mount_elevation_m", cfg.MountElevationM));
+            cfg.ThreadedRodSize = GetStr(d, "threaded_rod_size") ?? cfg.ThreadedRodSize;
+            cfg.IncludeSupportHardwareInBoq = GetBool(d, "include_support_hardware", cfg.IncludeSupportHardwareInBoq);
+
+            if (string.Equals(cfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase))
+            {
+                cfg.Wires.Clear();
+            }
 
             if (d.ContainsKey("wires"))
             {
@@ -484,6 +674,16 @@ namespace AIEngineer.AutoCAD
                 });
             }
 
+            List<object> vBreaksOut = new List<object>();
+            if (r.VisualBreakIntervalsM != null)
+            {
+                for (int i = 0; i < r.VisualBreakIntervalsM.Count; i++)
+                {
+                    double[] iv = r.VisualBreakIntervalsM[i];
+                    if (iv != null && iv.Length >= 2)
+                        vBreaksOut.Add(new double[] { Math.Round(iv[0], 3), Math.Round(iv[1], 3) });
+                }
+            }
             return new Dictionary<string, object>
             {
                 { "route_id", r.RouteId },
@@ -498,6 +698,8 @@ namespace AIEngineer.AutoCAD
                 { "total_horizontal_m", Math.Round(r.TotalHorizontalM, 3) },
                 { "total_vertical_drop_m", Math.Round(r.TotalVerticalDropM, 3) },
                 { "total_conductor_run_m", Math.Round(r.TotalConductorRunM, 3) },
+                { "flexible_conduit_m", Math.Round(r.FlexibleConduitM, 3) },
+                { "flexible_adapters", r.FlexibleAdapters },
                 { "total_sticks_raw", r.TotalSticksRaw },
                 { "total_sticks_with_reuse", r.TotalSticksWithOffcutReuse },
                 { "waste_percent_with_reuse", Math.Round(r.WastePercentWithReuse, 1) },
@@ -505,7 +707,30 @@ namespace AIEngineer.AutoCAD
                 { "total_couplings", r.TotalCouplings },
                 { "total_elbows", r.TotalElbows },
                 { "total_box_adapters", r.TotalBoxAdapters },
-                { "total_clamps", r.TotalClamps }
+                { "total_clamps", r.TotalClamps },
+                { "total_bend_angle_deg", Math.Round(r.TotalBendAngleDeg, 1) },
+                { "pull_box_recommended", r.PullBoxRecommended },
+                { "pull_box_recommendation_note", r.PullBoxRecommendationNote },
+                { "conduit_fill_percent", Math.Round(r.ConduitFillPercent, 1) },
+                { "conduit_fill_max_percent", Math.Round(r.ConduitFillMaxPercent, 1) },
+                { "conduit_fill_compliant", r.ConduitFillCompliant },
+                { "conduit_fill_note", r.ConduitFillNote },
+                { "bank_id", r.BankId },
+                { "bank_lane_index", r.BankLaneIndex },
+                { "bank_total_lanes", r.BankTotalLanes },
+                { "bank_spacing_m", Math.Round(r.BankSpacingM, 3) },
+                { "visual_break_intervals_m", vBreaksOut },
+                { "visual_breaks_count", vBreaksOut.Count },
+                { "crossing_arc_handles", r.CrossingArcHandles.ToArray() },
+                { "crossings_resolved_count", r.CrossingsResolvedCount },
+                { "crossings_resolved", r.CrossingsResolvedCount },
+                { "hanger_stations_count", r.HangerStationsCount },
+                { "threaded_rod_pieces_count", r.ThreadedRodPiecesCount },
+                { "threaded_rod_total_m", Math.Round(r.ThreadedRodTotalM, 2) },
+                { "fischer_anchors_count", r.FischerAnchorsCount },
+                { "unistrut_channel_total_m", Math.Round(r.UnistrutChannelTotalM, 2) },
+                { "nuts_and_washers_sets_count", r.NutsAndWashersSetsCount },
+                { "vertical_tray_run_m", Math.Round(r.VerticalTrayRunM, 2) }
             };
         }
 
@@ -576,6 +801,8 @@ namespace AIEngineer.AutoCAD
             r.TotalHorizontalM = GetDouble(d, "total_horizontal_m", 0.0);
             r.TotalVerticalDropM = GetDouble(d, "total_vertical_drop_m", 0.0);
             r.TotalConductorRunM = GetDouble(d, "total_conductor_run_m", 0.0);
+            r.FlexibleConduitM = GetDouble(d, "flexible_conduit_m", 0.0);
+            r.FlexibleAdapters = GetInt(d, "flexible_adapters", 0);
             r.TotalSticksRaw = GetInt(d, "total_sticks_raw", 0);
             r.TotalSticksWithOffcutReuse = GetInt(d, "total_sticks_with_reuse", 0);
             r.WastePercentWithReuse = GetDouble(d, "waste_percent_with_reuse", 0.0);
@@ -584,6 +811,39 @@ namespace AIEngineer.AutoCAD
             r.TotalElbows = GetInt(d, "total_elbows", 0);
             r.TotalBoxAdapters = GetInt(d, "total_box_adapters", 0);
             r.TotalClamps = GetInt(d, "total_clamps", 0);
+            r.TotalBendAngleDeg = GetDouble(d, "total_bend_angle_deg", 0.0);
+            r.PullBoxRecommended = GetBool(d, "pull_box_recommended", false);
+            r.PullBoxRecommendationNote = GetStr(d, "pull_box_recommendation_note") ?? "";
+            r.ConduitFillPercent = GetDouble(d, "conduit_fill_percent", 0.0);
+            r.ConduitFillMaxPercent = GetDouble(d, "conduit_fill_max_percent", 40.0);
+            r.ConduitFillCompliant = GetBool(d, "conduit_fill_compliant", true);
+            r.ConduitFillNote = GetStr(d, "conduit_fill_note") ?? "";
+            r.BankId = GetStr(d, "bank_id") ?? "";
+            r.BankLaneIndex = GetInt(d, "bank_lane_index", 0);
+            r.BankTotalLanes = Math.Max(1, GetInt(d, "bank_total_lanes", 1));
+            r.BankSpacingM = Math.Max(0.03, GetDouble(d, "bank_spacing_m", 0.08));
+            foreach (object ivObj in AsListObj(d.ContainsKey("visual_break_intervals_m") ? d["visual_break_intervals_m"] : null))
+            {
+                List<object> pair = AsListObj(ivObj);
+                if (pair.Count >= 2)
+                {
+                    r.VisualBreakIntervalsM.Add(new double[]
+                    {
+                        Convert.ToDouble(pair[0], CultureInfo.InvariantCulture),
+                        Convert.ToDouble(pair[1], CultureInfo.InvariantCulture)
+                    });
+                }
+            }
+            foreach (object h in AsListObj(d.ContainsKey("crossing_arc_handles") ? d["crossing_arc_handles"] : null))
+                if (h != null) r.CrossingArcHandles.Add(h.ToString());
+            r.CrossingsResolvedCount = GetInt(d, "crossings_resolved_count", 0);
+            r.HangerStationsCount = GetInt(d, "hanger_stations_count", 0);
+            r.ThreadedRodPiecesCount = GetInt(d, "threaded_rod_pieces_count", 0);
+            r.ThreadedRodTotalM = GetDouble(d, "threaded_rod_total_m", 0.0);
+            r.FischerAnchorsCount = GetInt(d, "fischer_anchors_count", 0);
+            r.UnistrutChannelTotalM = GetDouble(d, "unistrut_channel_total_m", 0.0);
+            r.NutsAndWashersSetsCount = GetInt(d, "nuts_and_washers_sets_count", 0);
+            r.VerticalTrayRunM = GetDouble(d, "vertical_tray_run_m", 0.0);
             return r;
         }
 
@@ -616,6 +876,31 @@ namespace AIEngineer.AutoCAD
             if (k == "socket_box") return "علبة بريزة (Socket)";
             if (k == "panel_exit") return "مخرج لوحة (Panel)";
             return "علبة كهرباء (Outlet Box)";
+        }
+
+        internal static string DefaultDeviceLabelAr(string devKind)
+        {
+            string k = (devKind ?? "").Trim().ToLowerInvariant();
+            if (k == "socket_16a") return "بريزة قوى مفردة 16A + علبة 7x7";
+            if (k == "socket_double") return "بريزة قوى مزدوجة 2x16A + علبة";
+            if (k == "socket_ac_20a") return "مخرج تكييف 20A/DP + علبة حائط";
+            if (k == "switch_1g") return "مفتاح إنارة 1 خط + علبة";
+            if (k == "switch_2g") return "مفتاح إنارة 2 خط + علبة";
+            if (k == "switch_2way") return "مفتاح ديفاتيري 2-Way + علبة";
+            if (k == "luminaire") return "وحدة إنارة (كشاف)";
+            if (k == "pull_box") return "علبة ترييح (Pull Box)";
+            if (k == "back_box") return "علبة كهرباء غاطسة (Back Box)";
+            if (k == "flex_whip") return "وصلة ماسورة فليكسبل + كونيكتور";
+            return "نقطة كهرباء (" + k + ")";
+        }
+
+        private static string DeviceCategoryAr(string devKind)
+        {
+            string k = (devKind ?? "").Trim().ToLowerInvariant();
+            if (k == "luminaire") return "وحدات الإنارة";
+            if (k == "pull_box" || k == "back_box") return "علب وبواطات وترييح";
+            if (k == "flex_whip") return "مواسير فليكسبل";
+            return "أفياش وبرايز ومفاتيح";
         }
 
         internal static double ComputeVerticalDropForNodeM(ShopRouteConfig cfg, string boxKind)
@@ -993,6 +1278,128 @@ namespace AIEngineer.AutoCAD
             return k == "panel_exit" || k == "junction_box" || k == "pull_box" || k == "switch_box" || k == "lamp_box" || k == "socket_box";
         }
 
+        private static double GetInsulatedWireOuterDiaMm(double crossSectionMm2)
+        {
+            if (crossSectionMm2 <= 1.55) return 3.0;
+            if (crossSectionMm2 <= 2.55) return 3.6;
+            if (crossSectionMm2 <= 4.1) return 4.3;
+            if (crossSectionMm2 <= 6.1) return 5.0;
+            if (crossSectionMm2 <= 10.5) return 6.4;
+            if (crossSectionMm2 <= 16.5) return 7.6;
+            if (crossSectionMm2 <= 25.5) return 9.6;
+            if (crossSectionMm2 <= 35.5) return 10.9;
+            if (crossSectionMm2 <= 50.5) return 12.8;
+            return Math.Max(14.0, Math.Sqrt(crossSectionMm2) * 2.1);
+        }
+
+        private static int ParseCableCoreCount(string cores)
+        {
+            string c = (cores ?? "").Trim().ToUpperInvariant();
+            if (c.StartsWith("2")) return 2;
+            if (c.StartsWith("3.5")) return 4;
+            if (c.StartsWith("3")) return 3;
+            if (c == "4C+E" || c.StartsWith("5")) return 5;
+            if (c.StartsWith("4")) return 4;
+            return 3;
+        }
+
+        // NEC Chapter 9 / IEC Conduit Fill Ratio check (1 wire <=53%, 2 wires <=31%, 3+ wires <=40%)
+        internal static void ComputeConduitFillCheck(
+            ShopRouteConfig cfg,
+            out double fillPct,
+            out double maxAllowedPct,
+            out bool compliant,
+            out double recommendedDiaMm,
+            out string note)
+        {
+            fillPct = 0.0;
+            maxAllowedPct = 40.0;
+            compliant = true;
+            recommendedDiaMm = cfg != null ? cfg.ConduitDiameterMm : 20.0;
+            note = "";
+            if (cfg == null) return;
+
+            string ck = (cfg.CarrierKind ?? "conduit").Trim().ToLowerInvariant();
+            if (ck != "conduit")
+            {
+                note = "الحامل مفتوح (" + cfg.FormatCarrierSummary() + ")";
+                return;
+            }
+            string cm = (cfg.ConductorMode ?? "wires").Trim().ToLowerInvariant();
+            if (cm == "empty")
+            {
+                note = "ماسورة فارغة (مرحلة المواسير فقط)";
+                return;
+            }
+
+            double wireAreaMm2 = 0.0;
+            int totalConductors = 0;
+
+            if (cm == "cable")
+            {
+                int cores = ParseCableCoreCount(cfg.CableCores);
+                double singleD = GetInsulatedWireOuterDiaMm(cfg.CableSizeMm2);
+                double cableOd = singleD * Math.Sqrt(Math.Max(2, cores)) * 1.28 + 3.2;
+                double rCab = cableOd * 0.5;
+                wireAreaMm2 = Math.PI * rCab * rCab;
+                totalConductors = 1;
+            }
+            else
+            {
+                if (cfg.Wires != null)
+                {
+                    for (int i = 0; i < cfg.Wires.Count; i++)
+                    {
+                        ShopWireSpec w = cfg.Wires[i];
+                        if (w == null || w.Count <= 0) continue;
+                        double d = GetInsulatedWireOuterDiaMm(w.SizeMm2);
+                        double rW = d * 0.5;
+                        wireAreaMm2 += w.Count * Math.PI * rW * rW;
+                        totalConductors += w.Count;
+                    }
+                }
+            }
+
+            if (totalConductors <= 0 || wireAreaMm2 <= 1e-6)
+            {
+                note = "لا توجد موصلات معرفة بالماسورة";
+                return;
+            }
+
+            maxAllowedPct = totalConductors == 1 ? 53.0 : (totalConductors == 2 ? 31.0 : 40.0);
+            double innerDia = Math.Max(8.0, cfg.ConduitDiameterMm * 0.84);
+            double conduitAreaMm2 = Math.PI * Math.Pow(innerDia * 0.5, 2.0);
+            fillPct = Math.Round((wireAreaMm2 / Math.Max(1.0, conduitAreaMm2)) * 100.0, 1);
+            compliant = fillPct <= maxAllowedPct + 1e-6;
+
+            if (!compliant)
+            {
+                for (int i = 0; i < s_shopConduitDiametersMm.Length; i++)
+                {
+                    double candDia = s_shopConduitDiametersMm[i];
+                    if (candDia <= cfg.ConduitDiameterMm) continue;
+                    double candInner = candDia * 0.84;
+                    double candArea = Math.PI * Math.Pow(candInner * 0.5, 2.0);
+                    if ((wireAreaMm2 / candArea) * 100.0 <= maxAllowedPct)
+                    {
+                        recommendedDiaMm = candDia;
+                        break;
+                    }
+                }
+                if (recommendedDiaMm <= cfg.ConduitDiameterMm)
+                    recommendedDiaMm = s_shopConduitDiametersMm[s_shopConduitDiametersMm.Length - 1];
+                note = string.Format(CultureInfo.InvariantCulture,
+                    "تحذير امتلاء {0:0.0}% > {1:0}% — يُنصح بماسورة {2:0}mm",
+                    fillPct, maxAllowedPct, recommendedDiaMm);
+            }
+            else
+            {
+                note = string.Format(CultureInfo.InvariantCulture,
+                    "نسبة الامتلاء {0:0.0}% (مسموح حتى {1:0}%)",
+                    fillPct, maxAllowedPct);
+            }
+        }
+
         // First-Fit Decreasing 1D Bin Packing on cut pieces so the engineer sees minimum sticks to buy vs net cut waste
         internal static void RecomputeRouteTotals(ShopRouteRecord r)
         {
@@ -1006,6 +1413,11 @@ namespace AIEngineer.AutoCAD
             int adapters = 0;
             int clamps = 0;
             int wholeFromSpans = 0;
+            double totalBendDeg = 0.0;
+            double runBetweenPullsM = 0.0;
+            double bendBetweenPullsDeg = 0.0;
+            double maxRunNoPullM = 0.0;
+            double maxBendNoPullDeg = 0.0;
             List<double> cuts = new List<double>();
 
             for (int i = 0; i < r.Spans.Count; i++)
@@ -1021,6 +1433,18 @@ namespace AIEngineer.AutoCAD
                 elbows += s.Elbows90 + s.Elbows45 + s.BendsOther;
                 adapters += s.BoxAdapters;
                 clamps += s.Clamps;
+
+                double spanBend = s.Elbows90 * 90.0 + s.Elbows45 * 45.0 + s.BendsOther * 30.0;
+                totalBendDeg += spanBend;
+                runBetweenPullsM += s.LengthM;
+                bendBetweenPullsDeg += spanBend;
+                if (runBetweenPullsM > maxRunNoPullM) maxRunNoPullM = runBetweenPullsM;
+                if (bendBetweenPullsDeg > maxBendNoPullDeg) maxBendNoPullDeg = bendBetweenPullsDeg;
+                if (string.Equals(s.EndNodeKind, "pull_box", StringComparison.OrdinalIgnoreCase))
+                {
+                    runBetweenPullsM = 0.0;
+                    bendBetweenPullsDeg = 0.0;
+                }
             }
 
             double stickM = Math.Max(0.5, r.Config.StandardStickLengthM);
@@ -1061,6 +1485,60 @@ namespace AIEngineer.AutoCAD
             r.TotalElbows = elbows;
             r.TotalBoxAdapters = adapters;
             r.TotalClamps = clamps;
+            r.TotalBendAngleDeg = Math.Round(totalBendDeg, 1);
+
+            bool isFlexCarrier = string.Equals(r.Config.CarrierKind, "conduit", StringComparison.OrdinalIgnoreCase) &&
+                                 string.Equals(r.Config.ConduitType, "Flexible", StringComparison.OrdinalIgnoreCase);
+            int whipNodes = 0;
+            if (r.Boxes != null)
+            {
+                for (int bi = 0; bi < r.Boxes.Count; bi++)
+                {
+                    if (string.Equals(r.Boxes[bi].BoxKind, "lamp_box", StringComparison.OrdinalIgnoreCase))
+                        whipNodes++;
+                }
+            }
+            if (isFlexCarrier)
+            {
+                r.FlexibleConduitM = Math.Round(r.TotalHorizontalM + r.TotalVerticalDropM, 3);
+                r.FlexibleAdapters = Math.Max(2, adapters);
+            }
+            else if (r.Config.FlexibleDropLengthM > 1e-3)
+            {
+                int countWhips = whipNodes > 0 ? whipNodes : 1;
+                r.FlexibleConduitM = Math.Round(r.Config.FlexibleDropLengthM * countWhips, 3);
+                r.FlexibleAdapters = countWhips * 2;
+            }
+            else
+            {
+                r.FlexibleConduitM = 0.0;
+                r.FlexibleAdapters = 0;
+            }
+
+            double maxRunLim = Math.Max(5.0, r.Config.AutoPullBoxMaxRunM);
+            double maxBendLim = Math.Max(90.0, r.Config.AutoPullBoxMaxBendDeg);
+            r.PullBoxRecommended = string.Equals(r.Config.CarrierKind, "conduit", StringComparison.OrdinalIgnoreCase) &&
+                                   (maxRunNoPullM > maxRunLim || maxBendNoPullDeg > maxBendLim);
+            if (r.PullBoxRecommended)
+            {
+                r.PullBoxRecommendationNote = string.Format(CultureInfo.InvariantCulture,
+                    "يُنصح بإضافة علبة ترييح (أقصى طول متصل {0:0.0}م / مجموع زوايا {1:0}°)",
+                    maxRunNoPullM, maxBendNoPullDeg);
+            }
+            else
+            {
+                r.PullBoxRecommendationNote = "";
+            }
+
+            double fillPct, fillMax, recDia;
+            bool fillOk;
+            string fillNote;
+            ComputeConduitFillCheck(r.Config, out fillPct, out fillMax, out fillOk, out recDia, out fillNote);
+            r.ConduitFillPercent = fillPct;
+            r.ConduitFillMaxPercent = fillMax;
+            r.ConduitFillCompliant = fillOk;
+            r.ConduitFillNote = fillNote;
+            ComputeRouteSupportHardware(r);
         }
 
         private static void AttachShopXData(Database db, Transaction tr, Entity ent, string appName, string payload)
@@ -1075,22 +1553,27 @@ namespace AIEngineer.AutoCAD
                 list.Add(new TypedValue((int)DxfCode.ExtendedDataAsciiString, s.Substring(i, Math.Min(chunk, s.Length - i))));
             if (s.Length == 0)
                 list.Add(new TypedValue((int)DxfCode.ExtendedDataAsciiString, "{}"));
-            ent.XData = new ResultBuffer(list.ToArray());
+            using (ResultBuffer rb = new ResultBuffer(list.ToArray()))
+            {
+                ent.XData = rb;
+            }
         }
 
         private static string ReadShopXData(Entity ent, string appName)
         {
             if (ent == null) return null;
-            ResultBuffer rb = ent.GetXDataForApplication(appName);
-            if (rb == null) return null;
-            StringBuilder sb = new StringBuilder();
-            bool first = true;
-            foreach (TypedValue tv in rb)
+            using (ResultBuffer rb = ent.GetXDataForApplication(appName))
             {
-                if (first) { first = false; continue; }
-                if (tv.Value != null) sb.Append(tv.Value.ToString());
+                if (rb == null) return null;
+                StringBuilder sb = new StringBuilder();
+                bool first = true;
+                foreach (TypedValue tv in rb)
+                {
+                    if (first) { first = false; continue; }
+                    if (tv.Value != null) sb.Append(tv.Value.ToString());
+                }
+                return sb.ToString();
             }
-            return sb.ToString();
         }
 
         private static void EraseHandlesSafe(Database db, Transaction tr, IEnumerable<string> handles, List<ObjectId> erasedIds)
@@ -1321,7 +1804,6 @@ namespace AIEngineer.AutoCAD
             return route;
         }
 
-        // Core routine that renders/rebuilds a ShopRouteRecord cleanly onto the DWG and saves it to NOD
         internal static ShopRouteRecord MaterializeShopRouteInDwg(
             Document doc,
             ShopRouteRecord route,
@@ -1329,6 +1811,19 @@ namespace AIEngineer.AutoCAD
             bool updateBoqTable,
             List<ObjectId> createdIds,
             List<ObjectId> erasedIds)
+        {
+            return MaterializeShopRouteInDwg(doc, route, placeAutoTag, updateBoqTable, createdIds, erasedIds, true);
+        }
+
+        // Core routine that renders/rebuilds a ShopRouteRecord cleanly onto the DWG and saves it to NOD
+        internal static ShopRouteRecord MaterializeShopRouteInDwg(
+            Document doc,
+            ShopRouteRecord route,
+            bool placeAutoTag,
+            bool updateBoqTable,
+            List<ObjectId> createdIds,
+            List<ObjectId> erasedIds,
+            bool resolveCrossings)
         {
             Database db = doc.Database;
             double unitsPerM = Convert.ToDouble(GetUnitsInfo(db)["units_per_m"], CultureInfo.InvariantCulture);
@@ -1342,12 +1837,14 @@ namespace AIEngineer.AutoCAD
                 EraseHandlesSafe(db, tr, route.SpanHandles, erasedIds);
                 EraseHandlesSafe(db, tr, route.FittingHandles, erasedIds);
                 EraseHandlesSafe(db, tr, route.TagHandles, erasedIds);
+                EraseHandlesSafe(db, tr, route.CrossingArcHandles, erasedIds);
                 for (int i = 0; i < route.Boxes.Count; i++)
                     EraseHandlesSafe(db, tr, new string[] { route.Boxes[i].BlockHandle }, erasedIds);
 
                 route.SpanHandles.Clear();
                 route.FittingHandles.Clear();
                 route.TagHandles.Clear();
+                route.CrossingArcHandles.Clear();
                 route.Spans.Clear();
 
                 bool isTray = string.Equals(route.Config.CarrierKind, "tray", StringComparison.OrdinalIgnoreCase) ||
@@ -1435,25 +1932,6 @@ namespace AIEngineer.AutoCAD
                     Polyline segPl = ExtractSubPolylineByDistance(masterPl, d0, d1);
                     if (segPl == null || segPl.NumberOfVertices < 2) continue;
 
-                    segPl.Layer = carrierLayer;
-                    segPl.ColorIndex = ClampColor(carrierColor);
-                    ms.AppendEntity(segPl);
-                    tr.AddNewlyCreatedDBObject(segPl, true);
-                    if (createdIds != null) createdIds.Add(segPl.ObjectId);
-                    route.SpanHandles.Add(segPl.Handle.ToString());
-
-                    Dictionary<string, object> spanMeta = new Dictionary<string, object>
-                    {
-                        { "route_id", route.RouteId },
-                        { "span_index", si },
-                        { "panel", route.Config.PanelName },
-                        { "circuit", route.Config.CircuitName }
-                    };
-                    AttachShopXData(db, tr, segPl, ShopRouteRegApp, SimpleJson.Serialize(spanMeta));
-
-                    if (isTray)
-                        DrawTraySideRails(db, ms, tr, segPl, route.Config.TrayWidthMm / 1000.0 * unitsPerM, carrierLayer, route.RouteId, route.SpanHandles, createdIds);
-
                     int spE90 = 0, spE45 = 0, spOth = 0;
                     for (int ei = 0; ei < eCenters.Count; ei++)
                     {
@@ -1481,8 +1959,6 @@ namespace AIEngineer.AutoCAD
                         spE90, spE45, spOth,
                         out sSum, out coupPts, out coupAng, out clampPts, out clampAng);
                     sSum.SpanIndex = si;
-                    sSum.SpanHandle = segPl.Handle.ToString();
-                    route.Spans.Add(sSum);
 
                     List<Point2d> adpPts = new List<Point2d>();
                     List<double> adpAng = new List<double>();
@@ -1501,6 +1977,13 @@ namespace AIEngineer.AutoCAD
                             adpAng.Add(0.0);
                         }
                     }
+
+                    // Render either intact span OR visually broken crossing sub-segments while preserving full BOQ length!
+                    string firstVisualHandle = RenderSpanWithVisualBreaks(
+                        db, ms, tr, masterPl, segPl, route, si, d0, d1,
+                        isTray, carrierLayer, carrierColor, unitsPerM, createdIds);
+                    sSum.SpanHandle = firstVisualHandle;
+                    route.Spans.Add(sSum);
 
                     DrawShopFittingsForSpan(db, ms, tr, coupPts, coupAng, adpPts, adpAng, clampPts, clampAng, unitsPerM, route.RouteId, route.FittingHandles, createdIds);
                 }
@@ -1528,6 +2011,11 @@ namespace AIEngineer.AutoCAD
 
                 SaveShopStateToDwgNod(db, tr, state);
                 tr.Commit();
+            }
+
+            if (resolveCrossings)
+            {
+                ResolveRouteCrossingsAndTrayJunctions(doc, route, createdIds, erasedIds);
             }
 
             if (updateBoqTable)
@@ -1818,30 +2306,66 @@ namespace AIEngineer.AutoCAD
             return true;
         }
 
-        // Dynamic synchronization after MOVE / ROTATE / STRETCH / ERASE on tagged boxes
+        // Dynamic synchronization after MOVE / ROTATE / STRETCH / ERASE on tagged boxes, routes, or devices
         internal static int SynchronizeDynamicShopNetwork(Document doc, List<ObjectId> createdIds, List<ObjectId> erasedIds)
         {
             if (doc == null || doc.Database == null) return 0;
             Database db = doc.Database;
             ShopDynamicNetworkState state = GetOrLoadShopState(db);
-            if (state.Routes.Count == 0) return 0;
+            if (state.Routes.Count == 0 && state.Devices.Count == 0) return 0;
 
             List<ShopRouteRecord> dirtyRoutes = new List<ShopRouteRecord>();
+            List<ShopRouteRecord> deletedRoutes = new List<ShopRouteRecord>();
+            bool stateMutated = false;
+
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
-                for (int ri = 0; ri < state.Routes.Count; ri++)
+                for (int ri = state.Routes.Count - 1; ri >= 0; ri--)
                 {
                     ShopRouteRecord r = state.Routes[ri];
                     bool routeDirty = false;
-                    for (int bi = 0; bi < r.Boxes.Count; bi++)
+
+                    // Detect if all conduit spans were erased by user
+                    if (r.SpanHandles != null && r.SpanHandles.Count > 0)
+                    {
+                        int aliveSpans = 0;
+                        for (int si = 0; si < r.SpanHandles.Count; si++)
+                        {
+                            long shv;
+                            if (!long.TryParse(r.SpanHandles[si], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out shv)) continue;
+                            ObjectId soid;
+                            if (!db.TryGetObjectId(new Handle(shv), out soid) || soid.IsNull || soid.IsErased) continue;
+                            Entity se = tr.GetObject(soid, OpenMode.ForRead, false) as Entity;
+                            if (se != null && !se.IsErased) aliveSpans++;
+                        }
+                        if (aliveSpans == 0)
+                        {
+                            deletedRoutes.Add(r);
+                            state.Routes.RemoveAt(ri);
+                            stateMutated = true;
+                            continue;
+                        }
+                    }
+
+                    for (int bi = r.Boxes.Count - 1; bi >= 0; bi--)
                     {
                         ShopBoxNodeRecord b = r.Boxes[bi];
                         long hv;
                         if (!long.TryParse(b.BlockHandle, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out hv)) continue;
                         ObjectId oid;
-                        if (!db.TryGetObjectId(new Handle(hv), out oid) || oid.IsNull || oid.IsErased) continue;
+                        if (!db.TryGetObjectId(new Handle(hv), out oid) || oid.IsNull || oid.IsErased)
+                        {
+                            r.Boxes.RemoveAt(bi);
+                            routeDirty = true;
+                            continue;
+                        }
                         BlockReference br = tr.GetObject(oid, OpenMode.ForRead, false) as BlockReference;
-                        if (br == null || br.IsErased) continue;
+                        if (br == null || br.IsErased)
+                        {
+                            r.Boxes.RemoveAt(bi);
+                            routeDirty = true;
+                            continue;
+                        }
                         if (Math.Abs(br.Position.X - b.X) > 1e-3 || Math.Abs(br.Position.Y - b.Y) > 1e-3)
                         {
                             b.X = br.Position.X;
@@ -1849,7 +2373,48 @@ namespace AIEngineer.AutoCAD
                             routeDirty = true;
                         }
                     }
-                    if (routeDirty) dirtyRoutes.Add(r);
+                    if (routeDirty)
+                    {
+                        dirtyRoutes.Add(r);
+                        stateMutated = true;
+                    }
+                }
+
+                for (int di = state.Devices.Count - 1; di >= 0; di--)
+                {
+                    ShopDeviceRecord dev = state.Devices[di];
+                    long dhv;
+                    if (!long.TryParse(dev.BlockHandle, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out dhv)) continue;
+                    ObjectId doid;
+                    if (!db.TryGetObjectId(new Handle(dhv), out doid) || doid.IsNull || doid.IsErased)
+                    {
+                        state.Devices.RemoveAt(di);
+                        stateMutated = true;
+                        continue;
+                    }
+                    BlockReference dbr = tr.GetObject(doid, OpenMode.ForRead, false) as BlockReference;
+                    if (dbr == null || dbr.IsErased)
+                    {
+                        state.Devices.RemoveAt(di);
+                        stateMutated = true;
+                        continue;
+                    }
+                    dev.X = dbr.Position.X;
+                    dev.Y = dbr.Position.Y;
+                }
+
+                for (int dri = 0; dri < deletedRoutes.Count; dri++)
+                {
+                    ShopRouteRecord dr = deletedRoutes[dri];
+                    EraseHandlesSafe(db, tr, dr.FittingHandles, erasedIds);
+                    EraseHandlesSafe(db, tr, dr.TagHandles, erasedIds);
+                    for (int bi = 0; bi < dr.Boxes.Count; bi++)
+                        EraseHandlesSafe(db, tr, new string[] { dr.Boxes[bi].BlockHandle }, erasedIds);
+                }
+
+                if (deletedRoutes.Count > 0 || stateMutated)
+                {
+                    SaveShopStateToDwgNod(db, tr, state);
                 }
                 tr.Commit();
             }
@@ -1858,11 +2423,11 @@ namespace AIEngineer.AutoCAD
             {
                 MaterializeShopRouteInDwg(doc, dirtyRoutes[i], true, false, createdIds, erasedIds);
             }
-            if (dirtyRoutes.Count > 0)
+            if (dirtyRoutes.Count > 0 || deletedRoutes.Count > 0 || stateMutated)
             {
                 UpsertShopBoqTable(doc, createdIds, erasedIds, false);
             }
-            return dirtyRoutes.Count;
+            return dirtyRoutes.Count + deletedRoutes.Count;
         }
 
         // Builds cumulative per-route + purchase-summary BOQ sheets and renders in AutoCAD
@@ -1902,7 +2467,7 @@ namespace AIEngineer.AutoCAD
         {
             Database db = doc.Database;
             ShopDynamicNetworkState state = GetOrLoadShopState(db);
-            List<ExcelSheetData> sheets = BuildShopBoqSheets(state);
+            List<ExcelSheetData> sheets = BuildShopBoqSheets(state, db);
 
             Extents3d? tableExt = null;
             using (Transaction tr = db.TransactionManager.StartTransaction())
@@ -1939,9 +2504,12 @@ namespace AIEngineer.AutoCAD
                 xlsxPath = ExcelTableInterop.WriteWorkbook(Path.Combine(dir, safeName), sheets);
             }
 
+            TryRefreshLiveManpowerIfActive(doc, createdIds, erasedIds);
+
             return new Dictionary<string, object>
             {
                 { "routes_count", state.Routes.Count },
+                { "devices_count", state.Devices.Count },
                 { "summary_rows", sheets[1].Rows.Count },
                 { "table_layer", ShopBoqLayer },
                 { "excel_path", xlsxPath },
@@ -1951,6 +2519,12 @@ namespace AIEngineer.AutoCAD
 
         internal static List<ExcelSheetData> BuildShopBoqSheets(ShopDynamicNetworkState state)
         {
+            return BuildShopBoqSheets(state, null);
+        }
+
+        internal static List<ExcelSheetData> BuildShopBoqSheets(ShopDynamicNetworkState state, Database db)
+        {
+            if (state == null) state = new ShopDynamicNetworkState();
             ExcelSheetData routesSheet = new ExcelSheetData();
             routesSheet.Title = "حصر مسارات الشوب دروينج الكهربائي (تفصيل اللينيات)";
             routesSheet.SheetName = "Routes Detail";
@@ -1961,7 +2535,9 @@ namespace AIEngineer.AutoCAD
                 "الأسلاك / الكابل",
                 "طول أفقي (م)",
                 "صاعد/نازل (م)",
+                "فليكسبل (م)",
                 "طول سلك/كابل (م)",
+                "امتلاء الماسورة %",
                 "أعواد قياسية",
                 "جلب",
                 "أكواع",
@@ -1979,6 +2555,12 @@ namespace AIEngineer.AutoCAD
                 ShopRouteRecord r = state.Routes[ri];
                 RecomputeRouteTotals(r);
 
+                string fillLabel = string.Equals(r.Config.CarrierKind, "conduit", StringComparison.OrdinalIgnoreCase) &&
+                                   !string.Equals(r.Config.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase)
+                    ? string.Format(CultureInfo.InvariantCulture, "{0:0.0}% ({1})",
+                        r.ConduitFillPercent, r.ConduitFillCompliant ? "OK" : "OVER")
+                    : "-";
+
                 routesSheet.Rows.Add(new List<string>
                 {
                     r.Config.PanelName + " / " + r.Config.CircuitName,
@@ -1986,7 +2568,11 @@ namespace AIEngineer.AutoCAD
                     r.Config.FormatConductorSummary(),
                     r.TotalHorizontalM.ToString("0.00", CultureInfo.InvariantCulture),
                     r.TotalVerticalDropM.ToString("0.00", CultureInfo.InvariantCulture),
-                    r.TotalConductorRunM.ToString("0.00", CultureInfo.InvariantCulture),
+                    r.FlexibleConduitM.ToString("0.00", CultureInfo.InvariantCulture),
+                    string.Equals(r.Config.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase)
+                        ? "0.00"
+                        : r.TotalConductorRunM.ToString("0.00", CultureInfo.InvariantCulture),
+                    fillLabel,
                     r.TotalSticksWithOffcutReuse.ToString(CultureInfo.InvariantCulture) + " (خام " + r.TotalSticksRaw + ")",
                     r.TotalCouplings.ToString(CultureInfo.InvariantCulture),
                     r.TotalElbows.ToString(CultureInfo.InvariantCulture),
@@ -1997,12 +2583,36 @@ namespace AIEngineer.AutoCAD
 
                 string carrierDesc = r.Config.FormatCarrierSummary();
                 bool isDirect = string.Equals(r.Config.CarrierKind, "direct_cable", StringComparison.OrdinalIgnoreCase);
+                bool isFlexRoute = string.Equals(r.Config.CarrierKind, "conduit", StringComparison.OrdinalIgnoreCase) &&
+                                   string.Equals(r.Config.ConduitType, "Flexible", StringComparison.OrdinalIgnoreCase);
                 if (!isDirect)
                 {
-                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
-                        "أعواد/أطوال: " + carrierDesc, r.TotalSticksWithOffcutReuse, "عود", "مواسير وحوامل");
-                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
-                        "الطول الصافي المنفذ: " + carrierDesc, r.TotalHorizontalM, "م.ط", "مواسير وحوامل");
+                    if (isFlexRoute)
+                    {
+                        AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                            string.Format(CultureInfo.InvariantCulture, "ماسورة فليكسبل {0:0}mm", r.Config.ConduitDiameterMm),
+                            r.TotalHorizontalM + r.TotalVerticalDropM, "م.ط", "مواسير فليكسبل");
+                    }
+                    else
+                    {
+                        AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                            "أعواد/أطوال: " + carrierDesc, r.TotalSticksWithOffcutReuse, "عود", "مواسير صلبة وحوامل");
+                        AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                            "الطول الصافي المنفذ: " + carrierDesc, r.TotalHorizontalM, "م.ط", "مواسير صلبة وحوامل");
+                    }
+
+                    if (!isFlexRoute && r.FlexibleConduitM > 1e-3)
+                    {
+                        AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                            string.Format(CultureInfo.InvariantCulture, "ماسورة فليكسبل {0:0}mm (توصيل كشافات/معدات)", r.Config.FlexibleDiameterMm),
+                            r.FlexibleConduitM, "م.ط", "مواسير فليكسبل");
+                    }
+                    if (r.FlexibleAdapters > 0)
+                    {
+                        AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                            string.Format(CultureInfo.InvariantCulture, "كونيكتور/أدابتور فليكسبل {0:0}mm", r.Config.FlexibleDiameterMm),
+                            r.FlexibleAdapters, "حبة", "إكسسوارات");
+                    }
                     if (r.TotalCouplings > 0)
                         AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
                             "جلبة وصل (Coupling): " + carrierDesc, r.TotalCouplings, "حبة", "إكسسوارات");
@@ -2017,13 +2627,51 @@ namespace AIEngineer.AutoCAD
                             "شداد/قفيز تثبيت (Clamp/Hanger): " + carrierDesc, r.TotalClamps, "حبة", "تثبيت");
                 }
 
+                if (r.ThreadedRodPiecesCount > 0 && r.ThreadedRodTotalM > 1e-3)
+                {
+                    string rodSz = string.IsNullOrWhiteSpace(r.Config.ThreadedRodSize) ? "M10" : r.Config.ThreadedRodSize.Trim().ToUpperInvariant();
+                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                        "تيش مقلوظ " + rodSz + " (أطوال تعليق " + r.ThreadedRodPiecesCount + " قطعة)",
+                        r.ThreadedRodTotalM, "م.ط", "خردوات وتثبيت (تيشات وفيشر ويونسترات)");
+                }
+                if (r.FischerAnchorsCount > 0)
+                {
+                    string anchorLbl = r.ThreadedRodPiecesCount > 0
+                        ? ("فيشر / أنكور معدني سقف " + (string.IsNullOrWhiteSpace(r.Config.ThreadedRodSize) ? "M10" : r.Config.ThreadedRodSize.Trim().ToUpperInvariant()))
+                        : "فيشر ومسمار تثبيت 8mm للشدادات";
+                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                        anchorLbl, r.FischerAnchorsCount, "حبة", "خردوات وتثبيت (تيشات وفيشر ويونسترات)");
+                }
+                if (r.UnistrutChannelTotalM > 1e-3)
+                {
+                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                        "كمرة حاملة يونسترات C-Channel 41x41mm",
+                        r.UnistrutChannelTotalM, "م.ط", "خردوات وتثبيت (تيشات وفيشر ويونسترات)");
+                }
+                if (r.NutsAndWashersSetsCount > 0)
+                {
+                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                        "صامولة + وردة تثبيت تيش (" + (string.IsNullOrWhiteSpace(r.Config.ThreadedRodSize) ? "M10" : r.Config.ThreadedRodSize.Trim().ToUpperInvariant()) + ")",
+                        r.NutsAndWashersSetsCount, "حبة", "خردوات وتثبيت (تيشات وفيشر ويونسترات)");
+                }
+                if (r.VerticalTrayRunM > 1e-3)
+                {
+                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                        "صاعد/نازل رأسي للحامل: " + carrierDesc,
+                        r.VerticalTrayRunM, "م.ط", "مواسير صلبة وحوامل");
+                }
+
                 for (int bi = 0; bi < r.Boxes.Count; bi++)
                 {
                     AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
-                        r.Boxes[bi].BoxLabelAr, 1, "حبة", "علب وبواطات");
+                        r.Boxes[bi].BoxLabelAr, 1, "حبة", "علب وبواطات وترييح");
                 }
 
-                if (string.Equals(r.Config.ConductorMode, "cable", StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(r.Config.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Conduit-first stage: wires will be assigned in pass 2 without recomputing conduit sticks
+                }
+                else if (string.Equals(r.Config.ConductorMode, "cable", StringComparison.OrdinalIgnoreCase))
                 {
                     AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
                         "كابل: " + r.Config.FormatConductorSummary(), r.TotalConductorRunM, "م.ط", "كابلات");
@@ -2039,6 +2687,20 @@ namespace AIEngineer.AutoCAD
                         AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
                             key, r.TotalConductorRunM * w.Count, "م.ط", "أسلاك");
                     }
+                }
+            }
+
+            CollectLiveDrawingDevicesForShopBoq(db, state, qtyByMaterialKey, unitByMaterialKey, catByMaterialKey);
+
+            if (state.TrayFittings != null)
+            {
+                for (int fi = 0; fi < state.TrayFittings.Count; fi++)
+                {
+                    ShopTrayFittingRecord tf = state.TrayFittings[fi];
+                    if (tf == null) continue;
+                    string lbl = !string.IsNullOrWhiteSpace(tf.LabelAr) ? tf.LabelAr : FormatTrayFittingLabelAr(tf);
+                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                        lbl, 1, "حبة", "إكسسوارات التراي واللادر");
                 }
             }
 
@@ -2063,6 +2725,126 @@ namespace AIEngineer.AutoCAD
             return new List<ExcelSheetData> { routesSheet, summarySheet };
         }
 
+        private static void CollectLiveDrawingDevicesForShopBoq(
+            Database db,
+            ShopDynamicNetworkState state,
+            Dictionary<string, double> qty,
+            Dictionary<string, string> unitMap,
+            Dictionary<string, string> catMap)
+        {
+            if (state != null && state.Devices != null)
+            {
+                for (int i = 0; i < state.Devices.Count; i++)
+                {
+                    ShopDeviceRecord dev = state.Devices[i];
+                    if (dev == null) continue;
+                    int cnt = Math.Max(1, dev.Count);
+                    string cat = DeviceCategoryAr(dev.DeviceKind);
+                    string lbl = string.IsNullOrWhiteSpace(dev.LabelAr) ? DefaultDeviceLabelAr(dev.DeviceKind) : dev.LabelAr.Trim();
+                    if (!string.IsNullOrWhiteSpace(dev.LegendTag))
+                        lbl = lbl + " [" + dev.LegendTag.Trim() + "]";
+                    if (!string.Equals(dev.DeviceKind, "flex_whip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        AccumulateMat(qty, unitMap, catMap, lbl, cnt, "حبة", cat);
+                        if (string.Equals(dev.DeviceKind, "socket_16a", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(dev.DeviceKind, "socket_double", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(dev.DeviceKind, "socket_ac_20a", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(dev.DeviceKind, "switch_1g", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(dev.DeviceKind, "switch_2g", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(dev.DeviceKind, "switch_2way", StringComparison.OrdinalIgnoreCase))
+                        {
+                            AccumulateMat(qty, unitMap, catMap, "علبة حائط غاطسة 7x7 (Back Box)", cnt, "حبة", "علب وبواطات وترييح");
+                        }
+                    }
+                    if (dev.FlexibleDropM > 1e-3 || string.Equals(dev.DeviceKind, "flex_whip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        double flLen = dev.FlexibleDropM > 1e-3 ? dev.FlexibleDropM : 1.0;
+                        AccumulateMat(qty, unitMap, catMap, "ماسورة فليكسبل 20mm (وصلات نقطية)", flLen * cnt, "م.ط", "مواسير فليكسبل");
+                        AccumulateMat(qty, unitMap, catMap, "كونيكتور/أدابتور فليكسبل 20mm", 2.0 * cnt, "حبة", "إكسسوارات");
+                    }
+                }
+            }
+
+            if (db == null) return;
+
+            try
+            {
+                Dictionary<string, ProjectLegendSpecItem> legCat = null;
+                lock (s_lastCoordLock)
+                {
+                    s_legendCatalogByDb.TryGetValue(db.UnmanagedObject, out legCat);
+                }
+
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    int scanned = 0;
+                    foreach (ObjectId id in ms)
+                    {
+                        if (++scanned > 40000) break;
+                        Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
+                        if (ent == null || ent.IsErased) continue;
+                        if (IsAiAnnotationLayer(ent.Layer) || IsLegendOrHighlightLayer(ent.Layer)) continue;
+                        if (string.Equals(ent.Layer, ShopBoxLayer, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(ent.Layer, ShopDevLayer, StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        BlockReference br = ent as BlockReference;
+                        if (br == null) continue;
+
+                        bool isShopTagged = false;
+                        using (ResultBuffer rbB = br.GetXDataForApplication(ShopBoxRegApp))
+                        {
+                            if (rbB != null) isShopTagged = true;
+                        }
+                        if (!isShopTagged)
+                        {
+                            using (ResultBuffer rbD = br.GetXDataForApplication(ShopDevRegApp))
+                            {
+                                if (rbD != null) isShopTagged = true;
+                            }
+                        }
+                        if (isShopTagged) continue;
+
+                        ObjectId defId = GetBlockDefinitionId(br);
+                        BlockTableRecord defRec = !defId.IsNull ? (tr.GetObject(defId, OpenMode.ForRead) as BlockTableRecord) : null;
+                        string bName = defRec != null ? (defRec.Name ?? "") : (br.Name ?? "");
+                        if (string.IsNullOrWhiteSpace(bName) || IsSystemBlockName(bName) || IsAnonymousBlockName(bName)) continue;
+
+                        string lyr = (br.Layer ?? "").ToUpperInvariant();
+                        string upName = bName.ToUpperInvariant();
+                        ProjectLegendSpecItem leg = null;
+                        if (legCat != null) legCat.TryGetValue(bName, out leg);
+
+                        string lCat = leg != null ? (leg.Category ?? "").Trim().ToLowerInvariant() : "";
+                        string disp = leg != null && !string.IsNullOrWhiteSpace(leg.Description)
+                            ? ((!string.IsNullOrWhiteSpace(leg.LegendTag) ? "[" + leg.LegendTag + "] " : "") + leg.Description.Trim())
+                            : bName;
+                        if (disp.Length > 68) disp = disp.Substring(0, 65) + "...";
+
+                        if (lyr == "E-LTG-FIXT" || lCat == "lighting")
+                        {
+                            AccumulateMat(qty, unitMap, catMap, "كشاف إنارة: " + disp, 1, "حبة", "وحدات الإنارة");
+                        }
+                        else if (lyr == "E-LTG-SW" || upName.Contains("SWITCH") || lCat == "switches")
+                        {
+                            AccumulateMat(qty, unitMap, catMap, "مفتاح إنارة: " + disp, 1, "حبة", "أفياش وبرايز ومفاتيح");
+                        }
+                        else if (lyr == "E-PWR-SOCK" || upName.Contains("SOCK") || upName.Contains("OUTLET") || upName.Contains("RECEPT") || lCat == "power" || lCat == "sockets")
+                        {
+                            AccumulateMat(qty, unitMap, catMap, "بريزة/فيش قوى: " + disp, 1, "حبة", "أفياش وبرايز ومفاتيح");
+                        }
+                    }
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex)
+            {
+                CadDiagnosticLog.Warn("ShopDrawing.CollectLiveDevices", ex);
+            }
+        }
+
         private static void AccumulateMat(
             Dictionary<string, double> qty,
             Dictionary<string, string> unitMap,
@@ -2079,8 +2861,362 @@ namespace AIEngineer.AutoCAD
             catMap[key] = cat;
         }
 
+        private static ShopRouteRecord FindBestShopRouteTarget(
+            Database db,
+            ShopDynamicNetworkState state,
+            string routeId,
+            Point2d? nearPt,
+            string panelName,
+            string circuitName)
+        {
+            if (state == null || state.Routes.Count == 0) return null;
+            if (!string.IsNullOrWhiteSpace(routeId))
+            {
+                for (int i = 0; i < state.Routes.Count; i++)
+                {
+                    if (string.Equals(state.Routes[i].RouteId, routeId.Trim(), StringComparison.OrdinalIgnoreCase))
+                        return state.Routes[i];
+                }
+            }
+            if (nearPt.HasValue && db != null)
+            {
+                double unitsPerM = GetShopUnitsPerMeters(db);
+                ShopRouteRecord best = null;
+                double bestDist = double.MaxValue;
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    for (int ri = 0; ri < state.Routes.Count; ri++)
+                    {
+                        ShopRouteRecord r = state.Routes[ri];
+                        double bendU = Math.Max(0.12, r.Config.ElbowRadiusM) * unitsPerM;
+                        int e90, e45, eO; List<Point2d> ec; List<double> ea;
+                        using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, ShopRouteLayer, 30, out e90, out e45, out eO, out ec, out ea))
+                        {
+                            if (tempPl.NumberOfVertices < 2) continue;
+                            Point3d p3 = tempPl.GetClosestPointTo(new Point3d(nearPt.Value.X, nearPt.Value.Y, 0.0), false);
+                            double d = p3.DistanceTo(new Point3d(nearPt.Value.X, nearPt.Value.Y, 0.0));
+                            if (d < bestDist)
+                            {
+                                bestDist = d;
+                                best = r;
+                            }
+                        }
+                    }
+                    tr.Commit();
+                }
+                if (best != null && bestDist <= Math.Max(3.0 * unitsPerM, 1.5))
+                    return best;
+            }
+            if (!string.IsNullOrWhiteSpace(circuitName))
+            {
+                for (int i = 0; i < state.Routes.Count; i++)
+                {
+                    ShopRouteRecord r = state.Routes[i];
+                    bool panelOk = string.IsNullOrWhiteSpace(panelName) ||
+                                   string.Equals(r.Config.PanelName, panelName.Trim(), StringComparison.OrdinalIgnoreCase);
+                    if (panelOk && string.Equals(r.Config.CircuitName, circuitName.Trim(), StringComparison.OrdinalIgnoreCase))
+                        return r;
+                }
+            }
+            return null;
+        }
+
+        // 2nd-Pass Wire Assignment into an existing conduit route + NEC/IEC conduit fill verification
+        internal static bool TryAssignConductorsToExistingRoute(
+            Document doc,
+            string routeId,
+            Point2d? nearPt,
+            ShopRouteConfig conductorUpdates,
+            List<ObjectId> createdIds,
+            List<ObjectId> erasedIds,
+            out ShopRouteRecord updatedRoute,
+            out string statusMsg)
+        {
+            updatedRoute = null;
+            statusMsg = "";
+            if (doc == null || doc.Database == null)
+            {
+                statusMsg = "لا توجد لوحة أوتوكاد مفتوحة.";
+                return false;
+            }
+            Database db = doc.Database;
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+            string pFilter = conductorUpdates != null ? conductorUpdates.PanelName : null;
+            string cFilter = conductorUpdates != null ? conductorUpdates.CircuitName : null;
+            ShopRouteRecord target = FindBestShopRouteTarget(db, state, routeId, nearPt, pFilter, cFilter);
+            if (target == null)
+            {
+                statusMsg = "لم يتم العثور على مسار ماسورة مطابق لإضافة الأسلاك إليه.";
+                return false;
+            }
+
+            if (conductorUpdates != null)
+            {
+                if (!string.IsNullOrWhiteSpace(conductorUpdates.PanelName))
+                    target.Config.PanelName = conductorUpdates.PanelName;
+                if (!string.IsNullOrWhiteSpace(conductorUpdates.CircuitName))
+                    target.Config.CircuitName = conductorUpdates.CircuitName;
+                target.Config.ConductorMode = string.IsNullOrWhiteSpace(conductorUpdates.ConductorMode)
+                    ? "wires"
+                    : conductorUpdates.ConductorMode;
+                target.Config.WorkMode = string.Equals(target.Config.ConductorMode, "cable", StringComparison.OrdinalIgnoreCase)
+                    ? "cable"
+                    : "wires";
+                target.Config.CableType = conductorUpdates.CableType;
+                target.Config.CableCores = conductorUpdates.CableCores;
+                target.Config.CableSizeMm2 = conductorUpdates.CableSizeMm2;
+                target.Config.Wires.Clear();
+                if (conductorUpdates.Wires != null)
+                {
+                    for (int i = 0; i < conductorUpdates.Wires.Count; i++)
+                        target.Config.Wires.Add(conductorUpdates.Wires[i].Clone());
+                }
+            }
+
+            MaterializeShopRouteInDwg(doc, target, true, true, createdIds, erasedIds);
+            updatedRoute = target;
+            statusMsg = string.Format(CultureInfo.InvariantCulture,
+                "تم إدخال الموصلات ({0}) في مسار {1}/{2} ({3}) وتحديث الحصر الديناميكي. {4}",
+                target.Config.FormatConductorSummary(),
+                target.Config.PanelName,
+                target.Config.CircuitName,
+                target.Config.FormatCarrierSummary(),
+                target.ConduitFillNote);
+            return true;
+        }
+
+        internal static bool TryAddFlexibleWhip(
+            Document doc,
+            string routeId,
+            Point2d? nearPt,
+            double dropLengthM,
+            double flexDiaMm,
+            List<ObjectId> createdIds,
+            List<ObjectId> erasedIds,
+            out string statusMsg)
+        {
+            statusMsg = "";
+            if (doc == null || doc.Database == null)
+            {
+                statusMsg = "لا توجد لوحة أوتوكاد مفتوحة.";
+                return false;
+            }
+            Database db = doc.Database;
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+            double lenM = Math.Max(0.3, Math.Min(10.0, dropLengthM));
+            double diaMm = Math.Max(16.0, Math.Min(50.0, flexDiaMm));
+
+            ShopRouteRecord route = FindBestShopRouteTarget(db, state, routeId, nearPt, null, null);
+            if (route != null)
+            {
+                route.Config.FlexibleDropLengthM = lenM;
+                route.Config.FlexibleDiameterMm = diaMm;
+                MaterializeShopRouteInDwg(doc, route, true, true, createdIds, erasedIds);
+                statusMsg = string.Format(CultureInfo.InvariantCulture,
+                    "تمت إضافة فليكسبل {0:0}mm بطول {1:0.##}م على مسار {2}/{3} (الإجمالي بالمسار {4:0.##}م) وتحديث الحصر.",
+                    diaMm, lenM, route.Config.PanelName, route.Config.CircuitName, route.FlexibleConduitM);
+                return true;
+            }
+
+            // Standalone flexible whip point device
+            Point2d pt = nearPt.HasValue ? nearPt.Value : Point2d.Origin;
+            ShopDeviceRecord dev = new ShopDeviceRecord();
+            dev.DeviceKind = "flex_whip";
+            dev.LabelAr = string.Format(CultureInfo.InvariantCulture, "وصلة فليكسبل {0:0}mm", diaMm);
+            dev.X = pt.X;
+            dev.Y = pt.Y;
+            dev.FlexibleDropM = lenM;
+            dev.Count = 1;
+            PlaceShopDeviceOnPlan(doc, dev, createdIds, erasedIds);
+            statusMsg = string.Format(CultureInfo.InvariantCulture,
+                "تمت إضافة وصلة فليكسبل {0:0}mm بطول {1:0.##}م وتحديث الحصر الحي.",
+                diaMm, lenM);
+            return true;
+        }
+
+        internal static bool TryDeleteShopRoute(
+            Document doc,
+            string routeId,
+            Point2d? nearPt,
+            List<ObjectId> createdIds,
+            List<ObjectId> erasedIds,
+            out string statusMsg)
+        {
+            statusMsg = "";
+            if (doc == null || doc.Database == null)
+            {
+                statusMsg = "لا توجد لوحة أوتوكاد مفتوحة.";
+                return false;
+            }
+            Database db = doc.Database;
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+            ShopRouteRecord target = FindBestShopRouteTarget(db, state, routeId, nearPt, null, null);
+            if (target == null)
+            {
+                statusMsg = "لم يتم العثور على المسار المطلوب حذفه.";
+                return false;
+            }
+
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                EraseHandlesSafe(db, tr, target.SpanHandles, erasedIds);
+                EraseHandlesSafe(db, tr, target.FittingHandles, erasedIds);
+                EraseHandlesSafe(db, tr, target.TagHandles, erasedIds);
+                EraseHandlesSafe(db, tr, target.CrossingArcHandles, erasedIds);
+                for (int bi = 0; bi < target.Boxes.Count; bi++)
+                    EraseHandlesSafe(db, tr, new string[] { target.Boxes[bi].BlockHandle }, erasedIds);
+
+                state.Routes.Remove(target);
+                SaveShopStateToDwgNod(db, tr, state);
+                tr.Commit();
+            }
+
+            UpsertShopBoqTable(doc, createdIds, erasedIds, false);
+            statusMsg = string.Format(CultureInfo.InvariantCulture,
+                "تم حذف مسار {0}/{1} وطرح كمياته تلقائياً من جدول الحصر الحي.",
+                target.Config.PanelName, target.Config.CircuitName);
+            return true;
+        }
+
+        internal static ShopDeviceRecord PlaceShopDeviceOnPlan(
+            Document doc,
+            ShopDeviceRecord dev,
+            List<ObjectId> createdIds,
+            List<ObjectId> erasedIds)
+        {
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            if (dev == null) dev = new ShopDeviceRecord();
+            if (string.IsNullOrWhiteSpace(dev.DeviceId))
+                dev.DeviceId = Guid.NewGuid().ToString("N").Substring(0, 6);
+            dev.DeviceKind = string.IsNullOrWhiteSpace(dev.DeviceKind) ? "socket_16a" : dev.DeviceKind.Trim().ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(dev.LabelAr))
+                dev.LabelAr = DefaultDeviceLabelAr(dev.DeviceKind);
+            dev.Count = Math.Max(1, dev.Count);
+
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+
+                // Auto-enrich luminaire label/tag from Legend catalog if LegendTag provided
+                if (string.Equals(dev.DeviceKind, "luminaire", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(dev.LegendTag) &&
+                    string.IsNullOrWhiteSpace(dev.SpecSummary))
+                {
+                    try
+                    {
+                        ProjectLegendSpecItem legItem;
+                        string legMatchedBy;
+                        if (TryResolveLegendLuminaire(doc, db, tr, bt, unitsPerM, null, dev.LegendTag, false, out legItem, out legMatchedBy) &&
+                            legItem != null && !string.IsNullOrWhiteSpace(legItem.Description))
+                        {
+                            dev.SpecSummary = legItem.Description;
+                            dev.LabelAr = "كشاف إنارة: " + legItem.Description;
+                        }
+                    }
+                    catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.LegendLookupDevice", ex); }
+                }
+
+                Entity sym = BuildShopDeviceSymbolEntity(db, ms, tr, dev, unitsPerM, createdIds);
+                if (sym != null)
+                    dev.BlockHandle = sym.Handle.ToString();
+
+                ShopDynamicNetworkState state = GetOrLoadShopState(db);
+                state.Devices.Add(dev);
+                SaveShopStateToDwgNod(db, tr, state);
+                tr.Commit();
+            }
+
+            UpsertShopBoqTable(doc, createdIds, erasedIds, false);
+            return dev;
+        }
+
+        private static Entity BuildShopDeviceSymbolEntity(
+            Database db,
+            BlockTableRecord ms,
+            Transaction tr,
+            ShopDeviceRecord dev,
+            double unitsPerM,
+            List<ObjectId> createdIds)
+        {
+            string safeLayer = EnsureLayerSafe(db, tr, ShopDevLayer, 4, "Continuous");
+            string safeKind = Regex.Replace((dev.DeviceKind ?? "DEV").ToUpperInvariant(), @"[^A-Z0-9_]", "_");
+            string safeBlockName = "AIENG_SHOP_DEV_" + safeKind;
+            double r = (dev.DeviceKind == "luminaire" ? 0.20 : (dev.DeviceKind == "pull_box" ? 0.14 : 0.11)) * unitsPerM;
+
+            BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+            ObjectId btrId;
+            if (!bt.Has(safeBlockName))
+            {
+                bt.UpgradeOpen();
+                BlockTableRecord btr = new BlockTableRecord();
+                btr.Name = safeBlockName;
+                btrId = bt.Add(btr);
+                tr.AddNewlyCreatedDBObject(btr, true);
+
+                if (dev.DeviceKind == "luminaire")
+                {
+                    Polyline rect = new Polyline();
+                    rect.AddVertexAt(0, new Point2d(-r, -r * 0.65), 0.0, 0.0, 0.0);
+                    rect.AddVertexAt(1, new Point2d(r, -r * 0.65), 0.0, 0.0, 0.0);
+                    rect.AddVertexAt(2, new Point2d(r, r * 0.65), 0.0, 0.0, 0.0);
+                    rect.AddVertexAt(3, new Point2d(-r, r * 0.65), 0.0, 0.0, 0.0);
+                    rect.Closed = true;
+                    rect.Layer = "0";
+                    btr.AppendEntity(rect); tr.AddNewlyCreatedDBObject(rect, true);
+                    Line diag = new Line(new Point3d(-r, -r * 0.65, 0.0), new Point3d(r, r * 0.65, 0.0));
+                    diag.Layer = "0";
+                    btr.AppendEntity(diag); tr.AddNewlyCreatedDBObject(diag, true);
+                }
+                else
+                {
+                    Circle c = new Circle(Point3d.Origin, Vector3d.ZAxis, r);
+                    c.Layer = "0";
+                    btr.AppendEntity(c); tr.AddNewlyCreatedDBObject(c, true);
+                }
+
+                string code = dev.DeviceKind == "socket_16a" ? "16A"
+                    : (dev.DeviceKind == "socket_double" ? "2x16"
+                    : (dev.DeviceKind == "socket_ac_20a" ? "AC"
+                    : (dev.DeviceKind == "switch_1g" ? "S1"
+                    : (dev.DeviceKind == "switch_2g" ? "S2"
+                    : (dev.DeviceKind == "switch_2way" ? "2W"
+                    : (dev.DeviceKind == "pull_box" ? "PB"
+                    : (dev.DeviceKind == "flex_whip" ? "FX" : "L")))))));
+                DBText txt = new DBText();
+                txt.TextString = code;
+                txt.Height = r * 0.72;
+                txt.Position = new Point3d(-r * 0.52, -r * 0.32, 0.0);
+                txt.Layer = "0";
+                btr.AppendEntity(txt); tr.AddNewlyCreatedDBObject(txt, true);
+            }
+            else
+            {
+                btrId = bt[safeBlockName];
+            }
+
+            BlockReference br = new BlockReference(new Point3d(dev.X, dev.Y, 0.0), btrId);
+            br.Layer = safeLayer;
+            br.ColorIndex = dev.DeviceKind.StartsWith("switch") ? (short)6
+                : (dev.DeviceKind == "luminaire" ? (short)2
+                : (dev.DeviceKind == "flex_whip" ? (short)3 : (short)4));
+            ms.AppendEntity(br);
+            tr.AddNewlyCreatedDBObject(br, true);
+            if (createdIds != null) createdIds.Add(br.ObjectId);
+
+            AttachShopXData(db, tr, br, ShopDevRegApp, SimpleJson.Serialize(new Dictionary<string, object>
+            {
+                { "device_id", dev.DeviceId },
+                { "device_kind", dev.DeviceKind },
+                { "panel", dev.PanelName },
+                { "circuit", dev.CircuitName }
+            }));
+            return br;
+        }
+
         // Dispatcher entry point exposed to CadToolExecutor & AI Agent
-        private static Dictionary<string, object> ExecuteElectricalShopDrawing(Document doc, Dictionary<string, object> args)
+        internal static Dictionary<string, object> ExecuteElectricalShopDrawing(Document doc, Dictionary<string, object> args)
         {
             string action = (GetStr(args, "action") ?? "status").Trim().ToLowerInvariant();
             Database db = doc.Database;
@@ -2100,7 +3236,8 @@ namespace AIEngineer.AutoCAD
                     { "cable_sizes_mm2", s_shopCableSizesMm2 },
                     { "wire_sizes_mm2", s_shopWireSizesMm2 },
                     { "wire_presets", new string[] { "P+N+E", "P+R+E", "P+R+N+E", "R+N+E", "P+2R+N+E" } },
-                    { "box_kinds", new string[] { "junction_box", "pull_box", "switch_box", "lamp_box", "socket_box" } }
+                    { "box_kinds", new string[] { "junction_box", "pull_box", "switch_box", "lamp_box", "socket_box" } },
+                    { "device_kinds", new string[] { "socket_16a", "socket_double", "socket_ac_20a", "switch_1g", "switch_2g", "switch_2way", "luminaire", "pull_box", "back_box", "flex_whip" } }
                 };
             }
 
@@ -2124,7 +3261,8 @@ namespace AIEngineer.AutoCAD
                 if (string.IsNullOrWhiteSpace(cfg.RouteId))
                     cfg.RouteId = Guid.NewGuid().ToString("N").Substring(0, 8);
                 string wirePreset = GetStr(args, "wire_preset");
-                if (!string.IsNullOrWhiteSpace(wirePreset) && !args.ContainsKey("wires"))
+                if (!string.Equals(cfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(wirePreset) && !args.ContainsKey("wires"))
                     ApplyWirePreset(cfg, wirePreset, GetDouble(args, "wire_size_mm2", 2.5));
 
                 List<Point2d> verts = new List<Point2d>();
@@ -2176,6 +3314,136 @@ namespace AIEngineer.AutoCAD
                 return res;
             }
 
+            if (action == "assign_wires_to_route")
+            {
+                ShopRouteConfig cfg = DictToShopConfig(args.ContainsKey("config") ? args["config"] as Dictionary<string, object> : args);
+                if (string.Equals(cfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase))
+                    cfg.ConductorMode = "wires";
+                string wirePreset = GetStr(args, "wire_preset");
+                if (!string.IsNullOrWhiteSpace(wirePreset) && !args.ContainsKey("wires"))
+                    ApplyWirePreset(cfg, wirePreset, GetDouble(args, "wire_size_mm2", 2.5));
+
+                Point2d? nearPt = null;
+                if (args.ContainsKey("x") && args.ContainsKey("y"))
+                    nearPt = new Point2d(GetDouble(args, "x", 0.0), GetDouble(args, "y", 0.0));
+
+                List<ObjectId> created = new List<ObjectId>();
+                List<ObjectId> erased = new List<ObjectId>();
+                ShopRouteRecord updated;
+                string msg;
+                bool ok = TryAssignConductorsToExistingRoute(doc, GetStr(args, "route_id"), nearPt, cfg, created, erased, out updated, out msg);
+                if (ok)
+                {
+                    PushUndoEntry(doc, new CadUndoEntry
+                    {
+                        ToolName = "electrical_shop_drawing",
+                        Summary = "Assign Conductors to Route " + updated.RouteId,
+                        CreatedIds = created,
+                        ErasedIds = erased
+                    });
+                }
+                Dictionary<string, object> res = ok && updated != null
+                    ? ShopRouteToDict(updated)
+                    : new Dictionary<string, object>();
+                res["ok"] = ok;
+                res["message"] = msg;
+                return res;
+            }
+
+            if (action == "add_flexible_whip")
+            {
+                Point2d? nearPt = null;
+                if (args.ContainsKey("x") && args.ContainsKey("y"))
+                    nearPt = new Point2d(GetDouble(args, "x", 0.0), GetDouble(args, "y", 0.0));
+                double dropLen = GetDouble(args, "flexible_drop_m", GetDouble(args, "drop_length_m", 1.2));
+                double flexDia = GetDouble(args, "flexible_diameter_mm", 20.0);
+                List<ObjectId> created = new List<ObjectId>();
+                List<ObjectId> erased = new List<ObjectId>();
+                string msg;
+                bool ok = TryAddFlexibleWhip(doc, GetStr(args, "route_id"), nearPt, dropLen, flexDia, created, erased, out msg);
+                if (ok)
+                {
+                    PushUndoEntry(doc, new CadUndoEntry
+                    {
+                        ToolName = "electrical_shop_drawing",
+                        Summary = "Add Flexible Whip",
+                        CreatedIds = created,
+                        ErasedIds = erased
+                    });
+                }
+                return new Dictionary<string, object> { { "ok", ok }, { "message", msg } };
+            }
+
+            if (action == "place_device")
+            {
+                ShopDeviceRecord dev = new ShopDeviceRecord();
+                dev.DeviceKind = GetStr(args, "device_kind") ?? GetStr(args, "box_kind") ?? "socket_16a";
+                dev.LabelAr = GetStr(args, "label_ar") ?? DefaultDeviceLabelAr(dev.DeviceKind);
+                dev.LegendTag = GetStr(args, "legend_tag") ?? "";
+                dev.SpecSummary = GetStr(args, "spec_summary") ?? "";
+                dev.PanelName = GetStr(args, "panel_name") ?? "DB-1";
+                dev.CircuitName = GetStr(args, "circuit_name") ?? "";
+                dev.X = GetDouble(args, "x", 0.0);
+                dev.Y = GetDouble(args, "y", 0.0);
+                dev.FlexibleDropM = Math.Max(0.0, GetDouble(args, "flexible_drop_m", 0.0));
+                dev.Count = Math.Max(1, GetInt(args, "count", 1));
+
+                List<ObjectId> created = new List<ObjectId>();
+                List<ObjectId> erased = new List<ObjectId>();
+                PlaceShopDeviceOnPlan(doc, dev, created, erased);
+                PushUndoEntry(doc, new CadUndoEntry
+                {
+                    ToolName = "electrical_shop_drawing",
+                    Summary = "Place Shop Device (" + dev.DeviceKind + ")",
+                    CreatedIds = created,
+                    ErasedIds = erased
+                });
+                return new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "device_id", dev.DeviceId },
+                    { "device_kind", dev.DeviceKind },
+                    { "label_ar", dev.LabelAr },
+                    { "count", dev.Count }
+                };
+            }
+
+            if (action == "delete_route")
+            {
+                Point2d? nearPt = null;
+                if (args.ContainsKey("x") && args.ContainsKey("y"))
+                    nearPt = new Point2d(GetDouble(args, "x", 0.0), GetDouble(args, "y", 0.0));
+                List<ObjectId> created = new List<ObjectId>();
+                List<ObjectId> erased = new List<ObjectId>();
+                string msg;
+                bool ok = TryDeleteShopRoute(doc, GetStr(args, "route_id"), nearPt, created, erased, out msg);
+                return new Dictionary<string, object> { { "ok", ok }, { "message", msg } };
+            }
+
+            if (action == "check_conduit_fill")
+            {
+                ShopDynamicNetworkState fillState = GetOrLoadShopState(db);
+                List<object> checks = new List<object>();
+                for (int i = 0; i < fillState.Routes.Count; i++)
+                {
+                    ShopRouteRecord r = fillState.Routes[i];
+                    RecomputeRouteTotals(r);
+                    checks.Add(new Dictionary<string, object>
+                    {
+                        { "route_id", r.RouteId },
+                        { "panel_circuit", r.Config.PanelName + "/" + r.Config.CircuitName },
+                        { "carrier", r.Config.FormatCarrierSummary() },
+                        { "conductors", r.Config.FormatConductorSummary() },
+                        { "fill_percent", r.ConduitFillPercent },
+                        { "max_percent", r.ConduitFillMaxPercent },
+                        { "compliant", r.ConduitFillCompliant },
+                        { "pull_box_recommended", r.PullBoxRecommended },
+                        { "note", r.ConduitFillNote }
+                    });
+                }
+                return new Dictionary<string, object> { { "ok", true }, { "routes", checks } };
+            }
+
             if (action == "place_box")
             {
                 double x = GetDouble(args, "x", 0.0);
@@ -2222,11 +3490,28 @@ namespace AIEngineer.AutoCAD
                 return boqRes;
             }
 
+            if (action == "resolve_crossings")
+                return ExecuteResolveCrossingsAction(doc, args);
+
+            if (action == "route_parallel_bank")
+                return ExecuteRouteParallelBank(doc, args);
+
+            if (action == "branch_from_bank")
+                return ExecuteBranchFromBank(doc, args);
+
+            if (action == "add_tray_branch")
+                return ExecuteAddTrayBranch(doc, args);
+
+            if (action == "add_tray_vertical_drop")
+                return ExecuteAddTrayVerticalDrop(doc, args);
+
             // Default: status
             ShopDynamicNetworkState st = GetOrLoadShopState(db);
             Dictionary<string, object> stOut = SerializeShopState(st);
             stOut["ok"] = true;
             stOut["routes_count"] = st.Routes.Count;
+            stOut["devices_count"] = st.Devices.Count;
+            stOut["tray_fittings_count"] = st.TrayFittings.Count;
             return stOut;
         }
     }

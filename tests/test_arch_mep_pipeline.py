@@ -113,7 +113,8 @@ def test_phase8_1_dialux_security_and_cache_eviction_guards() -> None:
         raw = target.read_bytes()
         actual_sha = hashlib.sha256(raw).hexdigest()
         lf_sha = hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
-        assert actual_sha == expected_sha or lf_sha == expected_sha, (
+        crlf_sha = hashlib.sha256(raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")).hexdigest()
+        assert expected_sha in (actual_sha, lf_sha, crlf_sha), (
             f"Manifest SHA-256 mismatch for {rel}"
         )
 

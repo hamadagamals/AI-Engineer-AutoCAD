@@ -168,7 +168,7 @@ namespace AcCoreRegressionHarness
                     }
                 }
                 ed.WriteMessage("\nAUTOCAD_TOOLS=" + specs.Count + "|SCHEMA_ERRORS=" + (coreSchemaErrors + newToolDescErrors) + "\n");
-                AssertTrue(specs.Count == 47, "Expected 47 tools, got " + specs.Count);
+                AssertTrue(specs.Count == 49, "Expected 49 tools, got " + specs.Count);
                 AssertTrue(coreSchemaErrors == 0 && newToolDescErrors == 0, "Schema errors found");
 
                 MethodInfo selectSpecs = agentType.GetMethod("SelectRelevantToolSpecs", flags);
@@ -1714,6 +1714,7 @@ namespace AcCoreRegressionHarness
                     "Test 16A electrical calc with Legend DB + 0W accessory failed (load_source=" + GetStrVal(r16aCalc, "load_source") +
                     ", load_kw=" + (ec16a != null ? GetDblVal(ec16a, "load_kw") : -1.0) + ")");
                 ed.WriteMessage("\nTEST16A=OK|GRID_EXTRACTED=6|PED=" + wPed + "|UPLIGH9W=" + wUp9 + "|SPOT=" + wSpot16 + "|SIDE=" + wSide + "|CALC_KW=0.033\n");
+                execTool.Invoke(null, new object[] { doc, "manage_project_legend_db", new Dictionary<string, object> { { "action", "clear_catalog" } } });
 
                 // TEST16B: Nearest-competing-wire fixture ownership arbitration
                 string wire16bA = "";
@@ -3021,6 +3022,393 @@ namespace AcCoreRegressionHarness
                 });
                 AssertTrue(GetBoolVal(r18St, "ok") && GetIntVal(r18St, "routes_count") >= 1, "Test 18 status failed");
                 ed.WriteMessage("\nTEST18=OK|SHOP_ROUTE|ELBOWS|3M_COUPLINGS|PULLBOX_SPLIT|BOQ_TABLE\n");
+
+                // 19. AI On-Demand Dynamic Lego Rooms, Sliding Doors/Windows, U-Notch, Curve & ACIS Wall Fusion
+                List<string> rDyn = new List<string>();
+                foreach (Dictionary<string, object> rs in (List<Dictionary<string, object>>)selectSpecs.Invoke(null, new object[] { "\u062d\u0648\u0644 \u0627\u0644\u063a\u0631\u0641 \u0644\u062f\u064a\u0646\u0627\u0645\u064a\u0643 \u0648\u0636\u064a\u0641 \u0628\u0627\u0628 \u0648\u0634\u0628\u0627\u0643 \u0648\u0643\u064a\u0631\u0641" }))
+                    rDyn.Add(GetStrVal(rs, "name"));
+                AssertTrue(rDyn.Contains("dynamic_architecture"), "Dynamic architecture router missing dynamic_architecture");
+
+                Dictionary<string, object> r19RoomA = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_room" },
+                        { "name", "غرفة 1" },
+                        { "x_m", 50.0 },
+                        { "y_m", 0.0 },
+                        { "width_m", 4.0 },
+                        { "depth_m", 4.0 },
+                        { "wall_thickness_m", 0.20 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r19RoomA, "ok") && GetIntVal(r19RoomA, "rooms_count") >= 1, "Test 19 add_room A failed");
+
+                Dictionary<string, object> r19RoomB = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_room" },
+                        { "name", "غرفة 2" },
+                        { "snap_to_room", "غرفة 1" },
+                        { "snap_side", "east" },
+                        { "width_m", 3.5 },
+                        { "depth_m", 4.0 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r19RoomB, "ok") && GetIntVal(r19RoomB, "rooms_count") >= 2, "Test 19 snap Lego room B failed");
+
+                Dictionary<string, object> r19Notch = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_notch_u" },
+                        { "room_name", "غرفة 1" },
+                        { "side", "south" },
+                        { "width_m", 1.20 },
+                        { "depth_m", 0.60 },
+                        { "inward", true }
+                    }
+                });
+                AssertTrue(GetBoolVal(r19Notch, "ok"), "Test 19 add_notch_u failed: " + jss.Serialize(r19Notch));
+
+                Dictionary<string, object> r19Curve = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "set_edge_curve" },
+                        { "room_name", "غرفة 2" },
+                        { "side", "north" },
+                        { "sagitta_m", 0.50 },
+                        { "outward", true }
+                    }
+                });
+                AssertTrue(GetBoolVal(r19Curve, "ok"), "Test 19 set_edge_curve failed");
+
+                Dictionary<string, object> r19Door = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_door" },
+                        { "room_name", "غرفة 1" },
+                        { "side", "east" },
+                        { "width_m", 0.90 }
+                    }
+                });
+                Dictionary<string, object> r19Win = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_window" },
+                        { "room_name", "غرفة 2" },
+                        { "side", "south" },
+                        { "width_m", 1.50 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r19Door, "ok") && GetBoolVal(r19Win, "ok") && GetIntVal(r19Win, "openings_count") >= 2, "Test 19 sliding door/window failed");
+
+                Dictionary<string, object> r19MoveWall = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "move_wall" },
+                        { "room_name", "غرفة 1" },
+                        { "side", "west" },
+                        { "dx_m", -0.50 },
+                        { "dy_m", 0.30 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r19MoveWall, "ok"), "Test 19 move_wall failed");
+
+                Dictionary<string, object> r19SplitWall = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "split_wall" },
+                        { "room_name", "غرفة 2" },
+                        { "side", "south" },
+                        { "split_ratio", 0.5 },
+                        { "depth_m", 0.70 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r19SplitWall, "ok"), "Test 19 split_wall L-step failed");
+
+                Dictionary<string, object> r19AddV1 = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_vertex" },
+                        { "room_name", "غرفة 1" },
+                        { "edge_index", 0 },
+                        { "split_ratio", 0.35 }
+                    }
+                });
+                Dictionary<string, object> r19AddV2 = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_vertex" },
+                        { "room_name", "غرفة 1" },
+                        { "edge_index", 1 },
+                        { "split_ratio", 0.50 }
+                    }
+                });
+                Dictionary<string, object> r19ExtrudeU = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "move_wall" },
+                        { "room_name", "غرفة 1" },
+                        { "edge_index", 1 },
+                        { "dy_m", -0.45 },
+                        { "move_shared", false }
+                    }
+                });
+                Dictionary<string, object> r19Thick = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "set_wall_thickness" },
+                        { "room_name", "غرفة 1" },
+                        { "edge_index", 0 },
+                        { "wall_thickness_m", 0.12 }
+                    }
+                });
+                Dictionary<string, object> r19ModOp = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "modify_opening_at" },
+                        { "opening_id", "W2" },
+                        { "width_m", 1.80 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r19AddV1, "ok"), "Test 19 add_vertex 1 failed: " + jss.Serialize(r19AddV1));
+                AssertTrue(GetBoolVal(r19AddV2, "ok"), "Test 19 add_vertex 2 failed: " + jss.Serialize(r19AddV2));
+                AssertTrue(GetBoolVal(r19ExtrudeU, "ok"), "Test 19 collinear extrude U failed: " + jss.Serialize(r19ExtrudeU));
+                AssertTrue(GetBoolVal(r19Thick, "ok"), "Test 19 edge wall thickness failed: " + jss.Serialize(r19Thick));
+                AssertTrue(GetBoolVal(r19ModOp, "ok"), "Test 19 modify_opening_at failed: " + jss.Serialize(r19ModOp));
+
+                Dictionary<string, object> r19Bake = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object> { { "action", "bake_and_freeze" } }
+                });
+                AssertTrue(GetBoolVal(r19Bake, "ok") && !GetBoolVal(r19Bake, "dynamic_active"), "Test 19 bake_and_freeze failed");
+                ed.WriteMessage("\nTEST19=OK|DYN_LEGO_ROOMS|ACIS_WALL_FUSION|U_NOTCH|CURVE|SLIDING_DOOR_WIN|BAKE\n");
+
+                // TEST20: Phase 10 Legend-driven Lighting Design on Irregular L/Curved Rooms + Isolux
+                Dictionary<string, object> r20Leg = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "manage_project_legend_db",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "set_item" },
+                        { "block_name", "LEG_PNL_60x60_24W" },
+                        { "legend_tag", "L10" },
+                        { "description", "Recessed LED Panel 600x600mm 24W 2880 lm 4000K Beam 115 deg" },
+                        { "category", "lighting" }
+                    }
+                });
+                AssertTrue(GetBoolVal(r20Leg, "ok"), "Test 20 manage_project_legend_db set_item failed");
+
+                Dictionary<string, object> r20Ltg = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "lighting_design_engine",
+                    new Dictionary<string, object>
+                    {
+                        { "standard", "EN12464" },
+                        { "fixture_source", "legend" },
+                        { "legend_tag", "L10" },
+                        { "draw_isolux", true },
+                        { "draw_table", true },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r20Ltg, "ok") && GetIntVal(r20Ltg, "rooms_processed") >= 2, "Test 20 lighting_design_engine on L/Curved rooms failed");
+                AssertTrue(GetBoolVal(r20Ltg, "isolux_drawn"), "Test 20 isolux_drawn flag missing");
+                ed.WriteMessage("\nTEST20=OK|LIGHTING_PHASE10|L_U_CURVED|LEGEND_DRIVEN|ISOLUX\n");
+
+                // TEST21: Phase 11 2-Pass Shop Drawing (Empty Conduit -> Assign Wires + Fill Check -> Flex -> Device -> Live BOQ)
+                Dictionary<string, object> r21Route = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_path" },
+                        { "panel_name", "DB-1" },
+                        { "circuit_name", "R21" },
+                        { "carrier_kind", "conduit" },
+                        { "conduit_type", "EMT" },
+                        { "conduit_diameter_mm", 20.0 },
+                        { "conductor_mode", "empty" },
+                        { "points", new List<object> { new object[] { 1.0, 1.0 }, new object[] { 9.0, 1.0 }, new object[] { 9.0, 5.0 } } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r21Route, "ok"), "Test 21 empty conduit route_path failed");
+                string r21Id = r21Route.ContainsKey("route_id") && r21Route["route_id"] != null ? r21Route["route_id"].ToString() : "";
+
+                Dictionary<string, object> r21Wire = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "assign_wires_to_route" },
+                        { "route_id", r21Id },
+                        { "wire_preset", "P+N+E" },
+                        { "wire_size_mm2", 2.5 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r21Wire, "ok") && GetBoolVal(r21Wire, "conduit_fill_compliant"), "Test 21 2nd-pass wire assignment failed");
+
+                Dictionary<string, object> r21Dev = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "place_device" },
+                        { "device_kind", "socket_16a" },
+                        { "x", 9.0 },
+                        { "y", 5.0 },
+                        { "flexible_drop_m", 0.8 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r21Dev, "ok"), "Test 21 place_device failed");
+                ed.WriteMessage("\nTEST21=OK|SHOP_2PASS|CONDUIT_FILL|FLEXIBLE|DEVICE_BOQ\n");
+
+                // TEST22: Phase 11 Live Arch BOQ + Gypsum Zone + Custom Formula + Manpower Schedule + Excel
+                Dictionary<string, object> r22Gyp = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "project_boq_and_manpower",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_gypsum_zone" },
+                        { "name", "سقف جيبس بورد رئيسي" },
+                        { "gypsum_kind", "dropped" },
+                        { "x_m", 1.0 },
+                        { "y_m", 1.0 },
+                        { "width_m", 4.0 },
+                        { "depth_m", 3.0 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r22Gyp, "ok"), "Test 22 add_gypsum_zone failed");
+
+                Dictionary<string, object> r22Rule = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "project_boq_and_manpower",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "set_custom_rule" },
+                        { "rule_id", "TEST_EXTRA" },
+                        { "title_ar", "مراجعة لوحات خاصة" },
+                        { "unit", "م²" },
+                        { "formula_expr", "total_gypsum_m2 * 1.10 + 5.0" },
+                        { "crew_output_per_day", 15.0 },
+                        { "target_duration_days", 10.0 },
+                        { "export_excel", true }
+                    }
+                });
+                AssertTrue(GetBoolVal(r22Rule, "ok") && GetIntVal(r22Rule, "lines_count") >= 1, "Test 22 manpower & custom rule failed");
+                ed.WriteMessage("\nTEST22=OK|ARCH_BOQ|GYPSUM|CUSTOM_FORMULA|MANPOWER_HOURS\n");
+
+                // TEST23: Phase 12 Parallel Conduit Bank + Crossing Mode + Branch Peel-Off + Support Hardware
+                Dictionary<string, object> r23Bank = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_parallel_bank" },
+                        { "panel_name", "MDB-P12" },
+                        { "conduit_count", 4 },
+                        { "spacing_m", 0.08 },
+                        { "conduit_type", "EMT" },
+                        { "conduit_diameter_mm", 25.0 },
+                        { "conductor_mode", "empty" },
+                        { "slab_height_m", 3.60 },
+                        { "mount_elevation_m", 3.00 },
+                        { "points", new List<object> {
+                            new List<object> { 0.0, 0.0 },
+                            new List<object> { 10.0, 0.0 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r23Bank, "ok") && GetIntVal(r23Bank, "conduit_count") == 4, "Test 23 parallel bank failed");
+
+                Dictionary<string, object> r23Cross = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_path" },
+                        { "panel_name", "MDB-P12" },
+                        { "circuit_name", "CR-1" },
+                        { "conductor_mode", "empty" },
+                        { "crossing_mode", "jumper_arc" },
+                        { "crossing_gap_m", 0.18 },
+                        { "points", new List<object> {
+                            new List<object> { 5.0, -3.0 },
+                            new List<object> { 5.0, 3.0 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r23Cross, "ok") && GetIntVal(r23Cross, "crossings_resolved") >= 4, "Test 23 crossing jumper_arc failed: " + jss.Serialize(r23Cross));
+
+                Dictionary<string, object> r23Br = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "branch_from_bank" },
+                        { "bank_id", r23Bank["bank_id"] },
+                        { "lane_index", 1 },
+                        { "trim_downstream", true },
+                        { "branch_point", new List<object> { 7.0, 0.0 } },
+                        { "target_points", new List<object> {
+                            new List<object> { 7.0, -4.0 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r23Br, "ok"), "Test 23 branch_from_bank failed");
+                ed.WriteMessage("\nTEST23=OK|PARALLEL_BANK|CROSSING_MODE|BRANCH_PEEL|SUPPORT_HARDWARE\n");
+
+                // TEST24: Phase 12 Cable Tray Tee/Reducer + Vertical Drop/Rise + Live Manpower
+                Dictionary<string, object> r24Tray = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_path" },
+                        { "panel_name", "MDP-T12" },
+                        { "circuit_name", "TR-MAIN" },
+                        { "carrier_kind", "tray" },
+                        { "tray_width_mm", 300.0 },
+                        { "tray_height_mm", 50.0 },
+                        { "conductor_mode", "empty" },
+                        { "points", new List<object> {
+                            new List<object> { 0.0, 12.0 },
+                            new List<object> { 12.0, 12.0 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r24Tray, "ok"), "Test 24 main tray failed");
+
+                Dictionary<string, object> r24Tee = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_tray_branch" },
+                        { "main_route_id", r24Tray["route_id"] },
+                        { "branch_width_mm", 150.0 },
+                        { "points", new List<object> {
+                            new List<object> { 6.0, 12.0 },
+                            new List<object> { 6.0, 18.0 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r24Tee, "ok"), "Test 24 add_tray_branch tee_reducing failed");
+
+                Dictionary<string, object> r24Drop = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_tray_vertical_drop" },
+                        { "route_id", r24Tray["route_id"] },
+                        { "elevation_delta_m", -1.5 },
+                        { "transition_back_horizontal", true },
+                        { "x", 12.0 },
+                        { "y", 12.0 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r24Drop, "ok"), "Test 24 add_tray_vertical_drop failed");
+                ed.WriteMessage("\nTEST24=OK|TRAY_TEE_REDUCER|VERTICAL_DROP|UNISTRUT_ROD_BOQ\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

@@ -221,6 +221,33 @@ function Write-AutoCADBundlePackage(
         <Command Global="AIENGPANELMFG" Local="AIENGPANELMFG" />
         <Command Global="AIENGINVENTORY" Local="AIENGINVENTORY" />
         <Command Global="AIENGDIALUX" Local="AIENGDIALUX" />
+        <Command Global="AIENGSHOP" Local="AIENGSHOP" />
+        <Command Global="ESHOP" Local="ESHOP" />
+        <Command Global="AIENGSHOPBOX" Local="AIENGSHOPBOX" />
+        <Command Global="AIENGSHOPBOQ" Local="AIENGSHOPBOQ" />
+        <Command Global="AIENGSHOPSYNC" Local="AIENGSHOPSYNC" />
+        <Command Global="AIENGSHOPWIRE" Local="AIENGSHOPWIRE" />
+        <Command Global="AIENGSHOPDEV" Local="AIENGSHOPDEV" />
+        <Command Global="AIENGSHOPBANK" Local="AIENGSHOPBANK" />
+        <Command Global="AIENGTRAYFIT" Local="AIENGTRAYFIT" />
+        <Command Global="AIENGDYNARCH" Local="AIENGDYNARCH" />
+        <Command Global="AIENGDYNDOOR" Local="AIENGDYNDOOR" />
+        <Command Global="AIENGDYNWIN" Local="AIENGDYNWIN" />
+        <Command Global="AIENGDYNNOTCH" Local="AIENGDYNNOTCH" />
+        <Command Global="AIENGDYNWALL" Local="AIENGDYNWALL" />
+        <Command Global="AIENGDYNMOVE" Local="AIENGDYNMOVE" />
+        <Command Global="AIENGDYNSPLIT" Local="AIENGDYNSPLIT" />
+        <Command Global="AIENGDYNADDPT" Local="AIENGDYNADDPT" />
+        <Command Global="AIENGDYNDELPT" Local="AIENGDYNDELPT" />
+        <Command Global="AIENGDYNTHICK" Local="AIENGDYNTHICK" />
+        <Command Global="AIENGDYNOPWIDTH" Local="AIENGDYNOPWIDTH" />
+        <Command Global="AIENGDYNFLIPOP" Local="AIENGDYNFLIPOP" />
+        <Command Global="AIENGDYNDELOP" Local="AIENGDYNDELOP" />
+        <Command Global="AIENGDYNCURVE" Local="AIENGDYNCURVE" />
+        <Command Global="AIENGDYNBAKE" Local="AIENGDYNBAKE" />
+        <Command Global="AIENGDYNSYNC" Local="AIENGDYNSYNC" />
+        <Command Global="AIENGARCHBOQ" Local="AIENGARCHBOQ" />
+        <Command Global="AIENGMANPOWER" Local="AIENGMANPOWER" />
       </Commands>
     </ComponentEntry>
   </Components>
@@ -253,6 +280,33 @@ function Write-AutoCADBundlePackage(
         <Command Global="AIENGPANELMFG" Local="AIENGPANELMFG" />
         <Command Global="AIENGINVENTORY" Local="AIENGINVENTORY" />
         <Command Global="AIENGDIALUX" Local="AIENGDIALUX" />
+        <Command Global="AIENGSHOP" Local="AIENGSHOP" />
+        <Command Global="ESHOP" Local="ESHOP" />
+        <Command Global="AIENGSHOPBOX" Local="AIENGSHOPBOX" />
+        <Command Global="AIENGSHOPBOQ" Local="AIENGSHOPBOQ" />
+        <Command Global="AIENGSHOPSYNC" Local="AIENGSHOPSYNC" />
+        <Command Global="AIENGSHOPWIRE" Local="AIENGSHOPWIRE" />
+        <Command Global="AIENGSHOPDEV" Local="AIENGSHOPDEV" />
+        <Command Global="AIENGSHOPBANK" Local="AIENGSHOPBANK" />
+        <Command Global="AIENGTRAYFIT" Local="AIENGTRAYFIT" />
+        <Command Global="AIENGDYNARCH" Local="AIENGDYNARCH" />
+        <Command Global="AIENGDYNDOOR" Local="AIENGDYNDOOR" />
+        <Command Global="AIENGDYNWIN" Local="AIENGDYNWIN" />
+        <Command Global="AIENGDYNNOTCH" Local="AIENGDYNNOTCH" />
+        <Command Global="AIENGDYNWALL" Local="AIENGDYNWALL" />
+        <Command Global="AIENGDYNMOVE" Local="AIENGDYNMOVE" />
+        <Command Global="AIENGDYNSPLIT" Local="AIENGDYNSPLIT" />
+        <Command Global="AIENGDYNADDPT" Local="AIENGDYNADDPT" />
+        <Command Global="AIENGDYNDELPT" Local="AIENGDYNDELPT" />
+        <Command Global="AIENGDYNTHICK" Local="AIENGDYNTHICK" />
+        <Command Global="AIENGDYNOPWIDTH" Local="AIENGDYNOPWIDTH" />
+        <Command Global="AIENGDYNFLIPOP" Local="AIENGDYNFLIPOP" />
+        <Command Global="AIENGDYNDELOP" Local="AIENGDYNDELOP" />
+        <Command Global="AIENGDYNCURVE" Local="AIENGDYNCURVE" />
+        <Command Global="AIENGDYNBAKE" Local="AIENGDYNBAKE" />
+        <Command Global="AIENGDYNSYNC" Local="AIENGDYNSYNC" />
+        <Command Global="AIENGARCHBOQ" Local="AIENGARCHBOQ" />
+        <Command Global="AIENGMANPOWER" Local="AIENGMANPOWER" />
       </Commands>
     </ComponentEntry>
   </Components>

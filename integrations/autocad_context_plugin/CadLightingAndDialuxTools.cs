@@ -57,12 +57,20 @@ namespace AIEngineer.AutoCAD
             public double LengthM = 0.60;
             public double HeightM = 0.05;
             public double DownwardFraction = 0.92;
+            public double BeamAngleDeg = 115.0;
+            public double MaxShr = 1.45;
+            public string SpecSource = "preset";
+            public bool LumensEstimated = false;
+            public string LegendTag = "";
+            public string IpRating = "";
+            public int? CctKelvin;
+            public string MountingType = "Recessed";
             public double[] VerticalAngles = null;
             public double[] HorizontalAngles = null;
             public double[,] CandelaMatrix = null; // [phiIdx, thetaIdx] in cd total
         }
 
-        private sealed class LightingStandardRule
+        internal sealed class LightingStandardRule
         {
             public string SpaceCategory;
             public string StandardCode;
@@ -72,7 +80,7 @@ namespace AIEngineer.AutoCAD
             public double MaxLpdWm2;
         }
 
-        private sealed class RoomPolygonInfo
+        internal sealed class RoomPolygonInfo
         {
             public int Index;
             public string Id;
@@ -81,12 +89,67 @@ namespace AIEngineer.AutoCAD
             public string Handle;
             public List<Point2d> VerticesM = new List<Point2d>();
             public double AreaM2;
+            public double PerimeterM;
             public double MinXm;
             public double MinYm;
             public double MaxXm;
             public double MaxYm;
             public double CentroidXm;
             public double CentroidYm;
+            public double VisualCenterXm;
+            public double VisualCenterYm;
+            public bool HasCurves;
+            public bool IsCircularLike;
+            public bool IsRectilinear;
+            public double PrimaryAxisRad;
+        }
+
+        internal sealed class LightingGridPointLux
+        {
+            public double X;
+            public double Y;
+            public double DirectLux;
+            public double TotalLux;
+        }
+
+        internal sealed class LightingEvalSummary
+        {
+            public double AvgLux;
+            public double MinLux;
+            public double MaxLux;
+            public double UniformityU0;
+            public double IndirectLux;
+            public double DarkestXm;
+            public double DarkestYm;
+            public double ActualMaxShr;
+            public int EvalPointsCount;
+            public double BorderExclusionM;
+            public bool PassLux;
+            public bool PassU0;
+            public bool PassShr;
+            public bool PassLpd;
+            public bool PassCode;
+            public List<LightingGridPointLux> GridPoints = new List<LightingGridPointLux>();
+        }
+
+        internal sealed class LightingSubZone
+        {
+            public double X0;
+            public double Y0;
+            public double X1;
+            public double Y1;
+            public double Width { get { return Math.Max(0.0, X1 - X0); } }
+            public double Height { get { return Math.Max(0.0, Y1 - Y0); } }
+            public double Area { get { return Width * Height; } }
+            public int Nx = 1;
+            public int Ny = 1;
+        }
+
+        private static double ClampDouble(double v, double lo, double hi)
+        {
+            if (v < lo) return lo;
+            if (v > hi) return hi;
+            return v;
         }
 
         private static string NormalizeRoomMatchText(string raw)
@@ -231,7 +294,7 @@ namespace AIEngineer.AutoCAD
             return rawUnitsPerM;
         }
 
-        private static bool IsPointInPolygon2D(List<Point2d> poly, double x, double y)
+        internal static bool IsPointInPolygon2D(List<Point2d> poly, double x, double y)
         {
             if (poly == null || poly.Count < 3) return false;
             bool inside = false;
@@ -245,6 +308,292 @@ namespace AIEngineer.AutoCAD
                 if (intersect) inside = !inside;
             }
             return inside;
+        }
+
+        internal static double PointToSegmentDistance2D(double px, double py, double ax, double ay, double bx, double by)
+        {
+            double dx = bx - ax;
+            double dy = by - ay;
+            double lenSq = dx * dx + dy * dy;
+            if (lenSq <= 1e-12)
+                return Math.Sqrt((px - ax) * (px - ax) + (py - ay) * (py - ay));
+            double t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+            if (t < 0.0) t = 0.0;
+            else if (t > 1.0) t = 1.0;
+            double projX = ax + t * dx;
+            double projY = ay + t * dy;
+            return Math.Sqrt((px - projX) * (px - projX) + (py - projY) * (py - projY));
+        }
+
+        internal static double DistanceToPolygonBoundary(List<Point2d> poly, double x, double y)
+        {
+            if (poly == null || poly.Count < 2) return 0.0;
+            double best = double.MaxValue;
+            int n = poly.Count;
+            for (int i = 0; i < n; i++)
+            {
+                Point2d a = poly[i];
+                Point2d b = poly[(i + 1) % n];
+                double d = PointToSegmentDistance2D(x, y, a.X, a.Y, b.X, b.Y);
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        private static bool SegmentsProperlyIntersect2D(double ax, double ay, double bx, double by, double cx, double cy, double dx, double dy)
+        {
+            double rX = bx - ax, rY = by - ay;
+            double sX = dx - cx, sY = dy - cy;
+            double denom = rX * sY - rY * sX;
+            if (Math.Abs(denom) <= 1e-10) return false;
+            double qPx = cx - ax, qPy = cy - ay;
+            double t = (qPx * sY - qPy * sX) / denom;
+            double u = (qPx * rY - qPy * rX) / denom;
+            return (t > 1e-4 && t < 1.0 - 1e-4 && u > -1e-4 && u < 1.0 + 1e-4);
+        }
+
+        internal static bool IsSegmentInsidePolygon(List<Point2d> poly, double x1, double y1, double x2, double y2)
+        {
+            if (poly == null || poly.Count < 3) return false;
+            for (int k = 1; k <= 5; k++)
+            {
+                double f = k / 6.0;
+                double sx = x1 + (x2 - x1) * f;
+                double sy = y1 + (y2 - y1) * f;
+                if (!IsPointInPolygon2D(poly, sx, sy)) return false;
+            }
+            int n = poly.Count;
+            for (int i = 0; i < n; i++)
+            {
+                Point2d a = poly[i];
+                Point2d b = poly[(i + 1) % n];
+                if (SegmentsProperlyIntersect2D(x1, y1, x2, y2, a.X, a.Y, b.X, b.Y))
+                    return false;
+            }
+            return true;
+        }
+
+        internal static void ComputeInteriorVisualCenter(
+            List<Point2d> poly,
+            double minX,
+            double minY,
+            double maxX,
+            double maxY,
+            out double cx,
+            out double cy)
+        {
+            cx = (minX + maxX) * 0.5;
+            cy = (minY + maxY) * 0.5;
+            if (poly == null || poly.Count < 3) return;
+
+            double spanX = Math.Max(0.1, maxX - minX);
+            double spanY = Math.Max(0.1, maxY - minY);
+            double bestDist = IsPointInPolygon2D(poly, cx, cy) ? DistanceToPolygonBoundary(poly, cx, cy) : -1.0;
+            double bestX = cx, bestY = cy;
+
+            const int gridN = 14;
+            for (int iy = 0; iy < gridN; iy++)
+            {
+                double py = minY + spanY * (iy + 0.5) / gridN;
+                for (int ix = 0; ix < gridN; ix++)
+                {
+                    double px = minX + spanX * (ix + 0.5) / gridN;
+                    if (!IsPointInPolygon2D(poly, px, py)) continue;
+                    double d = DistanceToPolygonBoundary(poly, px, py);
+                    if (d > bestDist)
+                    {
+                        bestDist = d;
+                        bestX = px;
+                        bestY = py;
+                    }
+                }
+            }
+
+            // Two local 5x5 refinement levels around the best interior pole
+            double stepX = spanX / gridN;
+            double stepY = spanY / gridN;
+            for (int lvl = 0; lvl < 2; lvl++)
+            {
+                double curX = bestX, curY = bestY;
+                for (int dy = -2; dy <= 2; dy++)
+                {
+                    for (int dx = -2; dx <= 2; dx++)
+                    {
+                        double px = curX + dx * stepX * 0.4;
+                        double py = curY + dy * stepY * 0.4;
+                        if (!IsPointInPolygon2D(poly, px, py)) continue;
+                        double d = DistanceToPolygonBoundary(poly, px, py);
+                        if (d > bestDist)
+                        {
+                            bestDist = d;
+                            bestX = px;
+                            bestY = py;
+                        }
+                    }
+                }
+                stepX *= 0.35;
+                stepY *= 0.35;
+            }
+
+            if (bestDist < 0.0)
+            {
+                // Fallback midpoint test along vertex diagonals
+                for (int i = 0; i < poly.Count; i++)
+                {
+                    Point2d a = poly[i];
+                    Point2d b = poly[(i + 2) % poly.Count];
+                    double mx = (a.X + b.X) * 0.5, my = (a.Y + b.Y) * 0.5;
+                    if (IsPointInPolygon2D(poly, mx, my))
+                    {
+                        bestX = mx; bestY = my;
+                        break;
+                    }
+                }
+            }
+            cx = bestX;
+            cy = bestY;
+        }
+
+        internal static void ComputePolygonMetrics(
+            List<Point2d> verts,
+            bool hasCurves,
+            out double areaM2,
+            out double perimeterM,
+            out double centroidX,
+            out double centroidY,
+            out double minX,
+            out double minY,
+            out double maxX,
+            out double maxY,
+            out bool isRectilinear,
+            out bool isCircularLike,
+            out double primaryAxisRad)
+        {
+            areaM2 = 0.0;
+            perimeterM = 0.0;
+            centroidX = 0.0;
+            centroidY = 0.0;
+            minX = double.MaxValue;
+            minY = double.MaxValue;
+            maxX = double.MinValue;
+            maxY = double.MinValue;
+            isRectilinear = false;
+            isCircularLike = false;
+            primaryAxisRad = 0.0;
+
+            if (verts == null || verts.Count < 3)
+            {
+                minX = minY = maxX = maxY = 0.0;
+                return;
+            }
+
+            int n = verts.Count;
+            double area2 = 0.0;
+            double sx = 0.0, sy = 0.0;
+            double maxEdge = 0.0;
+            double cos4 = 0.0, sin4 = 0.0;
+
+            for (int i = 0; i < n; i++)
+            {
+                Point2d a = verts[i];
+                Point2d b = verts[(i + 1) % n];
+                if (a.X < minX) minX = a.X;
+                if (a.Y < minY) minY = a.Y;
+                if (a.X > maxX) maxX = a.X;
+                if (a.Y > maxY) maxY = a.Y;
+
+                double cross = a.X * b.Y - b.X * a.Y;
+                area2 += cross;
+                sx += (a.X + b.X) * cross;
+                sy += (a.Y + b.Y) * cross;
+
+                double dx = b.X - a.X;
+                double dy = b.Y - a.Y;
+                double len = Math.Sqrt(dx * dx + dy * dy);
+                perimeterM += len;
+                if (len > maxEdge) maxEdge = len;
+                if (len > 1e-4)
+                {
+                    double ang = Math.Atan2(dy, dx);
+                    cos4 += len * Math.Cos(4.0 * ang);
+                    sin4 += len * Math.Sin(4.0 * ang);
+                }
+            }
+
+            areaM2 = Math.Abs(area2) * 0.5;
+            if (Math.Abs(area2) > 1e-9)
+            {
+                centroidX = sx / (3.0 * area2);
+                centroidY = sy / (3.0 * area2);
+            }
+            else
+            {
+                centroidX = (minX + maxX) * 0.5;
+                centroidY = (minY + maxY) * 0.5;
+            }
+
+            if (Math.Abs(cos4) + Math.Abs(sin4) > 1e-9)
+            {
+                primaryAxisRad = 0.25 * Math.Atan2(sin4, cos4);
+                // Keep axis angle cleanly snapped if practically horizontal/vertical
+                if (Math.Abs(primaryAxisRad) < 0.015) primaryAxisRad = 0.0;
+            }
+
+            double circularity = (perimeterM > 1e-6) ? (4.0 * Math.PI * areaM2) / (perimeterM * perimeterM) : 0.0;
+            isCircularLike = (hasCurves && circularity >= 0.84) || circularity >= 0.92;
+
+            if (!hasCurves && n >= 4)
+            {
+                bool allOrtho = true;
+                for (int i = 0; i < n; i++)
+                {
+                    Point2d a = verts[i];
+                    Point2d b = verts[(i + 1) % n];
+                    double dx = b.X - a.X;
+                    double dy = b.Y - a.Y;
+                    double len = Math.Sqrt(dx * dx + dy * dy);
+                    if (len < 0.03) continue;
+                    double rel = Math.Atan2(dy, dx) - primaryAxisRad;
+                    double quarter = Math.Round(rel / (Math.PI * 0.5)) * (Math.PI * 0.5);
+                    if (Math.Abs(rel - quarter) > 0.065) // > ~3.7 deg
+                    {
+                        allOrtho = false;
+                        break;
+                    }
+                }
+                isRectilinear = allOrtho;
+            }
+        }
+
+        internal static double ComputeRoomIndexK(double areaM2, double perimeterM, double hm)
+        {
+            double safeA = Math.Max(0.25, areaM2);
+            double safeP = Math.Max(1.0, perimeterM);
+            double safeHm = Math.Max(0.5, hm);
+            // Generalized ECP / EN / CIBSE Room Index K = 2*A / (P*Hm) — exact for L, U, curved, and rectangular rooms
+            return (2.0 * safeA) / (safeP * safeHm);
+        }
+
+        internal static void ApplyBeamAndShrFromMetadata(PhotometricProfile p)
+        {
+            if (p == null) return;
+            string up = ((p.CatalogName ?? "") + " " + (p.Manufacturer ?? "") + " " + (p.MountingType ?? "")).ToUpperInvariant();
+            if (p.BeamAngleDeg <= 5.0 || Math.Abs(p.BeamAngleDeg - 115.0) < 1e-3)
+            {
+                if (up.Contains("SPOT") || up.Contains("MR16") || up.Contains("GU10"))
+                    p.BeamAngleDeg = 55.0;
+                else if (up.Contains("HIGHBAY") || up.Contains("HIGH BAY"))
+                    p.BeamAngleDeg = 90.0;
+                else if (up.Contains("DOWNLIGHT") || up.Contains("DL_") || up.Contains("BULB"))
+                    p.BeamAngleDeg = 90.0;
+                else if (up.Contains("PANEL") || up.Contains("TROFFER") || up.Contains("BATTEN") || up.Contains("LINEAR") || up.Contains("CLEANROOM"))
+                    p.BeamAngleDeg = 115.0;
+            }
+            double beamHalfRad = ClampDouble(p.BeamAngleDeg, 20.0, 150.0) * 0.5 * Math.PI / 180.0;
+            p.MaxShr = ClampDouble(1.70 * Math.Sin(beamHalfRad), 0.70, 1.55);
+            if (up.Contains("SPOT") && p.BeamAngleDeg <= 65.0) p.MaxShr = Math.Min(p.MaxShr, 0.95);
+            else if (up.Contains("DOWNLIGHT") && p.MaxShr > 1.25) p.MaxShr = 1.25;
+            else if ((up.Contains("PANEL") || up.Contains("BATTEN") || up.Contains("LINEAR")) && p.MaxShr < 1.35 && p.BeamAngleDeg >= 105.0) p.MaxShr = 1.45;
         }
 
         private sealed class LightingSpacePreset
@@ -538,17 +887,78 @@ namespace AIEngineer.AutoCAD
             return rule;
         }
 
+        private static void FinalizePhotometricCurveStats(PhotometricProfile p)
+        {
+            if (p == null) return;
+            if (p.CandelaMatrix == null || p.VerticalAngles == null || p.HorizontalAngles == null ||
+                p.VerticalAngles.Length < 2 || p.HorizontalAngles.Length < 1)
+            {
+                ApplyBeamAndShrFromMetadata(p);
+                return;
+            }
+            int nH = p.HorizontalAngles.Length;
+            int nV = p.VerticalAngles.Length;
+            double downFlux = 0.0;
+            double totFlux = 0.0;
+            double[] avgCdByV = new double[nV];
+
+            for (int th = 0; th < nV; th++)
+            {
+                double sumCd = 0.0;
+                for (int phi = 0; phi < nH; phi++)
+                    sumCd += p.CandelaMatrix[phi, th];
+                avgCdByV[th] = sumCd / Math.Max(1, nH);
+
+                double thRad = p.VerticalAngles[th] * Math.PI / 180.0;
+                double dTh = (th + 1 < nV
+                    ? Math.Abs(p.VerticalAngles[th + 1] - p.VerticalAngles[th])
+                    : Math.Abs(p.VerticalAngles[th] - p.VerticalAngles[th - 1])) * Math.PI / 180.0;
+                double dFlux = avgCdByV[th] * 2.0 * Math.PI * Math.Sin(thRad) * Math.Max(0.005, dTh);
+                totFlux += dFlux;
+                if (p.VerticalAngles[th] <= 90.0) downFlux += dFlux;
+            }
+            if (totFlux > 1e-6)
+                p.DownwardFraction = ClampDouble(downFlux / totFlux, 0.10, 1.0);
+
+            double iPeak = 0.0;
+            for (int th = 0; th < nV; th++)
+            {
+                if (p.VerticalAngles[th] <= 35.0 && avgCdByV[th] > iPeak)
+                    iPeak = avgCdByV[th];
+            }
+            if (iPeak > 1e-6)
+            {
+                double halfPeak = iPeak * 0.5;
+                double halfAngle = 57.5;
+                for (int th = 1; th < nV; th++)
+                {
+                    if (avgCdByV[th - 1] >= halfPeak && avgCdByV[th] <= halfPeak)
+                    {
+                        double spanCd = Math.Max(1e-6, avgCdByV[th - 1] - avgCdByV[th]);
+                        double frac = (avgCdByV[th - 1] - halfPeak) / spanCd;
+                        halfAngle = p.VerticalAngles[th - 1] + frac * (p.VerticalAngles[th] - p.VerticalAngles[th - 1]);
+                        break;
+                    }
+                }
+                p.BeamAngleDeg = ClampDouble(halfAngle * 2.0, 20.0, 150.0);
+            }
+            ApplyBeamAndShrFromMetadata(p);
+        }
+
         private static PhotometricProfile ParsePhotometricFile(string filePath, double fallbackLumens, double fallbackWatts, string fallbackName)
         {
             PhotometricProfile p = new PhotometricProfile
             {
                 TotalLumens = fallbackLumens > 0 ? fallbackLumens : 3600.0,
                 Watts = fallbackWatts > 0 ? fallbackWatts : 36.0,
-                CatalogName = string.IsNullOrWhiteSpace(fallbackName) ? "LED_PANEL_60x60" : fallbackName
+                CatalogName = string.IsNullOrWhiteSpace(fallbackName) ? "LED_PANEL_60x60" : fallbackName,
+                SpecSource = "preset"
             };
+            ApplyBeamAndShrFromMetadata(p);
             if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return p;
 
             p.SourceFile = filePath;
+            p.SpecSource = "ies_file";
             string ext = Path.GetExtension(filePath).Trim().ToLowerInvariant();
             string[] rawLines = File.ReadAllLines(filePath);
 
@@ -608,6 +1018,7 @@ namespace AIEngineer.AutoCAD
                         p.HorizontalAngles = phis;
                         p.VerticalAngles = thetas;
                         p.CandelaMatrix = cd;
+                        FinalizePhotometricCurveStats(p);
                     }
                 }
                 return p;
@@ -634,10 +1045,7 @@ namespace AIEngineer.AutoCAD
 
             int dataStart = tiltIdx + 1;
             if (!rawLines[tiltIdx].Trim().Equals("TILT=NONE", StringComparison.OrdinalIgnoreCase))
-            {
-                // Skip 4 TILT block lines
                 dataStart = tiltIdx + 5;
-            }
 
             List<double> nums = new List<double>();
             for (int i = dataStart; i < rawLines.Length; i++)
@@ -684,25 +1092,15 @@ namespace AIEngineer.AutoCAD
                     for (int i = 0; i < nHoriz; i++) hAng[i] = nums[cursor++];
 
                     double[,] cd = new double[nHoriz, nVert];
-                    double downFlux = 0.0;
-                    double totFlux = 0.0;
                     for (int phi = 0; phi < nHoriz; phi++)
                     {
                         for (int th = 0; th < nVert; th++)
-                        {
-                            double val = nums[cursor++] * mult * ballast * future;
-                            cd[phi, th] = val;
-                            double thRad = vAng[th] * Math.PI / 180.0;
-                            double dTh = (th + 1 < nVert ? (vAng[th + 1] - vAng[th]) : (th > 0 ? vAng[th] - vAng[th - 1] : 5.0)) * Math.PI / 180.0;
-                            double dFlux = val * Math.Sin(thRad) * Math.Max(0.01, dTh);
-                            totFlux += dFlux;
-                            if (vAng[th] <= 90.0) downFlux += dFlux;
-                        }
+                            cd[phi, th] = nums[cursor++] * mult * ballast * future;
                     }
-                    if (totFlux > 1e-6) p.DownwardFraction = Math.Max(0.1, Math.Min(1.0, downFlux / totFlux));
                     p.VerticalAngles = vAng;
                     p.HorizontalAngles = hAng;
                     p.CandelaMatrix = cd;
+                    FinalizePhotometricCurveStats(p);
                 }
             }
             return p;
@@ -710,21 +1108,29 @@ namespace AIEngineer.AutoCAD
 
         private static double SampleCandela(PhotometricProfile p, double thetaDeg, double phiDeg)
         {
+            return SampleCandela(p, thetaDeg, phiDeg, 0.0);
+        }
+
+        internal static double SampleCandela(PhotometricProfile p, double thetaDeg, double phiDeg, double fixtureRotDeg)
+        {
             if (p.CandelaMatrix == null || p.VerticalAngles == null || p.HorizontalAngles == null || p.VerticalAngles.Length == 0)
             {
-                // Clean Lambertian-cosine default distribution normalized so downward integral matches TotalLumens: I_0 = Phi / pi
+                // Flux-conserving cosine-power distribution: integral over lower hemisphere = TotalLumens * DownwardFraction
                 if (thetaDeg >= 90.0) return 0.0;
                 double thRad = thetaDeg * Math.PI / 180.0;
-                return (p.TotalLumens / Math.PI) * Math.Cos(thRad);
+                double halfRad = ClampDouble(p.BeamAngleDeg, 20.0, 150.0) * 0.5 * Math.PI / 180.0;
+                double nPow = ClampDouble(Math.Log(0.5) / Math.Log(Math.Max(0.05, Math.Cos(halfRad))), 0.85, 10.0);
+                double fd = ClampDouble(p.DownwardFraction, 0.20, 1.0);
+                double iPeak = ((nPow + 1.0) * p.TotalLumens * fd) / (2.0 * Math.PI);
+                return iPeak * Math.Pow(Math.Max(0.0, Math.Cos(thRad)), nPow);
             }
 
             double[] vAng = p.VerticalAngles;
             double[] hAng = p.HorizontalAngles;
-            double phi = phiDeg % 360.0;
+            double phi = (phiDeg - fixtureRotDeg) % 360.0;
             if (phi < 0) phi += 360.0;
             if (hAng.Length > 1 && hAng[hAng.Length - 1] <= 90.5 && phi > 90.0)
             {
-                // Quarter symmetry fold
                 phi = phi % 180.0;
                 if (phi > 90.0) phi = 180.0 - phi;
             }
@@ -774,11 +1180,56 @@ namespace AIEngineer.AutoCAD
 
         private static double EstimateUtilizationFactor(double roomIndexK, double reflCeil, double reflWall, double reflFloor, double downFraction)
         {
-            double k = Math.Max(0.4, Math.Min(5.0, roomIndexK));
-            double baseCu = 0.30 + 0.42 * (1.0 - Math.Exp(-0.85 * k));
-            double cavityBonus = 0.08 * reflCeil + 0.07 * reflWall + 0.03 * reflFloor;
-            double cu = (baseCu + cavityBonus) * Math.Max(0.45, Math.Min(1.0, downFraction));
-            return Math.Max(0.28, Math.Min(0.84, cu));
+            return EstimateUtilizationFactor(roomIndexK, reflCeil, reflWall, reflFloor, downFraction, 115.0, 0.0, 0.80, 2.20);
+        }
+
+        internal static double EstimateUtilizationFactor(
+            double roomIndexK,
+            double reflCeil,
+            double reflWall,
+            double reflFloor,
+            double downFraction,
+            double beamAngleDeg,
+            double ceilingCavityDepthM,
+            double workplaneM,
+            double hm)
+        {
+            double k = ClampDouble(roomIndexK, 0.35, 6.0);
+            double rcr = 5.0 / k;
+            double rc = ClampDouble(reflCeil, 0.05, 0.90);
+            double rw = ClampDouble(reflWall, 0.05, 0.85);
+            double rf = ClampDouble(reflFloor, 0.02, 0.50);
+            double fd = ClampDouble(downFraction, 0.20, 1.0);
+            double safeHm = Math.Max(0.5, hm);
+
+            // Effective cavity reflectances (IESNA / CIBSE Zonal Cavity approximation)
+            double rhoCc = rc;
+            if (ceilingCavityDepthM > 0.05)
+            {
+                double ccr = rcr * (ceilingCavityDepthM / safeHm);
+                rhoCc = rc / (1.0 + 0.14 * ccr * (1.0 - rw));
+            }
+            double fcr = rcr * (ClampDouble(workplaneM, 0.0, 1.5) / safeHm);
+            double rhoFc = rf / (1.0 + 0.14 * fcr * (1.0 - rw));
+
+            // CIBSE BZ-calibrated Direct Ratio D_R(K, beamAngle)
+            double halfRad = ClampDouble(beamAngleDeg, 20.0, 150.0) * 0.5 * Math.PI / 180.0;
+            double beamShape = 0.38 + 0.65 * Math.Pow(Math.Max(0.1, Math.Cos(halfRad)), 1.5);
+            double directRatio = ClampDouble(1.0 - Math.Exp(-beamShape * Math.Pow(k, 0.78)), 0.18, 0.96);
+
+            // Sumpner Zonal Cavity Transfer (Direct + Wall/Ceiling/Floor Inter-reflection)
+            double eDirRatio = fd * directRatio;
+            double wallFirstBounce = fd * (1.0 - directRatio);
+            double upFlux = Math.Max(0.0, 1.0 - fd);
+            double areaRatioWalls = 2.0 / k; // (P * Hm) / A = 2 / K
+            double totalAreaFactor = 2.0 + areaRatioWalls;
+            double rhoAvg = ClampDouble((rhoCc + rhoFc + areaRatioWalls * rw) / totalAreaFactor, 0.05, 0.85);
+            double ref1 = wallFirstBounce * rw + upFlux * rhoCc + eDirRatio * rhoFc;
+            double eIndRatio = ref1 / (totalAreaFactor * Math.Max(0.15, 1.0 - rhoAvg));
+
+            // Real luminaire optical housing losses when synthetic preset (~0.92 LOR vs 1.0 raw flux)
+            double cu = ClampDouble(eDirRatio + eIndRatio, 0.22, 0.90);
+            return cu;
         }
 
         private static ObjectId EnsureLuminaireBlockDef(Database db, Transaction tr, BlockTable bt, string blockName, double widthInUnits, double lengthInUnits)
@@ -839,6 +1290,72 @@ namespace AIEngineer.AutoCAD
             return defId;
         }
 
+        private static PhotometricProfile BuildPhotometricProfileFromLegendSpec(
+            ProjectLegendSpecItem leg,
+            PhotometricProfile basePhot,
+            double? explicitWatts,
+            double? explicitLumens)
+        {
+            if (leg == null) return basePhot;
+
+            double watts = (explicitWatts.HasValue && explicitWatts.Value > 0.1)
+                ? explicitWatts.Value
+                : (leg.Watt.HasValue && leg.Watt.Value > 0.1
+                    ? leg.Watt.Value
+                    : (leg.Va.HasValue && leg.Va.Value > 0.1
+                        ? leg.Va.Value * (leg.PowerFactor ?? 0.90)
+                        : (basePhot != null ? basePhot.Watts : 18.0)));
+
+            bool lumEstimated = false;
+            double lumens;
+            if (explicitLumens.HasValue && explicitLumens.Value > 1.0)
+            {
+                lumens = explicitLumens.Value;
+            }
+            else if (leg.Lumens.HasValue && leg.Lumens.Value > 10.0)
+            {
+                lumens = leg.Lumens.Value;
+            }
+            else
+            {
+                double eff = (leg.EfficacyLmW.HasValue && leg.EfficacyLmW.Value >= 30.0) ? leg.EfficacyLmW.Value : 100.0;
+                lumens = Math.Round(watts * eff, 0);
+                lumEstimated = true;
+            }
+
+            PhotometricProfile p = null;
+            if (!string.IsNullOrWhiteSpace(leg.IesPath) && File.Exists(leg.IesPath))
+            {
+                p = ParsePhotometricFile(leg.IesPath, lumens, watts, leg.BlockName);
+                p.SpecSource = "legend_ies";
+            }
+            else
+            {
+                p = new PhotometricProfile
+                {
+                    CatalogName = string.IsNullOrWhiteSpace(leg.BlockName) ? "LEGEND_LUMINAIRE" : leg.BlockName,
+                    Manufacturer = string.IsNullOrWhiteSpace(leg.Description) ? "Project_Legend" : leg.Description,
+                    Watts = watts,
+                    TotalLumens = lumens,
+                    WidthM = leg.WidthM ?? (watts <= 15.0 ? 0.18 : 0.60),
+                    LengthM = leg.LengthM ?? (watts <= 15.0 ? 0.18 : 0.60),
+                    HeightM = leg.HeightM ?? 0.06,
+                    DownwardFraction = 0.92,
+                    BeamAngleDeg = leg.BeamAngleDeg ?? 115.0,
+                    SpecSource = lumEstimated ? "legend_estimated_lumens" : "legend",
+                    LumensEstimated = lumEstimated
+                };
+            }
+
+            p.LegendTag = leg.LegendTag ?? "";
+            p.IpRating = leg.IpRating ?? "";
+            p.CctKelvin = leg.CctKelvin;
+            if (!string.IsNullOrWhiteSpace(leg.MountingType)) p.MountingType = leg.MountingType;
+            if (leg.BeamAngleDeg.HasValue && p.CandelaMatrix == null) p.BeamAngleDeg = leg.BeamAngleDeg.Value;
+            ApplyBeamAndShrFromMetadata(p);
+            return p;
+        }
+
         private static PhotometricProfile ResolveSpaceAppropriatePhotometry(
             LightingStandardRule rule,
             PhotometricProfile basePhot,
@@ -851,7 +1368,7 @@ namespace AIEngineer.AutoCAD
                 if (string.Equals(preset.SpaceCategory, rule.SpaceCategory, StringComparison.OrdinalIgnoreCase) &&
                     !string.IsNullOrEmpty(preset.DefaultCatalog))
                 {
-                    return new PhotometricProfile
+                    PhotometricProfile p = new PhotometricProfile
                     {
                         CatalogName = preset.DefaultCatalog,
                         Manufacturer = preset.DefaultManufacturer,
@@ -859,8 +1376,11 @@ namespace AIEngineer.AutoCAD
                         TotalLumens = preset.DefaultLumens,
                         WidthM = preset.WidthM,
                         LengthM = preset.LengthM,
-                        HeightM = preset.HeightM
+                        HeightM = preset.HeightM,
+                        SpecSource = "space_preset"
                     };
+                    ApplyBeamAndShrFromMetadata(p);
+                    return p;
                 }
             }
             return basePhot;
@@ -876,7 +1396,7 @@ namespace AIEngineer.AutoCAD
             Dictionary<string, object> args)
         {
             List<string> ignoredAvailable;
-            return ExtractClosedRoomsFromModelSpace(doc, db, ms, tr, layerHiddenFlags, unitsPerM, args, out ignoredAvailable);
+            return ExtractClosedRoomsFromModelSpace(doc, db, ms, tr, layerHiddenFlags, unitsPerM, args, out ignoredAvailable, null);
         }
 
         private static List<RoomPolygonInfo> ExtractClosedRoomsFromModelSpace(
@@ -889,6 +1409,64 @@ namespace AIEngineer.AutoCAD
             Dictionary<string, object> args,
             out List<string> allDetectedNames)
         {
+            return ExtractClosedRoomsFromModelSpace(doc, db, ms, tr, layerHiddenFlags, unitsPerM, args, out allDetectedNames, null);
+        }
+
+        private static RoomPolygonInfo BuildRoomInfoFromVertices(
+            string handle,
+            string layerName,
+            List<Point2d> vertsM,
+            bool hasCurves,
+            bool isCircHint,
+            double knownAreaM2,
+            double knownPerimM)
+        {
+            double compArea, compPerim, cenX, cenY, minX, minY, maxX, maxY, axisRad;
+            bool isRect, isCirc;
+            ComputePolygonMetrics(
+                vertsM, hasCurves,
+                out compArea, out compPerim, out cenX, out cenY,
+                out minX, out minY, out maxX, out maxY,
+                out isRect, out isCirc, out axisRad);
+
+            double finalArea = knownAreaM2 > 1e-4 ? knownAreaM2 : compArea;
+            double finalPerim = knownPerimM > 1e-4 ? knownPerimM : compPerim;
+            double visX, visY;
+            ComputeInteriorVisualCenter(vertsM, minX, minY, maxX, maxY, out visX, out visY);
+
+            return new RoomPolygonInfo
+            {
+                Handle = handle ?? "",
+                LayerName = layerName ?? "",
+                VerticesM = vertsM,
+                AreaM2 = finalArea,
+                PerimeterM = finalPerim,
+                MinXm = minX,
+                MinYm = minY,
+                MaxXm = maxX,
+                MaxYm = maxY,
+                CentroidXm = cenX,
+                CentroidYm = cenY,
+                VisualCenterXm = visX,
+                VisualCenterYm = visY,
+                HasCurves = hasCurves,
+                IsCircularLike = isCircHint || isCirc,
+                IsRectilinear = isRect,
+                PrimaryAxisRad = axisRad
+            };
+        }
+
+        private static List<RoomPolygonInfo> ExtractClosedRoomsFromModelSpace(
+            Document doc,
+            Database db,
+            BlockTableRecord ms,
+            Transaction tr,
+            Dictionary<string, bool> layerHiddenFlags,
+            double unitsPerM,
+            Dictionary<string, object> args,
+            out List<string> allDetectedNames,
+            DocumentRoomAndTextSnapshot prebuiltSnap)
+        {
             allDetectedNames = new List<string>();
             string roomLayerFilter = GetStr(args, "room_layer") ?? GetStr(args, "layer_filter");
             bool selectedOnly = GetBool(args, "selected_only", false);
@@ -898,107 +1476,82 @@ namespace AIEngineer.AutoCAD
             if (!string.IsNullOrWhiteSpace(singleRoomName)) requestedRoomNames.Add(singleRoomName.Trim());
             bool explicitTargeting = selectedOnly || explicitHandles.Count > 0 || !string.IsNullOrWhiteSpace(roomLayerFilter);
 
+            bool needExcluded = explicitHandles.Count > 0 ||
+                (!string.IsNullOrWhiteSpace(roomLayerFilter) && IsExcludedArchitecturalBoundaryLayer(roomLayerFilter));
+
+            DocumentRoomAndTextSnapshot snap = prebuiltSnap;
+            if (snap == null || (needExcluded && !snap.IncludeExcludedBoundaries))
+            {
+                snap = GetOrBuildRoomAndTextSnapshot(
+                    doc, db, ms, tr, layerHiddenFlags, IsExcludedArchitecturalBoundaryLayer, needExcluded);
+            }
+
+            double effUnitsPerM = (unitsPerM > 1e-9) ? unitsPerM : (snap.UnitsPerM > 1e-9 ? snap.UnitsPerM : 1000.0);
+
             HashSet<string> targetSet = new HashSet<string>(explicitHandles, StringComparer.OrdinalIgnoreCase);
-            List<Point2d> selectedPointsM = new List<Point2d>();
             if (selectedOnly && explicitHandles.Count == 0)
             {
                 List<string> sel = GetSelectedHandleStrings(doc);
                 for (int i = 0; i < sel.Count; i++) targetSet.Add(sel[i]);
             }
 
-            List<NearbyTextItem> textsM = new List<NearbyTextItem>();
+            // O(k) handle lookup for selected points instead of full ModelSpace rescan
+            List<Point2d> selectedPointsM = new List<Point2d>();
+            if (selectedOnly && targetSet.Count > 0)
+            {
+                foreach (string sh in targetSet)
+                {
+                    long hv;
+                    if (!long.TryParse(sh, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out hv)) continue;
+                    ObjectId oid;
+                    if (!db.TryGetObjectId(new Handle(hv), out oid) || oid.IsNull || oid.IsErased) continue;
+                    Entity selEnt = tr.GetObject(oid, OpenMode.ForRead) as Entity;
+                    if (selEnt == null || selEnt.IsErased || selEnt is Polyline || selEnt is Circle || selEnt is Ellipse || selEnt is Spline)
+                        continue;
+                    try
+                    {
+                        Extents3d selEx = selEnt.GeometricExtents;
+                        if (IsFiniteBounds(selEx))
+                            selectedPointsM.Add(new Point2d(((selEx.MinPoint.X + selEx.MaxPoint.X) * 0.5) / effUnitsPerM, ((selEx.MinPoint.Y + selEx.MaxPoint.Y) * 0.5) / effUnitsPerM));
+                    }
+                    catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:SelPt", __swallowed2); }
+                }
+            }
+
             List<RoomPolygonInfo> rooms = new List<RoomPolygonInfo>();
             List<RoomPolygonInfo> allRoomsCandidate = new List<RoomPolygonInfo>();
 
-            foreach (ObjectId id in ms)
+            for (int ci = 0; ci < snap.CandidateRooms.Count; ci++)
             {
-                if (id.IsErased) continue;
-                Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
-                if (ent == null || ent.IsErased) continue;
-
-                // Record centers of any selected non-polyline entities (e.g. lamp blocks or room labels) so selecting a lamp inside a room selects that room!
-                if (selectedOnly && targetSet.Contains(ent.Handle.ToString()) && !(ent is Polyline))
-                {
-                    try
-                    {
-                        Extents3d selEx = ent.GeometricExtents;
-                        if (IsFiniteBounds(selEx))
-                            selectedPointsM.Add(new Point2d(((selEx.MinPoint.X + selEx.MaxPoint.X) * 0.5) / unitsPerM, ((selEx.MinPoint.Y + selEx.MaxPoint.Y) * 0.5) / unitsPerM));
-                    }
-                    catch (System.Exception __swallowed2) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L928", __swallowed2); }
-                }
-
-                if (IsAiAnnotationLayer(ent.Layer)) continue;
-                if (!IsEntityVisible(ent, layerHiddenFlags)) continue;
-
-                if (ent is DBText || ent is MText)
-                {
-                    string txt = ExtractEntityTextString(ent);
-                    if (string.IsNullOrWhiteSpace(txt)) continue;
-                    try
-                    {
-                        Extents3d ex = ent.GeometricExtents;
-                        if (!IsFiniteBounds(ex)) continue;
-                        textsM.Add(new NearbyTextItem
-                        {
-                            Handle = ent.Handle.ToString(),
-                            Text = txt,
-                            Cx = ((ex.MinPoint.X + ex.MaxPoint.X) * 0.5) / unitsPerM,
-                            Cy = ((ex.MinPoint.Y + ex.MaxPoint.Y) * 0.5) / unitsPerM,
-                            Bounds = ex
-                        });
-                    }
-                    catch (System.Exception __swallowed3) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L951", __swallowed3); }
-                    continue;
-                }
-
-                Polyline pl = ent as Polyline;
-                if (pl == null || !pl.Closed || pl.NumberOfVertices < 3) continue;
+                CachedRawRoomPoly cand = snap.CandidateRooms[ci];
                 if (!string.IsNullOrWhiteSpace(roomLayerFilter))
                 {
-                    if (!MatchesPatternOrSubstring(ent.Layer ?? "", roomLayerFilter)) continue;
+                    if (!MatchesPatternOrSubstring(cand.LayerName ?? "", roomLayerFilter)) continue;
                 }
                 else if (explicitHandles.Count == 0)
                 {
-                    if (IsExcludedArchitecturalBoundaryLayer(ent.Layer)) continue;
+                    if (IsExcludedArchitecturalBoundaryLayer(cand.LayerName)) continue;
                 }
 
-                double rawArea = 0;
-                try { rawArea = pl.Area; }
-                catch { rawArea = 0; }
-                double areaM2 = rawArea / (unitsPerM * unitsPerM);
+                double areaM2 = cand.AreaRaw / (effUnitsPerM * effUnitsPerM);
                 if (areaM2 < 0.8 || areaM2 > 25000.0) continue;
 
-                RoomPolygonInfo rm = new RoomPolygonInfo();
-                rm.Handle = ent.Handle.ToString();
-                rm.LayerName = ent.Layer ?? "";
-                rm.AreaM2 = areaM2;
-                double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
-                double sumX = 0, sumY = 0;
-                for (int v = 0; v < pl.NumberOfVertices; v++)
-                {
-                    Point2d p = pl.GetPoint2dAt(v);
-                    double xm = p.X / unitsPerM;
-                    double ym = p.Y / unitsPerM;
-                    rm.VerticesM.Add(new Point2d(xm, ym));
-                    if (xm < minX) minX = xm;
-                    if (ym < minY) minY = ym;
-                    if (xm > maxX) maxX = xm;
-                    if (ym > maxY) maxY = ym;
-                    sumX += xm;
-                    sumY += ym;
-                }
-                rm.MinXm = minX; rm.MinYm = minY; rm.MaxXm = maxX; rm.MaxYm = maxY;
-                rm.CentroidXm = sumX / pl.NumberOfVertices;
-                rm.CentroidYm = sumY / pl.NumberOfVertices;
+                List<Point2d> vertsM = new List<Point2d>(cand.VerticesRaw.Count);
+                for (int vi = 0; vi < cand.VerticesRaw.Count; vi++)
+                    vertsM.Add(new Point2d(cand.VerticesRaw[vi].X / effUnitsPerM, cand.VerticesRaw[vi].Y / effUnitsPerM));
+
+                RoomPolygonInfo rm = BuildRoomInfoFromVertices(
+                    cand.Handle,
+                    cand.LayerName,
+                    vertsM,
+                    cand.HasCurves,
+                    cand.IsCircularLike,
+                    areaM2,
+                    cand.PerimeterRaw / effUnitsPerM);
                 allRoomsCandidate.Add(rm);
 
                 if (explicitHandles.Count > 0 && !targetSet.Contains(rm.Handle)) continue;
-                if (selectedOnly)
-                {
-                    bool directPick = targetSet.Contains(rm.Handle);
-                    if (!directPick) continue;
-                }
+                if (selectedOnly && !targetSet.Contains(rm.Handle)) continue;
                 rooms.Add(rm);
             }
 
@@ -1008,7 +1561,6 @@ namespace AIEngineer.AutoCAD
                 HashSet<string> matchedHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for (int sp = 0; sp < selectedPointsM.Count; sp++)
                 {
-                    // Pick smallest enclosing polygon for each selected point
                     RoomPolygonInfo bestEnclosing = null;
                     for (int ri = 0; ri < allRoomsCandidate.Count; ri++)
                     {
@@ -1026,7 +1578,6 @@ namespace AIEngineer.AutoCAD
 
             if (!explicitTargeting && rooms.Count > 1)
             {
-                // Prefer dedicated A-ROOMS / ROOM* layer polygons when present
                 List<RoomPolygonInfo> dedicatedRooms = new List<RoomPolygonInfo>();
                 for (int i = 0; i < rooms.Count; i++)
                 {
@@ -1037,7 +1588,6 @@ namespace AIEngineer.AutoCAD
                 if (dedicatedRooms.Count > 0)
                     rooms = dedicatedRooms;
 
-                // Exclude outer building envelope polygons that strictly contain 2+ smaller rooms inside them
                 if (rooms.Count >= 3)
                 {
                     List<RoomPolygonInfo> nonContainerRooms = new List<RoomPolygonInfo>();
@@ -1049,7 +1599,7 @@ namespace AIEngineer.AutoCAD
                         {
                             if (i == j) continue;
                             if (rooms[j].AreaM2 < cand.AreaM2 * 0.85 &&
-                                IsPointInPolygon2D(cand.VerticesM, rooms[j].CentroidXm, rooms[j].CentroidYm))
+                                IsPointInPolygon2D(cand.VerticesM, rooms[j].VisualCenterXm, rooms[j].VisualCenterYm))
                             {
                                 containedCount++;
                             }
@@ -1062,12 +1612,16 @@ namespace AIEngineer.AutoCAD
                 }
             }
 
-            // Sort top-to-bottom / left-to-right cleanly and assign room names from inner text labels
             rooms.Sort(delegate(RoomPolygonInfo a, RoomPolygonInfo b)
             {
-                int cy = b.CentroidYm.CompareTo(a.CentroidYm);
-                return cy != 0 ? cy : a.CentroidXm.CompareTo(b.CentroidXm);
+                int cy = b.VisualCenterYm.CompareTo(a.VisualCenterYm);
+                return cy != 0 ? cy : a.VisualCenterXm.CompareTo(b.VisualCenterXm);
             });
+
+            List<NearbyTextItem> scratchTexts = new List<NearbyTextItem>();
+            double textUnitScale = (snap.UnitsPerM > 1e-9 && Math.Abs(snap.UnitsPerM - effUnitsPerM) > 1e-3)
+                ? (snap.UnitsPerM / effUnitsPerM)
+                : 1.0;
 
             for (int r = 0; r < rooms.Count; r++)
             {
@@ -1076,12 +1630,25 @@ namespace AIEngineer.AutoCAD
                 rm.Id = "R" + rm.Index.ToString(CultureInfo.InvariantCulture);
                 string bestLabel = "";
                 double bestDist = double.MaxValue;
-                for (int t = 0; t < textsM.Count; t++)
+
+                snap.TextGridM.Query(
+                    rm.MinXm / textUnitScale - 0.5,
+                    rm.MinYm / textUnitScale - 0.5,
+                    rm.MaxXm / textUnitScale + 0.5,
+                    rm.MaxYm / textUnitScale + 0.5,
+                    scratchTexts);
+                List<NearbyTextItem> textsSrc = scratchTexts.Count > 0 ? scratchTexts : snap.AllTextsM;
+
+                for (int t = 0; t < textsSrc.Count; t++)
                 {
-                    NearbyTextItem nt = textsM[t];
-                    if (IsPointInPolygon2D(rm.VerticesM, nt.Cx, nt.Cy))
+                    NearbyTextItem nt = textsSrc[t];
+                    double txX = nt.Cx * textUnitScale;
+                    double txY = nt.Cy * textUnitScale;
+                    if (IsPointInPolygon2D(rm.VerticesM, txX, txY))
                     {
-                        double d = Math.Sqrt(Math.Pow(nt.Cx - rm.CentroidXm, 2) + Math.Pow(nt.Cy - rm.CentroidYm, 2));
+                        double dx = txX - rm.VisualCenterXm;
+                        double dy = txY - rm.VisualCenterYm;
+                        double d = Math.Sqrt(dx * dx + dy * dy);
                         if (d < bestDist)
                         {
                             bestDist = d;
@@ -1256,6 +1823,1077 @@ namespace AIEngineer.AutoCAD
             return fullStf;
         }
 
+        private static Point2d RotatePoint2d(double x, double y, double cosA, double sinA)
+        {
+            return new Point2d(x * cosA - y * sinA, x * sinA + y * cosA);
+        }
+
+        private static bool NudgePointInsideClearance(
+            List<Point2d> poly,
+            double visX,
+            double visY,
+            double minClearM,
+            ref double px,
+            ref double py)
+        {
+            if (IsPointInPolygon2D(poly, px, py) && DistanceToPolygonBoundary(poly, px, py) >= minClearM)
+                return true;
+
+            double bestX = px, bestY = py;
+            double bestDist = IsPointInPolygon2D(poly, px, py) ? DistanceToPolygonBoundary(poly, px, py) : -1.0;
+
+            // Radial probe first to stay close to ideal grid node while clearing concave wall corners
+            double[] radii = new double[] { minClearM + 0.05, minClearM * 1.45, minClearM * 2.0 };
+            for (int ri = 0; ri < radii.Length; ri++)
+            {
+                double rad = radii[ri];
+                for (int ai = 0; ai < 12; ai++)
+                {
+                    double ang = (2.0 * Math.PI * ai) / 12.0;
+                    double tx = px + rad * Math.Cos(ang);
+                    double ty = py + rad * Math.Sin(ang);
+                    if (!IsPointInPolygon2D(poly, tx, ty)) continue;
+                    double d = DistanceToPolygonBoundary(poly, tx, ty);
+                    if (d > bestDist)
+                    {
+                        bestDist = d;
+                        bestX = tx;
+                        bestY = ty;
+                    }
+                }
+                if (bestDist >= minClearM)
+                {
+                    px = bestX;
+                    py = bestY;
+                    return true;
+                }
+            }
+
+            // Pull linearly toward the interior visual center
+            for (int k = 1; k <= 12; k++)
+            {
+                double t = k / 12.0;
+                double tx = px + (visX - px) * t;
+                double ty = py + (visY - py) * t;
+                if (!IsPointInPolygon2D(poly, tx, ty)) continue;
+                double d = DistanceToPolygonBoundary(poly, tx, ty);
+                if (d > bestDist)
+                {
+                    bestDist = d;
+                    bestX = tx;
+                    bestY = ty;
+                }
+                if (d >= minClearM)
+                {
+                    px = tx;
+                    py = ty;
+                    return true;
+                }
+            }
+
+            if (bestDist > 0.0)
+            {
+                px = bestX;
+                py = bestY;
+                return bestDist >= Math.Min(0.18, minClearM * 0.5);
+            }
+            return false;
+        }
+
+        private static List<double> DeduplicateSortedCoords(List<double> raw, double mergeTol)
+        {
+            List<double> sorted = new List<double>(raw);
+            sorted.Sort();
+            List<double> res = new List<double>();
+            int i = 0;
+            while (i < sorted.Count)
+            {
+                double sum = sorted[i];
+                int cnt = 1;
+                double anchor = sorted[i];
+                int j = i + 1;
+                while (j < sorted.Count && Math.Abs(sorted[j] - anchor) <= mergeTol)
+                {
+                    sum += sorted[j];
+                    cnt++;
+                    j++;
+                }
+                res.Add(sum / cnt);
+                i = j;
+            }
+            return res;
+        }
+
+        private static List<LightingSubZone> BuildGreedyRectPartition(
+            List<double> xs,
+            List<double> ys,
+            bool[,] inside,
+            bool horizontalFirst)
+        {
+            int nx = xs.Count - 1;
+            int ny = ys.Count - 1;
+            bool[,] used = new bool[nx, ny];
+            List<LightingSubZone> zones = new List<LightingSubZone>();
+
+            if (horizontalFirst)
+            {
+                for (int iy = 0; iy < ny; iy++)
+                {
+                    for (int ix = 0; ix < nx; ix++)
+                    {
+                        if (!inside[ix, iy] || used[ix, iy]) continue;
+                        int xEnd = ix;
+                        while (xEnd + 1 < nx && inside[xEnd + 1, iy] && !used[xEnd + 1, iy]) xEnd++;
+                        int yEnd = iy;
+                        while (yEnd + 1 < ny)
+                        {
+                            bool rowOk = true;
+                            for (int kx = ix; kx <= xEnd; kx++)
+                            {
+                                if (!inside[kx, yEnd + 1] || used[kx, yEnd + 1]) { rowOk = false; break; }
+                            }
+                            if (!rowOk) break;
+                            yEnd++;
+                        }
+                        for (int ky = iy; ky <= yEnd; ky++)
+                            for (int kx = ix; kx <= xEnd; kx++)
+                                used[kx, ky] = true;
+                        zones.Add(new LightingSubZone { X0 = xs[ix], X1 = xs[xEnd + 1], Y0 = ys[iy], Y1 = ys[yEnd + 1] });
+                    }
+                }
+            }
+            else
+            {
+                for (int ix = 0; ix < nx; ix++)
+                {
+                    for (int iy = 0; iy < ny; iy++)
+                    {
+                        if (!inside[ix, iy] || used[ix, iy]) continue;
+                        int yEnd = iy;
+                        while (yEnd + 1 < ny && inside[ix, yEnd + 1] && !used[ix, yEnd + 1]) yEnd++;
+                        int xEnd = ix;
+                        while (xEnd + 1 < nx)
+                        {
+                            bool colOk = true;
+                            for (int ky = iy; ky <= yEnd; ky++)
+                            {
+                                if (!inside[xEnd + 1, ky] || used[xEnd + 1, ky]) { colOk = false; break; }
+                            }
+                            if (!colOk) break;
+                            xEnd++;
+                        }
+                        for (int ky = iy; ky <= yEnd; ky++)
+                            for (int kx = ix; kx <= xEnd; kx++)
+                                used[kx, ky] = true;
+                        zones.Add(new LightingSubZone { X0 = xs[ix], X1 = xs[xEnd + 1], Y0 = ys[iy], Y1 = ys[yEnd + 1] });
+                    }
+                }
+            }
+            return zones;
+        }
+
+        internal static List<LightingSubZone> DecomposeRectilinearIntoSubZones(RoomPolygonInfo rm)
+        {
+            List<LightingSubZone> fallback = new List<LightingSubZone>
+            {
+                new LightingSubZone { X0 = rm.MinXm, X1 = rm.MaxXm, Y0 = rm.MinYm, Y1 = rm.MaxYm }
+            };
+            if (rm == null || rm.VerticesM.Count < 4) return fallback;
+
+            double cosM = Math.Cos(-rm.PrimaryAxisRad);
+            double sinM = Math.Sin(-rm.PrimaryAxisRad);
+            List<Point2d> rotVerts = new List<Point2d>(rm.VerticesM.Count);
+            List<double> rawXs = new List<double>(rm.VerticesM.Count);
+            List<double> rawYs = new List<double>(rm.VerticesM.Count);
+            for (int i = 0; i < rm.VerticesM.Count; i++)
+            {
+                Point2d rp = RotatePoint2d(rm.VerticesM[i].X, rm.VerticesM[i].Y, cosM, sinM);
+                rotVerts.Add(rp);
+                rawXs.Add(rp.X);
+                rawYs.Add(rp.Y);
+            }
+
+            List<double> xs = DeduplicateSortedCoords(rawXs, 0.06);
+            List<double> ys = DeduplicateSortedCoords(rawYs, 0.06);
+            if (xs.Count < 2 || ys.Count < 2 || xs.Count > 28 || ys.Count > 28) return fallback;
+
+            int nx = xs.Count - 1;
+            int ny = ys.Count - 1;
+            bool[,] inside = new bool[nx, ny];
+            int insideCnt = 0;
+            for (int ix = 0; ix < nx; ix++)
+            {
+                double cw = xs[ix + 1] - xs[ix];
+                double cx = 0.5 * (xs[ix] + xs[ix + 1]);
+                for (int iy = 0; iy < ny; iy++)
+                {
+                    double ch = ys[iy + 1] - ys[iy];
+                    double cy = 0.5 * (ys[iy] + ys[iy + 1]);
+                    if (cw >= 0.08 && ch >= 0.08 && IsPointInPolygon2D(rotVerts, cx, cy))
+                    {
+                        inside[ix, iy] = true;
+                        insideCnt++;
+                    }
+                }
+            }
+            if (insideCnt == 0) return fallback;
+
+            List<LightingSubZone> horiz = BuildGreedyRectPartition(xs, ys, inside, true);
+            List<LightingSubZone> vert = BuildGreedyRectPartition(xs, ys, inside, false);
+            List<LightingSubZone> chosen = horiz;
+            if (vert.Count > 0 && (horiz.Count == 0 || vert.Count < horiz.Count))
+                chosen = vert;
+            else if (vert.Count == horiz.Count && vert.Count > 0)
+            {
+                double minH = double.MaxValue, minV = double.MaxValue;
+                for (int i = 0; i < horiz.Count; i++) minH = Math.Min(minH, Math.Min(horiz[i].Width, horiz[i].Height));
+                for (int i = 0; i < vert.Count; i++) minV = Math.Min(minV, Math.Min(vert[i].Width, vert[i].Height));
+                if (minV > minH + 0.05) chosen = vert;
+            }
+            return chosen.Count > 0 ? chosen : fallback;
+        }
+
+        private static List<double[]> BuildSubZoneFixtures(
+            RoomPolygonInfo rm,
+            List<LightingSubZone> zones,
+            double mountH,
+            double minClearM)
+        {
+            double cosP = Math.Cos(rm.PrimaryAxisRad);
+            double sinP = Math.Sin(rm.PrimaryAxisRad);
+            double rotDeg = rm.PrimaryAxisRad * 180.0 / Math.PI;
+            List<double[]> raw = new List<double[]>();
+
+            for (int zi = 0; zi < zones.Count; zi++)
+            {
+                LightingSubZone z = zones[zi];
+                int nx = Math.Max(1, z.Nx);
+                int ny = Math.Max(1, z.Ny);
+                double sx = z.Width / nx;
+                double sy = z.Height / ny;
+                for (int iy = 0; iy < ny; iy++)
+                {
+                    double ly = z.Y0 + sy * (iy + 0.5);
+                    for (int ix = 0; ix < nx; ix++)
+                    {
+                        double lx = z.X0 + sx * (ix + 0.5);
+                        Point2d wp = RotatePoint2d(lx, ly, cosP, sinP);
+                        double fx = wp.X, fy = wp.Y;
+                        if (NudgePointInsideClearance(rm.VerticesM, rm.VisualCenterXm, rm.VisualCenterYm, minClearM, ref fx, ref fy))
+                            raw.Add(new double[] { fx, fy, mountH, rotDeg });
+                    }
+                }
+            }
+
+            // Merge/dedupe accidental overlap closer than 0.42m between neighboring zones
+            List<double[]> deduped = new List<double[]>();
+            for (int i = 0; i < raw.Count; i++)
+            {
+                bool tooClose = false;
+                for (int j = 0; j < deduped.Count; j++)
+                {
+                    double dx = raw[i][0] - deduped[j][0];
+                    double dy = raw[i][1] - deduped[j][1];
+                    if ((dx * dx + dy * dy) < (0.42 * 0.42)) { tooClose = true; break; }
+                }
+                if (!tooClose) deduped.Add(raw[i]);
+            }
+            return deduped;
+        }
+
+        internal static List<double[]> BuildPolarRingFixtures(
+            RoomPolygonInfo rm,
+            int targetCount,
+            double maxAllowedSpacingM,
+            double mountH,
+            double minClearM)
+        {
+            double cosM = Math.Cos(-rm.PrimaryAxisRad);
+            double sinM = Math.Sin(-rm.PrimaryAxisRad);
+            double cosP = Math.Cos(rm.PrimaryAxisRad);
+            double sinP = Math.Sin(rm.PrimaryAxisRad);
+            Point2d vcRot = RotatePoint2d(rm.VisualCenterXm, rm.VisualCenterYm, cosM, sinM);
+
+            double rx = 0.0, ry = 0.0;
+            for (int i = 0; i < rm.VerticesM.Count; i++)
+            {
+                Point2d rp = RotatePoint2d(rm.VerticesM[i].X, rm.VerticesM[i].Y, cosM, sinM);
+                rx = Math.Max(rx, Math.Abs(rp.X - vcRot.X));
+                ry = Math.Max(ry, Math.Abs(rp.Y - vcRot.Y));
+            }
+            rx = Math.Max(0.5, rx);
+            ry = Math.Max(0.5, ry);
+
+            int n = Math.Max(1, targetCount);
+            List<double[]> res = new List<double[]>();
+            if (n == 1)
+            {
+                res.Add(new double[] { rm.VisualCenterXm, rm.VisualCenterYm, mountH, 0.0 });
+                return res;
+            }
+
+            double usableFracX = Math.Max(0.35, (rx - minClearM - 0.15) / rx);
+            double usableFracY = Math.Max(0.35, (ry - minClearM - 0.15) / ry);
+            double maxUsableFrac = Math.Min(0.86, Math.Max(usableFracX, usableFracY));
+            double avgUsableR = 0.5 * (rx + ry) * maxUsableFrac;
+
+            int minRingsFromShr = Math.Max(1, (int)Math.Ceiling(Math.Min(rx, ry) / Math.Max(0.8, maxAllowedSpacingM * 0.9)));
+            int rings = Math.Max(minRingsFromShr, n <= 7 ? 1 : (n <= 18 ? 2 : 3));
+            bool includeCenter = (n >= 5 && (n % 2 == 1 || rings >= 2 || avgUsableR > maxAllowedSpacingM * 0.68));
+            if (includeCenter)
+                res.Add(new double[] { rm.VisualCenterXm, rm.VisualCenterYm, mountH, 0.0 });
+
+            int remaining = n - res.Count;
+            double radiusSum = 0.0;
+            double[] ringFracs = new double[rings];
+            for (int rk = 0; rk < rings; rk++)
+            {
+                ringFracs[rk] = rings == 1
+                    ? Math.Min(0.68, maxUsableFrac)
+                    : (maxUsableFrac * (rk + 1.0) / rings);
+                if (rings >= 2 && rk == rings - 1) ringFracs[rk] = Math.Min(0.85, maxUsableFrac);
+                radiusSum += ringFracs[rk];
+            }
+
+            int assigned = 0;
+            for (int rk = 0; rk < rings; rk++)
+            {
+                int cntRing = (rk == rings - 1)
+                    ? Math.Max(1, remaining - assigned)
+                    : Math.Max(3, (int)Math.Round(remaining * (ringFracs[rk] / Math.Max(1e-6, radiusSum))));
+                if (assigned + cntRing > remaining) cntRing = Math.Max(1, remaining - assigned);
+                assigned += cntRing;
+
+                double phaseOff = (rk % 2 == 1) ? (Math.PI / cntRing) : 0.0;
+                for (int k = 0; k < cntRing; k++)
+                {
+                    double ang = phaseOff + (2.0 * Math.PI * k) / cntRing;
+                    double lx = vcRot.X + rx * ringFracs[rk] * Math.Cos(ang);
+                    double ly = vcRot.Y + ry * ringFracs[rk] * Math.Sin(ang);
+                    Point2d wp = RotatePoint2d(lx, ly, cosP, sinP);
+                    double fx = wp.X, fy = wp.Y;
+                    if (NudgePointInsideClearance(rm.VerticesM, rm.VisualCenterXm, rm.VisualCenterYm, minClearM, ref fx, ref fy))
+                        res.Add(new double[] { fx, fy, mountH, rm.PrimaryAxisRad * 180.0 / Math.PI });
+                }
+            }
+            if (res.Count == 0)
+                res.Add(new double[] { rm.VisualCenterXm, rm.VisualCenterYm, mountH, 0.0 });
+            return res;
+        }
+
+        internal static List<double[]> BuildCurvedLloydFixtures(
+            RoomPolygonInfo rm,
+            int targetCount,
+            double mountH,
+            double minClearM)
+        {
+            int n = Math.Max(1, targetCount);
+            if (n == 1)
+                return new List<double[]> { new double[] { rm.VisualCenterXm, rm.VisualCenterYm, mountH, rm.PrimaryAxisRad * 180.0 / Math.PI } };
+
+            double spanX = Math.Max(0.6, rm.MaxXm - rm.MinXm);
+            double spanY = Math.Max(0.6, rm.MaxYm - rm.MinYm);
+            double effClear = minClearM;
+            List<Point2d> samples = new List<Point2d>();
+
+            for (int pass = 0; pass < 3; pass++)
+            {
+                samples.Clear();
+                int gx = 18, gy = 18;
+                for (int iy = 0; iy < gy; iy++)
+                {
+                    double py = rm.MinYm + spanY * (iy + 0.5) / gy;
+                    for (int ix = 0; ix < gx; ix++)
+                    {
+                        double px = rm.MinXm + spanX * (ix + 0.5) / gx;
+                        if (IsPointInPolygon2D(rm.VerticesM, px, py) && DistanceToPolygonBoundary(rm.VerticesM, px, py) >= effClear)
+                            samples.Add(new Point2d(px, py));
+                    }
+                }
+                if (samples.Count >= Math.Max(n * 2, 12)) break;
+                effClear *= 0.55;
+            }
+            if (samples.Count == 0)
+                return new List<double[]> { new double[] { rm.VisualCenterXm, rm.VisualCenterYm, mountH, rm.PrimaryAxisRad * 180.0 / Math.PI } };
+
+            // Farthest-point seeding starting from interior visual center
+            List<Point2d> seeds = new List<Point2d>(n);
+            Point2d first = samples[0];
+            double bestF = double.MaxValue;
+            for (int si = 0; si < samples.Count; si++)
+            {
+                double d = (samples[si].X - rm.VisualCenterXm) * (samples[si].X - rm.VisualCenterXm) +
+                           (samples[si].Y - rm.VisualCenterYm) * (samples[si].Y - rm.VisualCenterYm);
+                if (d < bestF) { bestF = d; first = samples[si]; }
+            }
+            seeds.Add(first);
+
+            while (seeds.Count < n && seeds.Count < samples.Count)
+            {
+                int farIdx = -1;
+                double farMinDistSq = -1.0;
+                for (int si = 0; si < samples.Count; si++)
+                {
+                    double minDSq = double.MaxValue;
+                    for (int ki = 0; ki < seeds.Count; ki++)
+                    {
+                        double dx = samples[si].X - seeds[ki].X;
+                        double dy = samples[si].Y - seeds[ki].Y;
+                        double dSq = dx * dx + dy * dy;
+                        if (dSq < minDSq) minDSq = dSq;
+                    }
+                    if (minDSq > farMinDistSq)
+                    {
+                        farMinDistSq = minDSq;
+                        farIdx = si;
+                    }
+                }
+                if (farIdx < 0) break;
+                seeds.Add(samples[farIdx]);
+            }
+
+            // Constrained Lloyd relaxation (8 iterations)
+            double[] sumX = new double[seeds.Count];
+            double[] sumY = new double[seeds.Count];
+            int[] cnt = new int[seeds.Count];
+            for (int iter = 0; iter < 8; iter++)
+            {
+                Array.Clear(sumX, 0, sumX.Length);
+                Array.Clear(sumY, 0, sumY.Length);
+                Array.Clear(cnt, 0, cnt.Length);
+
+                for (int si = 0; si < samples.Count; si++)
+                {
+                    int bestSeed = 0;
+                    double bestD = double.MaxValue;
+                    for (int ki = 0; ki < seeds.Count; ki++)
+                    {
+                        double dx = samples[si].X - seeds[ki].X;
+                        double dy = samples[si].Y - seeds[ki].Y;
+                        double d = dx * dx + dy * dy;
+                        if (d < bestD) { bestD = d; bestSeed = ki; }
+                    }
+                    sumX[bestSeed] += samples[si].X;
+                    sumY[bestSeed] += samples[si].Y;
+                    cnt[bestSeed]++;
+                }
+
+                for (int ki = 0; ki < seeds.Count; ki++)
+                {
+                    if (cnt[ki] == 0) continue;
+                    double nx = sumX[ki] / cnt[ki];
+                    double ny = sumY[ki] / cnt[ki];
+                    if (NudgePointInsideClearance(rm.VerticesM, rm.VisualCenterXm, rm.VisualCenterYm, effClear, ref nx, ref ny))
+                        seeds[ki] = new Point2d(nx, ny);
+                }
+            }
+
+            double rotDeg = rm.PrimaryAxisRad * 180.0 / Math.PI;
+            List<double[]> res = new List<double[]>(seeds.Count);
+            for (int ki = 0; ki < seeds.Count; ki++)
+                res.Add(new double[] { seeds[ki].X, seeds[ki].Y, mountH, rotDeg });
+            return res;
+        }
+
+        internal static LightingEvalSummary EvaluateRoomIlluminanceGrid(
+            RoomPolygonInfo rm,
+            List<double[]> placedM,
+            PhotometricProfile roomPhot,
+            LightingStandardRule rule,
+            double hm,
+            double mf,
+            double cu,
+            double reflCeil,
+            double reflWall,
+            double reflFloor,
+            double workplaneM)
+        {
+            LightingEvalSummary eval = new LightingEvalSummary();
+            if (rm == null || placedM == null || placedM.Count == 0 || roomPhot == null || rule == null)
+                return eval;
+
+            double lenM = Math.Max(0.8, rm.MaxXm - rm.MinXm);
+            double widM = Math.Max(0.8, rm.MaxYm - rm.MinYm);
+            double maxDim = Math.Min(10.0, Math.Max(lenM, widM));
+            double minDim = Math.Min(lenM, widM);
+
+            // EN 12464-1 calculation grid pitch p = 0.2 * 5^(log10(d))
+            double gridPitchM = ClampDouble(0.2 * Math.Pow(5.0, Math.Log10(Math.Max(1.0, maxDim))), 0.22, 1.25);
+            int evalNx = Math.Max(5, Math.Min(24, (int)Math.Ceiling(lenM / gridPitchM)));
+            int evalNy = Math.Max(5, Math.Min(24, (int)Math.Ceiling(widM / gridPitchM)));
+
+            // EN 12464-1 wall zone exclusion band (0.50m for spaces >= 2m, smoothly scaled for narrow corridors)
+            double[] borderTry = (minDim >= 2.0)
+                ? new double[] { 0.50, 0.25, 0.05 }
+                : new double[] { Math.Min(0.25, minDim * 0.18), 0.05, 0.0 };
+
+            List<LightingGridPointLux> pts = new List<LightingGridPointLux>();
+            double chosenBorder = 0.0;
+
+            for (int bi = 0; bi < borderTry.Length; bi++)
+            {
+                double bd = borderTry[bi];
+                pts.Clear();
+                for (int gy = 0; gy < evalNy; gy++)
+                {
+                    double y = rm.MinYm + widM * (gy + 0.5) / evalNy;
+                    for (int gx = 0; gx < evalNx; gx++)
+                    {
+                        double x = rm.MinXm + lenM * (gx + 0.5) / evalNx;
+                        if (!IsPointInPolygon2D(rm.VerticesM, x, y)) continue;
+                        if (bd > 1e-4 && DistanceToPolygonBoundary(rm.VerticesM, x, y) < bd) continue;
+                        pts.Add(new LightingGridPointLux { X = x, Y = y });
+                    }
+                }
+                if (pts.Count >= 6)
+                {
+                    chosenBorder = bd;
+                    break;
+                }
+            }
+            if (pts.Count == 0)
+            {
+                pts.Add(new LightingGridPointLux { X = rm.VisualCenterXm, Y = rm.VisualCenterYm });
+                chosenBorder = 0.0;
+            }
+            eval.BorderExclusionM = chosenBorder;
+
+            double sumDirect = 0.0;
+            for (int pi = 0; pi < pts.Count; pi++)
+            {
+                LightingGridPointLux pt = pts[pi];
+                double eDirect = 0.0;
+                for (int fi = 0; fi < placedM.Count; fi++)
+                {
+                    double dx = pt.X - placedM[fi][0];
+                    double dy = pt.Y - placedM[fi][1];
+                    double dSq = dx * dx + dy * dy + hm * hm;
+                    double d = Math.Sqrt(dSq);
+                    double cosTheta = hm / d;
+                    double thetaDeg = Math.Acos(ClampDouble(cosTheta, -1.0, 1.0)) * 180.0 / Math.PI;
+                    double phiDeg = Math.Atan2(dy, dx) * 180.0 / Math.PI;
+                    double rotDeg = placedM[fi].Length > 3 ? placedM[fi][3] : 0.0;
+                    double cd = SampleCandela(roomPhot, thetaDeg, phiDeg, rotDeg);
+                    eDirect += (cd * cosTheta / dSq) * mf;
+                }
+                pt.DirectLux = eDirect;
+                sumDirect += eDirect;
+            }
+
+            double avgDirect = sumDirect / pts.Count;
+
+            // Sumpner inter-reflection balance using real polygon Area & Perimeter (NO double counting!)
+            double fd = ClampDouble(roomPhot.DownwardFraction, 0.20, 1.0);
+            double totalFluxDown = placedM.Count * roomPhot.TotalLumens * fd;
+            double totalFluxUp = placedM.Count * roomPhot.TotalLumens * Math.Max(0.0, 1.0 - fd);
+            double directWorkplaneFlux = Math.Min(totalFluxDown, (avgDirect / Math.Max(0.1, mf)) * Math.Max(0.5, rm.AreaM2));
+            double wallFirstFlux = Math.Max(0.0, totalFluxDown - directWorkplaneFlux);
+
+            double fcr = (5.0 / Math.Max(0.35, ComputeRoomIndexK(rm.AreaM2, rm.PerimeterM, hm))) * (ClampDouble(workplaneM, 0.0, 1.5) / Math.Max(0.5, hm));
+            double rhoFc = reflFloor / (1.0 + 0.14 * fcr * (1.0 - reflWall));
+            double wallArea = Math.Max(1.0, rm.PerimeterM * hm);
+            double totalRoomSurfArea = 2.0 * Math.Max(0.5, rm.AreaM2) + wallArea;
+            double rhoAvg = ClampDouble((rm.AreaM2 * reflCeil + rm.AreaM2 * rhoFc + wallArea * reflWall) / totalRoomSurfArea, 0.05, 0.85);
+            double ref1Flux = wallFirstFlux * reflWall + totalFluxUp * reflCeil + directWorkplaneFlux * rhoFc;
+            double eIndirect = (ref1Flux * mf) / (totalRoomSurfArea * Math.Max(0.15, 1.0 - rhoAvg));
+            eval.IndirectLux = eIndirect;
+
+            double sumTotal = 0.0, minE = double.MaxValue, maxE = 0.0;
+            double darkX = rm.VisualCenterXm, darkY = rm.VisualCenterYm;
+            for (int pi = 0; pi < pts.Count; pi++)
+            {
+                double tot = pts[pi].DirectLux + eIndirect;
+                pts[pi].TotalLux = tot;
+                sumTotal += tot;
+                if (tot < minE)
+                {
+                    minE = tot;
+                    darkX = pts[pi].X;
+                    darkY = pts[pi].Y;
+                }
+                if (tot > maxE) maxE = tot;
+            }
+
+            // Nearest-neighbor spacing check for SHR compliance
+            double maxNnDist = 0.0;
+            if (placedM.Count >= 2)
+            {
+                for (int i = 0; i < placedM.Count; i++)
+                {
+                    double nn = double.MaxValue;
+                    for (int j = 0; j < placedM.Count; j++)
+                    {
+                        if (i == j) continue;
+                        double dx = placedM[i][0] - placedM[j][0];
+                        double dy = placedM[i][1] - placedM[j][1];
+                        double d = Math.Sqrt(dx * dx + dy * dy);
+                        if (d < nn) nn = d;
+                    }
+                    if (nn < double.MaxValue && nn > maxNnDist) maxNnDist = nn;
+                }
+            }
+            else
+            {
+                maxNnDist = Math.Sqrt(rm.AreaM2);
+            }
+
+            double avgLux = sumTotal / pts.Count;
+            double u0 = avgLux > 1e-6 ? Math.Min(1.0, minE / avgLux) : 0.0;
+            double lpd = (placedM.Count * roomPhot.Watts) / Math.Max(0.5, rm.AreaM2);
+
+            eval.AvgLux = avgLux;
+            eval.MinLux = minE;
+            eval.MaxLux = maxE;
+            eval.UniformityU0 = u0;
+            eval.DarkestXm = darkX;
+            eval.DarkestYm = darkY;
+            eval.ActualMaxShr = maxNnDist / Math.Max(0.5, hm);
+            eval.EvalPointsCount = pts.Count;
+            eval.GridPoints = pts;
+            eval.PassLux = avgLux >= rule.TargetLux * 0.98;
+            eval.PassU0 = u0 >= rule.MinUniformity - 0.01;
+            eval.PassShr = placedM.Count == 1 ? (rm.AreaM2 <= 4.5 || eval.ActualMaxShr <= roomPhot.MaxShr * 1.4) : (eval.ActualMaxShr <= roomPhot.MaxShr * 1.15);
+            eval.PassLpd = rule.MaxLpdWm2 <= 0.1 || lpd <= rule.MaxLpdWm2 * 1.35;
+            eval.PassCode = eval.PassLux && eval.PassU0 && eval.PassShr;
+            return eval;
+        }
+
+        internal static List<double[]> SolveOptimalRoomFixtures(
+            RoomPolygonInfo rm,
+            PhotometricProfile roomPhot,
+            LightingStandardRule rule,
+            double mountH,
+            double hm,
+            double mf,
+            double cu,
+            double reflCeil,
+            double reflWall,
+            double reflFloor,
+            double workplaneM,
+            bool allowSpaceOverride,
+            int? reqFixtureCount,
+            int? reqGridCols,
+            int? reqGridRows,
+            out int outNx,
+            out int outNy,
+            out string shapeStrategy,
+            out LightingEvalSummary outEval)
+        {
+            double maxClearBound = Math.Max(0.22, Math.Min(rm.MaxXm - rm.MinXm, rm.MaxYm - rm.MinYm) * 0.30);
+            double minClearM = Math.Min(maxClearBound, Math.Max(0.5 * Math.Max(roomPhot.WidthM, roomPhot.LengthM) + 0.14, 0.35));
+            double maxSpacingM = Math.Max(0.9, roomPhot.MaxShr * hm);
+            double cosM = Math.Cos(-rm.PrimaryAxisRad);
+            double sinM = Math.Sin(-rm.PrimaryAxisRad);
+            double rotDeg = rm.PrimaryAxisRad * 180.0 / Math.PI;
+
+            // Compute oriented bounding dimensions
+            double oMinX = double.MaxValue, oMinY = double.MaxValue, oMaxX = double.MinValue, oMaxY = double.MinValue;
+            for (int i = 0; i < rm.VerticesM.Count; i++)
+            {
+                Point2d rp = RotatePoint2d(rm.VerticesM[i].X, rm.VerticesM[i].Y, cosM, sinM);
+                if (rp.X < oMinX) oMinX = rp.X; if (rp.Y < oMinY) oMinY = rp.Y;
+                if (rp.X > oMaxX) oMaxX = rp.X; if (rp.Y > oMaxY) oMaxY = rp.Y;
+            }
+            double oLenM = Math.Max(0.8, oMaxX - oMinX);
+            double oWidM = Math.Max(0.8, oMaxY - oMinY);
+            double fillRatio = rm.AreaM2 / Math.Max(0.5, oLenM * oWidM);
+
+            bool hasExplicitLock = (reqGridCols.HasValue && reqGridCols.Value > 0 && reqGridRows.HasValue && reqGridRows.Value > 0) ||
+                                   (reqFixtureCount.HasValue && reqFixtureCount.Value > 0);
+
+            int reqCount = Math.Max(1, (int)Math.Ceiling((rule.TargetLux * rm.AreaM2) / Math.Max(10.0, roomPhot.TotalLumens * cu * mf)));
+            if (allowSpaceOverride && rm.AreaM2 >= 9.5 && roomPhot.CatalogName.IndexOf("DOWNLIGHT", StringComparison.OrdinalIgnoreCase) >= 0 && reqCount < 4)
+                reqCount = 4;
+
+            // Explicit fixed grid/count override mode
+            if (reqGridCols.HasValue && reqGridCols.Value > 0 && reqGridRows.HasValue && reqGridRows.Value > 0)
+            {
+                outNx = reqGridCols.Value;
+                outNy = reqGridRows.Value;
+                shapeStrategy = "explicit_grid";
+                RoomPolygonInfo rBox = rm;
+                double sx = oLenM / outNx;
+                double sy = oWidM / outNy;
+                double cosP = Math.Cos(rBox.PrimaryAxisRad);
+                double sinP = Math.Sin(rBox.PrimaryAxisRad);
+                List<double[]> expl = new List<double[]>();
+                for (int iy = 0; iy < outNy; iy++)
+                {
+                    double ly = oMinY + sy * (iy + 0.5);
+                    for (int ix = 0; ix < outNx; ix++)
+                    {
+                        double lx = oMinX + sx * (ix + 0.5);
+                        Point2d wp = RotatePoint2d(lx, ly, cosP, sinP);
+                        double fx = wp.X, fy = wp.Y;
+                        if (NudgePointInsideClearance(rm.VerticesM, rm.VisualCenterXm, rm.VisualCenterYm, minClearM * 0.5, ref fx, ref fy))
+                            expl.Add(new double[] { fx, fy, mountH, rotDeg });
+                    }
+                }
+                if (expl.Count == 0) expl.Add(new double[] { rm.VisualCenterXm, rm.VisualCenterYm, mountH, rotDeg });
+                outEval = EvaluateRoomIlluminanceGrid(rm, expl, roomPhot, rule, hm, mf, cu, reflCeil, reflWall, reflFloor, workplaneM);
+                return expl;
+            }
+
+            if (reqFixtureCount.HasValue && reqFixtureCount.Value > 0)
+                reqCount = reqFixtureCount.Value;
+
+            // Strategy 1: Circular / Elliptical Polar Rings
+            if (rm.IsCircularLike && !hasExplicitLock)
+            {
+                shapeStrategy = "polar_circular";
+                int targetN = reqCount;
+                List<double[]> bestPlaced = null;
+                LightingEvalSummary bestEval = null;
+                double bestScore = -1.0;
+
+                for (int iter = 0; iter < 6; iter++)
+                {
+                    List<double[]> cand = BuildPolarRingFixtures(rm, targetN, maxSpacingM, mountH, minClearM);
+                    LightingEvalSummary ev = EvaluateRoomIlluminanceGrid(rm, cand, roomPhot, rule, hm, mf, cu, reflCeil, reflWall, reflFloor, workplaneM);
+                    double sc = (ev.PassCode ? 10.0 : 0.0) + Math.Min(1.2, ev.AvgLux / Math.Max(1.0, rule.TargetLux)) + 1.5 * Math.Min(1.2, ev.UniformityU0 / Math.Max(0.1, rule.MinUniformity));
+                    if (bestPlaced == null || sc > bestScore)
+                    {
+                        bestPlaced = cand;
+                        bestEval = ev;
+                        bestScore = sc;
+                    }
+                    if (ev.PassCode) break;
+                    int nextN = targetN;
+                    if (!ev.PassLux)
+                        nextN = Math.Max(targetN + 1, (int)Math.Ceiling(targetN * (rule.TargetLux * 1.04) / Math.Max(1.0, ev.AvgLux)));
+                    else
+                        nextN = targetN + (targetN <= 6 ? 2 : 3);
+                    targetN = Math.Min(96, Math.Min(targetN * 2 + 2, nextN));
+                    if (targetN == bestPlaced.Count && iter > 0) targetN++;
+                }
+                outNx = bestPlaced.Count;
+                outNy = 1;
+                outEval = bestEval;
+                return bestPlaced;
+            }
+
+            // Strategy 2: Curved / Freeform Non-Rectilinear Polygon -> Farthest-Point + Constrained Lloyd Relaxation
+            if (rm.HasCurves || (!rm.IsRectilinear && fillRatio < 0.88))
+            {
+                shapeStrategy = rm.HasCurves ? "curved_lloyd" : "polygon_lloyd";
+                if (hasExplicitLock)
+                {
+                    List<double[]> explLloyd = BuildCurvedLloydFixtures(rm, reqCount, mountH, minClearM);
+                    outNx = explLloyd.Count;
+                    outNy = 1;
+                    outEval = EvaluateRoomIlluminanceGrid(rm, explLloyd, roomPhot, rule, hm, mf, cu, reflCeil, reflWall, reflFloor, workplaneM);
+                    return explLloyd;
+                }
+
+                int minFromShr = Math.Max(1, (int)Math.Ceiling(rm.AreaM2 / (maxSpacingM * maxSpacingM)));
+                int targetN = Math.Max(reqCount, minFromShr);
+                List<double[]> bestPlaced = null;
+                LightingEvalSummary bestEval = null;
+                double bestScore = -1.0;
+
+                for (int iter = 0; iter < 6; iter++)
+                {
+                    List<double[]> cand = BuildCurvedLloydFixtures(rm, targetN, mountH, minClearM);
+                    LightingEvalSummary ev = EvaluateRoomIlluminanceGrid(rm, cand, roomPhot, rule, hm, mf, cu, reflCeil, reflWall, reflFloor, workplaneM);
+                    double sc = (ev.PassCode ? 10.0 : 0.0) + Math.Min(1.2, ev.AvgLux / Math.Max(1.0, rule.TargetLux)) + 1.5 * Math.Min(1.2, ev.UniformityU0 / Math.Max(0.1, rule.MinUniformity));
+                    if (bestPlaced == null || sc > bestScore)
+                    {
+                        bestPlaced = cand;
+                        bestEval = ev;
+                        bestScore = sc;
+                    }
+                    if (ev.PassCode) break;
+                    int nextN = targetN;
+                    if (!ev.PassLux)
+                        nextN = Math.Max(targetN + 1, (int)Math.Ceiling(targetN * (rule.TargetLux * 1.04) / Math.Max(1.0, ev.AvgLux)));
+                    else
+                        nextN = targetN + Math.Max(1, (int)Math.Ceiling(targetN * 0.25));
+                    targetN = Math.Min(96, Math.Min(targetN * 2 + 2, nextN));
+                }
+                outNx = bestPlaced.Count;
+                outNy = 1;
+                outEval = bestEval;
+                return bestPlaced;
+            }
+
+            // Strategy 3: Sub-Zone Decomposed Rectilinear (Rectangle, L-shape, U-shape, Rotated Orthos)
+            List<LightingSubZone> zones = DecomposeRectilinearIntoSubZones(rm);
+            bool isSingleRect = (zones.Count == 1 && fillRatio >= 0.90);
+            shapeStrategy = isSingleRect ? "rect_grid" : ("subzone_rectilinear_" + zones.Count.ToString(CultureInfo.InvariantCulture));
+
+            if (isSingleRect && hasExplicitLock && reqFixtureCount.HasValue)
+            {
+                ResolveSymmetricGridForCount(reqFixtureCount.Value, oLenM / oWidM, out outNx, out outNy);
+                zones[0].Nx = outNx;
+                zones[0].Ny = outNy;
+                List<double[]> cand = BuildSubZoneFixtures(rm, zones, mountH, minClearM);
+                outEval = EvaluateRoomIlluminanceGrid(rm, cand, roomPhot, rule, hm, mf, cu, reflCeil, reflWall, reflFloor, workplaneM);
+                return cand;
+            }
+
+            // Initialize each sub-zone's (Nx, Ny) respecting area proportion AND SHR limit
+            double sumZArea = 0.0;
+            for (int zi = 0; zi < zones.Count; zi++) sumZArea += zones[zi].Area;
+            if (sumZArea <= 1e-6) sumZArea = rm.AreaM2;
+
+            for (int zi = 0; zi < zones.Count; zi++)
+            {
+                LightingSubZone z = zones[zi];
+                int shareN = Math.Max(1, (int)Math.Round(reqCount * (z.Area / sumZArea)));
+                double zAspect = z.Width / Math.Max(0.3, z.Height);
+                int znx = Math.Max(1, (int)Math.Round(Math.Sqrt(shareN * zAspect)));
+                int zny = Math.Max(1, (int)Math.Ceiling((double)shareN / znx));
+                if (shareN == 4 && zAspect >= 0.55 && zAspect <= 1.85) { znx = 2; zny = 2; }
+                while ((z.Width / znx) > maxSpacingM && znx < 20) znx++;
+                while ((z.Height / zny) > maxSpacingM && zny < 20) zny++;
+                z.Nx = znx;
+                z.Ny = zny;
+            }
+
+            if (hasExplicitLock && reqFixtureCount.HasValue && !isSingleRect)
+            {
+                List<double[]> cand = BuildSubZoneFixtures(rm, zones, mountH, minClearM);
+                outNx = cand.Count;
+                outNy = 1;
+                outEval = EvaluateRoomIlluminanceGrid(rm, cand, roomPhot, rule, hm, mf, cu, reflCeil, reflWall, reflFloor, workplaneM);
+                return cand;
+            }
+
+            List<double[]> bestRectPlaced = null;
+            LightingEvalSummary bestRectEval = null;
+            int bestNx = 1, bestNy = 1;
+            double bestRectScore = -1.0;
+
+            for (int iter = 0; iter < 6; iter++)
+            {
+                List<double[]> cand = BuildSubZoneFixtures(rm, zones, mountH, minClearM);
+                if (cand.Count == 0)
+                    cand.Add(new double[] { rm.VisualCenterXm, rm.VisualCenterYm, mountH, rotDeg });
+
+                LightingEvalSummary ev = EvaluateRoomIlluminanceGrid(rm, cand, roomPhot, rule, hm, mf, cu, reflCeil, reflWall, reflFloor, workplaneM);
+                double sc = (ev.PassCode ? 10.0 : 0.0) + Math.Min(1.2, ev.AvgLux / Math.Max(1.0, rule.TargetLux)) + 1.5 * Math.Min(1.2, ev.UniformityU0 / Math.Max(0.1, rule.MinUniformity));
+                if (bestRectPlaced == null || sc > bestRectScore)
+                {
+                    bestRectPlaced = cand;
+                    bestRectEval = ev;
+                    bestRectScore = sc;
+                    if (isSingleRect) { bestNx = zones[0].Nx; bestNy = zones[0].Ny; }
+                    else { bestNx = cand.Count; bestNy = 1; }
+                }
+                if (ev.PassCode || cand.Count >= 120) break;
+
+                // Closed-loop correction: find sub-zone needing boost (darkest point for U0, or all zones proportionally for Lux)
+                if (!ev.PassLux)
+                {
+                    double mult = Math.Min(2.0, Math.Max(1.12, (rule.TargetLux * 1.04) / Math.Max(1.0, ev.AvgLux)));
+                    int targetTot = Math.Max(cand.Count + 1, (int)Math.Ceiling(cand.Count * mult));
+                    int safety = 0;
+                    int curSum = 0;
+                    for (int zi = 0; zi < zones.Count; zi++) curSum += zones[zi].Nx * zones[zi].Ny;
+                    while (curSum < targetTot && safety < 24)
+                    {
+                        safety++;
+                        int pickZ = 0;
+                        double worstStep = -1.0;
+                        bool pickX = true;
+                        for (int zi = 0; zi < zones.Count; zi++)
+                        {
+                            double sx = zones[zi].Width / zones[zi].Nx;
+                            double sy = zones[zi].Height / zones[zi].Ny;
+                            if (sx > worstStep) { worstStep = sx; pickZ = zi; pickX = true; }
+                            if (sy > worstStep) { worstStep = sy; pickZ = zi; pickX = false; }
+                        }
+                        int prevZ = zones[pickZ].Nx * zones[pickZ].Ny;
+                        if (pickX) zones[pickZ].Nx++;
+                        else zones[pickZ].Ny++;
+                        curSum += (zones[pickZ].Nx * zones[pickZ].Ny - prevZ);
+                    }
+                }
+                else
+                {
+                    // Uniformity / SHR boost on the specific sub-zone containing the darkest point
+                    Point2d darkRot = RotatePoint2d(ev.DarkestXm, ev.DarkestYm, cosM, sinM);
+                    int darkZoneIdx = 0;
+                    double bestZDist = double.MaxValue;
+                    for (int zi = 0; zi < zones.Count; zi++)
+                    {
+                        LightingSubZone z = zones[zi];
+                        if (darkRot.X >= z.X0 - 1e-4 && darkRot.X <= z.X1 + 1e-4 && darkRot.Y >= z.Y0 - 1e-4 && darkRot.Y <= z.Y1 + 1e-4)
+                        {
+                            darkZoneIdx = zi;
+                            break;
+                        }
+                        double zcx = 0.5 * (z.X0 + z.X1), zcy = 0.5 * (z.Y0 + z.Y1);
+                        double zd = (darkRot.X - zcx) * (darkRot.X - zcx) + (darkRot.Y - zcy) * (darkRot.Y - zcy);
+                        if (zd < bestZDist) { bestZDist = zd; darkZoneIdx = zi; }
+                    }
+                    LightingSubZone dz = zones[darkZoneIdx];
+                    if ((dz.Width / dz.Nx) >= (dz.Height / dz.Ny)) dz.Nx++;
+                    else dz.Ny++;
+                }
+            }
+
+            outNx = bestNx;
+            outNy = bestNy;
+            outEval = bestRectEval;
+            return bestRectPlaced;
+        }
+
+        private static short GetIsoluxColorIndex(double ratioToTarget)
+        {
+            if (ratioToTarget < 0.70) return 5;      // Blue (Dark)
+            if (ratioToTarget < 0.92) return 4;      // Cyan (Slightly Below)
+            if (ratioToTarget <= 1.35) return 3;     // Green (Optimal Code Band)
+            if (ratioToTarget <= 1.85) return 2;     // Yellow (Bright)
+            return 1;                                // Red (Overlit Hotspot)
+        }
+
+        private static void DrawIsoluxHeatmapOverlay(
+            Database db,
+            BlockTableRecord ms,
+            Transaction tr,
+            RoomPolygonInfo rm,
+            LightingEvalSummary eval,
+            double targetLux,
+            double unitsPerM,
+            ObjectId uStyle,
+            List<ObjectId> createdIds)
+        {
+            if (eval == null || eval.GridPoints == null || eval.GridPoints.Count == 0) return;
+            string isoLayer = EnsureLayerSafe(db, tr, "_AI_LUX_HEATMAP", 4, "Continuous");
+            double cellArea = rm.AreaM2 / Math.Max(1, eval.GridPoints.Count);
+            double dotRadius = ClampDouble(Math.Sqrt(cellArea) * 0.16, 0.06, 0.14) * unitsPerM;
+            double txtH = ClampDouble(Math.Sqrt(cellArea) * 0.12, 0.055, 0.095) * unitsPerM;
+            int stride = eval.GridPoints.Count > 120 ? 2 : 1;
+
+            for (int i = 0; i < eval.GridPoints.Count; i += stride)
+            {
+                LightingGridPointLux pt = eval.GridPoints[i];
+                double px = pt.X * unitsPerM;
+                double py = pt.Y * unitsPerM;
+                short aci = GetIsoluxColorIndex(pt.TotalLux / Math.Max(1.0, targetLux));
+
+                Circle dot = new Circle(new Point3d(px, py, 0.0), Vector3d.ZAxis, dotRadius);
+                dot.Layer = isoLayer;
+                dot.ColorIndex = aci;
+                ms.AppendEntity(dot);
+                tr.AddNewlyCreatedDBObject(dot, true);
+                createdIds.Add(dot.ObjectId);
+
+                DBText lbl = new DBText();
+                lbl.SetDatabaseDefaults(db);
+                lbl.Layer = isoLayer;
+                lbl.ColorIndex = aci;
+                lbl.TextStyleId = uStyle;
+                lbl.Height = txtH;
+                lbl.TextString = Math.Round(pt.TotalLux).ToString(CultureInfo.InvariantCulture);
+                lbl.Position = new Point3d(px + dotRadius * 1.3, py - txtH * 0.4, 0.0);
+                ms.AppendEntity(lbl);
+                tr.AddNewlyCreatedDBObject(lbl, true);
+                createdIds.Add(lbl.ObjectId);
+            }
+        }
+
+        private static void EmitPolygonAwareWiringForPhase(
+            BlockTableRecord ms,
+            Transaction tr,
+            List<Point2d> vertsM,
+            double visCenterXm,
+            double visCenterYm,
+            List<Point2d> ptsUnits,
+            double unitsPerM,
+            string wireLayer,
+            short colorIdx,
+            List<ObjectId> createdIds)
+        {
+            if (ptsUnits == null || ptsUnits.Count < 2) return;
+
+            // Nearest-neighbor ordering starting from bottom-leftmost point
+            List<Point2d> remaining = new List<Point2d>(ptsUnits);
+            List<Point2d> ordered = new List<Point2d>(ptsUnits.Count);
+            int startIdx = 0;
+            double bestScore = double.MaxValue;
+            for (int i = 0; i < remaining.Count; i++)
+            {
+                double s = remaining[i].X + remaining[i].Y * 0.85;
+                if (s < bestScore) { bestScore = s; startIdx = i; }
+            }
+            ordered.Add(remaining[startIdx]);
+            remaining.RemoveAt(startIdx);
+
+            while (remaining.Count > 0)
+            {
+                Point2d cur = ordered[ordered.Count - 1];
+                int bestNext = 0;
+                double bestD = double.MaxValue;
+                for (int i = 0; i < remaining.Count; i++)
+                {
+                    bool insideDirect = IsSegmentInsidePolygon(
+                        vertsM, cur.X / unitsPerM, cur.Y / unitsPerM,
+                        remaining[i].X / unitsPerM, remaining[i].Y / unitsPerM);
+                    double d = cur.GetDistanceTo(remaining[i]) * (insideDirect ? 1.0 : 2.2);
+                    if (d < bestD) { bestD = d; bestNext = i; }
+                }
+                ordered.Add(remaining[bestNext]);
+                remaining.RemoveAt(bestNext);
+            }
+
+            Point2d visPtUnits = new Point2d(visCenterXm * unitsPerM, visCenterYm * unitsPerM);
+            Polyline curPl = new Polyline();
+            curPl.Layer = wireLayer;
+            curPl.ColorIndex = colorIdx;
+            curPl.AddVertexAt(0, ordered[0], 0.14, 0.0, 0.0);
+
+            for (int wi = 1; wi < ordered.Count; wi++)
+            {
+                Point2d aU = ordered[wi - 1];
+                Point2d bU = ordered[wi];
+                bool directOk = IsSegmentInsidePolygon(vertsM, aU.X / unitsPerM, aU.Y / unitsPerM, bU.X / unitsPerM, bU.Y / unitsPerM);
+                if (directOk)
+                {
+                    curPl.AddVertexAt(curPl.NumberOfVertices, bU, 0.14, 0.0, 0.0);
+                }
+                else
+                {
+                    bool viaCenterOk = IsSegmentInsidePolygon(vertsM, aU.X / unitsPerM, aU.Y / unitsPerM, visCenterXm, visCenterYm) &&
+                                       IsSegmentInsidePolygon(vertsM, visCenterXm, visCenterYm, bU.X / unitsPerM, bU.Y / unitsPerM);
+                    if (viaCenterOk)
+                    {
+                        curPl.AddVertexAt(curPl.NumberOfVertices, visPtUnits, 0.08, 0.0, 0.0);
+                        curPl.AddVertexAt(curPl.NumberOfVertices, bU, 0.14, 0.0, 0.0);
+                    }
+                    else
+                    {
+                        if (curPl.NumberOfVertices >= 2)
+                        {
+                            ms.AppendEntity(curPl);
+                            tr.AddNewlyCreatedDBObject(curPl, true);
+                            createdIds.Add(curPl.ObjectId);
+                        }
+                        else
+                        {
+                            curPl.Dispose();
+                        }
+                        curPl = new Polyline();
+                        curPl.Layer = wireLayer;
+                        curPl.ColorIndex = colorIdx;
+                        curPl.AddVertexAt(0, bU, 0.14, 0.0, 0.0);
+                    }
+                }
+            }
+
+            if (curPl.NumberOfVertices >= 2)
+            {
+                ms.AppendEntity(curPl);
+                tr.AddNewlyCreatedDBObject(curPl, true);
+                createdIds.Add(curPl.ObjectId);
+            }
+            else
+            {
+                curPl.Dispose();
+            }
+        }
+
         private static Dictionary<string, object> LightingDesignEngine(Document doc, Dictionary<string, object> args)
         {
             Database db = doc.Database;
@@ -1283,18 +2921,31 @@ namespace AIEngineer.AutoCAD
             int? reqGridRows = GetNullableInt(args, "grid_rows");
 
             string rawBlockArg = GetStr(args, "block_name");
-            bool autoSelectBySpace = string.IsNullOrWhiteSpace(rawBlockArg) ||
-                                     rawBlockArg.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase);
+            string legendTagArg = GetStr(args, "legend_tag");
+            string fixtureSourceArg = (GetStr(args, "fixture_source") ?? "auto").Trim().ToLowerInvariant();
+            bool preferLegendInAuto = GetBool(args, "prefer_legend_in_auto", true);
+            bool strictLegendLumens = GetBool(args, "strict_legend_lumens", false);
+            bool drawIsolux = GetBool(args, "draw_isolux", false);
+
+            bool autoSelectBySpace = (fixtureSourceArg != "legend" && fixtureSourceArg != "manual") &&
+                                     string.IsNullOrWhiteSpace(legendTagArg) &&
+                                     (string.IsNullOrWhiteSpace(rawBlockArg) || rawBlockArg.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrWhiteSpace(iesPath)) autoSelectBySpace = false;
+
             string fixtureName = autoSelectBySpace
                 ? (hasExplicitWatts ? ("LED_DOWNLIGHT_" + Math.Round(reqWatts).ToString(CultureInfo.InvariantCulture) + "W") : "LED_PANEL_60x60")
-                : rawBlockArg.Trim();
+                : (!string.IsNullOrWhiteSpace(rawBlockArg) && !rawBlockArg.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase)
+                    ? rawBlockArg.Trim()
+                    : (!string.IsNullOrWhiteSpace(legendTagArg) ? legendTagArg.Trim() : "LED_PANEL_60x60"));
+
             PhotometricProfile phot = ParsePhotometricFile(iesPath, reqLumens, reqWatts, fixtureName);
             if (hasExplicitWatts || hasExplicitLumens)
             {
                 phot.Watts = reqWatts;
                 phot.TotalLumens = reqLumens;
                 if (reqWatts <= 15.0 && autoSelectBySpace) { phot.WidthM = 0.16; phot.LengthM = 0.16; }
+                phot.SpecSource = string.IsNullOrWhiteSpace(iesPath) ? "manual" : "ies_override";
+                ApplyBeamAndShrFromMetadata(phot);
             }
 
             double? explicitLux = GetNullableDouble(args, "target_lux");
@@ -1321,37 +2972,53 @@ namespace AIEngineer.AutoCAD
             bool isSubsetFilter = reqRoomNames.Count > 0 || GetBool(args, "selected_only", false) || ExtractStringListArg(args, "handles").Count > 0;
 
             double unitsPerM = 1000.0;
-            double unitsPerCm = 100.0;
             bool scaleInferred = false;
             string scaleWarning = "";
 
             List<RoomPolygonInfo> rooms = null;
             List<List<double[]>> fixturesPerRoomM = new List<List<double[]>>();
             List<Dictionary<string, object>> roomSummaries = new List<Dictionary<string, object>>();
+            List<string> warnings = new List<string>();
             List<ObjectId> createdIds = new List<ObjectId>();
             List<ObjectId> erasedIds = new List<ObjectId>();
             Extents3d? mainDrawingExt = null;
             Extents3d? tableExt = null;
             int totalFixturesPlaced = 0;
             double totalWattsAll = 0;
+            PhotometricProfile primarySummaryPhot = phot;
 
             bool switchedToModel = false;
             try { if (!db.TileMode) { db.TileMode = true; switchedToModel = true; } } catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L1339", __swallowed4); }
 
             using (DocumentLock docLock = doc.LockDocument())
             {
+                if (string.IsNullOrWhiteSpace(iesPath) &&
+                    (fixtureSourceArg == "legend" || !string.IsNullOrWhiteSpace(legendTagArg) || preferLegendInAuto || !autoSelectBySpace))
+                {
+                    EnsureAutoDrawingLegendExtracted(doc, null);
+                }
+
                 using (Transaction tr = db.TransactionManager.StartTransaction())
                 {
                     BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
                     BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
                     Dictionary<string, bool> layerHiddenFlags = BuildLayerHiddenMap(db, tr);
 
-                    unitsPerM = ResolveLightingUnitsPerMeter(db, ms, tr, layerHiddenFlags, out scaleInferred, out scaleWarning);
-                    if (unitsPerM <= 1e-9) unitsPerM = 1000.0;
-                    unitsPerCm = unitsPerM / 100.0;
+                    string roomLayerFilter = GetStr(args, "room_layer") ?? GetStr(args, "layer_filter");
+                    List<string> explicitHandles = ExtractStringListArg(args, "handles");
+                    bool needExcl = explicitHandles.Count > 0 ||
+                        (!string.IsNullOrWhiteSpace(roomLayerFilter) && IsExcludedArchitecturalBoundaryLayer(roomLayerFilter));
+
+                    DocumentRoomAndTextSnapshot snap = GetOrBuildRoomAndTextSnapshot(
+                        doc, db, ms, tr, layerHiddenFlags, IsExcludedArchitecturalBoundaryLayer, needExcl);
+
+                    unitsPerM = snap.UnitsPerM > 1e-9 ? snap.UnitsPerM : 1000.0;
+                    scaleInferred = snap.ScaleInferred;
+                    scaleWarning = snap.ScaleWarning ?? "";
+                    mainDrawingExt = snap.MainDrawingExtents;
 
                     List<string> allDetectedNames;
-                    rooms = ExtractClosedRoomsFromModelSpace(doc, db, ms, tr, layerHiddenFlags, unitsPerM, args, out allDetectedNames);
+                    rooms = ExtractClosedRoomsFromModelSpace(doc, db, ms, tr, layerHiddenFlags, unitsPerM, args, out allDetectedNames, snap);
                     if (rooms.Count == 0)
                     {
                         tr.Commit();
@@ -1360,41 +3027,66 @@ namespace AIEngineer.AutoCAD
                             return Err("لم يتم العثور على غرفة مطابقة لـ '" + string.Join(", ", reqRoomNames.ToArray()) +
                                        "'. الغرف المكتشفة في اللوحة: " + string.Join(" | ", allDetectedNames.ToArray()));
                         }
-                        return Err("لم يتم العثور على غرف مغلقة (Closed Polylines >= 0.8 m²) في الرسم لحساب وتوزيع الإضاءة عليها.");
+                        return Err("لم يتم العثور على غرف مغلقة (Closed Polylines/Circles >= 0.8 m²) في الرسم لحساب وتوزيع الإضاءة عليها.");
                     }
 
-                    foreach (ObjectId id in ms)
+                    // Resolve Legend Luminaire if requested explicitly or named block/tag exists in Legend DB
+                    ProjectLegendSpecItem explicitLegendSpec = null;
+                    string legendMatchedBy = "";
+                    bool shouldCheckLegend = string.IsNullOrWhiteSpace(iesPath) &&
+                        (fixtureSourceArg == "legend" || !string.IsNullOrWhiteSpace(legendTagArg) ||
+                         (fixtureSourceArg != "manual" && !autoSelectBySpace));
+                    if (shouldCheckLegend)
                     {
-                        Entity e = tr.GetObject(id, OpenMode.ForRead) as Entity;
-                        if (e == null || e.IsErased || IsAiAnnotationLayer(e.Layer)) continue;
-                        try
+                        TryResolveLegendLuminaire(
+                            doc, db, tr, bt, unitsPerM,
+                            rawBlockArg, legendTagArg,
+                            fixtureSourceArg == "legend",
+                            out explicitLegendSpec, out legendMatchedBy);
+
+                        if (explicitLegendSpec != null)
                         {
-                            Extents3d ex = e.GeometricExtents;
-                            if (!IsFiniteBounds(ex)) continue;
-                            if (!mainDrawingExt.HasValue) mainDrawingExt = ex;
-                            else { Extents3d m = mainDrawingExt.Value; m.AddExtents(ex); mainDrawingExt = m; }
+                            if (strictLegendLumens && !explicitLegendSpec.Lumens.HasValue && !hasExplicitLumens)
+                            {
+                                tr.Commit();
+                                return Err("الكشاف '" + explicitLegendSpec.BlockName + "' في الليجند لا يحتوي على قيمة اللومن (lm). يرجى إدخال `fixture_lumens` أو حفظها عبر `manage_project_legend_db`.");
+                            }
+                            phot = BuildPhotometricProfileFromLegendSpec(
+                                explicitLegendSpec, phot,
+                                hasExplicitWatts ? reqWattsOpt : null,
+                                hasExplicitLumens ? reqLumensOpt : null);
+                            primarySummaryPhot = phot;
+                            autoSelectBySpace = false;
+                            if (phot.LumensEstimated)
+                                warnings.Add("الكشاف '" + phot.CatalogName + "' من الليجند يحتوي على الوات فقط (" + phot.Watts + "W)؛ تم تقدير اللومن تلقائياً بـ " + phot.TotalLumens + " lm (100 lm/W).");
                         }
-                        catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L1377", __swallowed5); }
+                        else if (fixtureSourceArg == "legend")
+                        {
+                            tr.Commit();
+                            return Err("لم يتم العثور على الكشاف المطلوب في جدول الليجند (" + (legendTagArg ?? rawBlockArg ?? "المحدد") + "). نفّذ `manage_project_legend_db(action='extract_from_drawing')` أو حدد صف الكشاف بالماوس.");
+                        }
                     }
 
                     string fixLayer = EnsureLayerSafe(db, tr, fixLayerReq, 2, "Continuous");
                     string wireLayer = EnsureLayerSafe(db, tr, "E-LTG-WIRE", 1, "Continuous");
                     string lblLayer = EnsureLayerSafe(db, tr, "_AI_LIGHTING_LABELS", 3, "Continuous");
+                    string isoLayerName = "_AI_LUX_HEATMAP";
 
                     if (replaceExisting && drawFixtures)
                     {
                         foreach (ObjectId oid in ms)
                         {
+                            if (oid.IsErased) continue;
                             Entity oe = tr.GetObject(oid, OpenMode.ForRead) as Entity;
                             if (oe == null || oe.IsErased) continue;
                             bool isOldFix = oe is BlockReference && string.Equals(oe.Layer, fixLayer, StringComparison.OrdinalIgnoreCase);
                             bool isOldLbl = string.Equals(oe.Layer, lblLayer, StringComparison.OrdinalIgnoreCase);
                             bool isOldWire = string.Equals(oe.Layer, wireLayer, StringComparison.OrdinalIgnoreCase);
-                            if (isOldFix || isOldLbl || isOldWire)
+                            bool isOldIso = string.Equals(oe.Layer, isoLayerName, StringComparison.OrdinalIgnoreCase);
+                            if (isOldFix || isOldLbl || isOldWire || isOldIso)
                             {
                                 if (isSubsetFilter)
                                 {
-                                    // Preserve lighting already designed in other rooms when updating only target room(s)
                                     bool insideTarget = false;
                                     try
                                     {
@@ -1410,7 +3102,7 @@ namespace AIEngineer.AutoCAD
                                             }
                                         }
                                     }
-                                    catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:L1413", __swallowed6); }
+                                    catch (System.Exception __swallowed6) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:CleanupSubset", __swallowed6); }
                                     if (!insideTarget) continue;
                                 }
                                 oe.UpgradeOpen();
@@ -1424,26 +3116,54 @@ namespace AIEngineer.AutoCAD
 
                     ExcelSheetData calcSheet = new ExcelSheetData
                     {
-                        Title = autoSelectBySpace
-                            ? ("جدول حسابات وتوزيع الإضاءة (" + standard + ") - اختيار ذكي حسب الفراغ")
-                            : ("جدول حسابات وتوزيع الإضاءة (" + standard + ") - " + phot.CatalogName),
+                        Title = explicitLegendSpec != null
+                            ? ("جدول حسابات وتوزيع الإضاءة (" + standard + ") - من الليجند: " + phot.CatalogName)
+                            : (autoSelectBySpace
+                                ? ("جدول حسابات وتوزيع الإضاءة (" + standard + ") - اختيار ذكي حسب الفراغ والليجند")
+                                : ("جدول حسابات وتوزيع الإضاءة (" + standard + ") - " + phot.CatalogName)),
                         SheetName = "Lighting_Calculations",
-                        Headers = new List<string> { "م", "الغرفة", "المساحة (m²)", "الكود المستهدف (lx)", "عدد الكشافات", "الشبكة", "متوسط الإضاءة (lx)", "التجانس U0", "القدرة (W)", "الحالة" }
+                        Headers = new List<string> { "م", "الغرفة", "المساحة (m²)", "الكود المستهدف (lx)", "عدد الكشافات", "التوزيع", "متوسط الإضاءة (lx)", "التجانس U0", "القدرة (W)", "الحالة" }
                     };
 
                     double hm = Math.Max(0.5, mountH - workplaneM);
+                    double ceilCavM = Math.Max(0.0, roomH - mountH);
                     double lblH = 0.095 * unitsPerM;
-                    HashSet<string> usedBlockTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                     for (int r = 0; r < rooms.Count; r++)
                     {
                         RoomPolygonInfo rm = rooms[r];
                         LightingStandardRule rule = ResolveLightingStandard(rm.Name, standard, explicitLux);
                         bool allowSpaceOverride = autoSelectBySpace && !hasExplicitWatts && !hasExplicitLumens;
-                        PhotometricProfile roomPhot = ResolveSpaceAppropriatePhotometry(rule, phot, allowSpaceOverride);
-                        if (!allowSpaceOverride && autoSelectBySpace)
+                        PhotometricProfile roomPhot = phot;
+
+                        if (explicitLegendSpec != null)
                         {
-                            // Keep user-requested Watts/Lumens but choose residential downlight vs panel block style cleanly
+                            roomPhot = phot;
+                        }
+                        else if (allowSpaceOverride && preferLegendInAuto)
+                        {
+                            ProjectLegendSpecItem legPicked;
+                            if (TryAutoPickLegendLuminaireForSpace(doc, db, tr, bt, unitsPerM, rule.SpaceCategory, rule.TargetLux, out legPicked))
+                            {
+                                roomPhot = BuildPhotometricProfileFromLegendSpec(legPicked, phot, null, null);
+                                if (roomPhot.LumensEstimated)
+                                {
+                                    string wMsg = "تم اختيار الكشاف '" + roomPhot.CatalogName + "' من الليجند لغرفة '" + rm.Name + "' بتقدير " + roomPhot.TotalLumens + " lm (100 lm/W).";
+                                    if (!warnings.Contains(wMsg)) warnings.Add(wMsg);
+                                }
+                            }
+                            else
+                            {
+                                roomPhot = ResolveSpaceAppropriatePhotometry(rule, phot, true);
+                            }
+                        }
+                        else
+                        {
+                            roomPhot = ResolveSpaceAppropriatePhotometry(rule, phot, allowSpaceOverride);
+                        }
+
+                        if (!allowSpaceOverride && autoSelectBySpace && explicitLegendSpec == null && !roomPhot.SpecSource.StartsWith("legend", StringComparison.Ordinal))
+                        {
                             string spaceCat = (rule.SpaceCategory ?? "").ToLowerInvariant();
                             if (spaceCat.Contains("bedroom") || spaceCat.Contains("living") || spaceCat.Contains("lobby"))
                             {
@@ -1455,8 +3175,10 @@ namespace AIEngineer.AutoCAD
                                     TotalLumens = phot.TotalLumens,
                                     WidthM = phot.Watts <= 10.0 ? 0.14 : 0.20,
                                     LengthM = phot.Watts <= 10.0 ? 0.14 : 0.20,
-                                    HeightM = 0.08
+                                    HeightM = 0.08,
+                                    SpecSource = phot.SpecSource
                                 };
+                                ApplyBeamAndShrFromMetadata(roomPhot);
                             }
                             else if (spaceCat.Contains("restroom") || spaceCat.Contains("wc"))
                             {
@@ -1468,127 +3190,54 @@ namespace AIEngineer.AutoCAD
                                     TotalLumens = phot.TotalLumens,
                                     WidthM = 0.16,
                                     LengthM = 0.16,
-                                    HeightM = 0.07
+                                    HeightM = 0.07,
+                                    SpecSource = phot.SpecSource
                                 };
+                                ApplyBeamAndShrFromMetadata(roomPhot);
                             }
                         }
-                        usedBlockTypes.Add(roomPhot.CatalogName);
-                        ObjectId roomFixDefId = drawFixtures
-                            ? EnsureLuminaireBlockDef(db, tr, bt, SanitizeSymbolName(roomPhot.CatalogName), roomPhot.WidthM * unitsPerM, roomPhot.LengthM * unitsPerM)
-                            : ObjectId.Null;
 
-                        double lenM = Math.Max(0.8, rm.MaxXm - rm.MinXm);
-                        double widM = Math.Max(0.8, rm.MaxYm - rm.MinYm);
-                        double kIndex = (lenM * widM) / (hm * (lenM + widM));
-                        double cu = EstimateUtilizationFactor(kIndex, reflCeil, reflWall, reflFloor, roomPhot.DownwardFraction);
+                        if (r == 0) primarySummaryPhot = roomPhot;
 
-                        // Step 1: Lumen Method or Explicit Grid/Count Override
-                        int reqCount = Math.Max(1, (int)Math.Ceiling((rule.TargetLux * rm.AreaM2) / (roomPhot.TotalLumens * cu * mf)));
-                        if (allowSpaceOverride && rm.AreaM2 >= 9.5 && roomPhot.CatalogName.IndexOf("DOWNLIGHT", StringComparison.OrdinalIgnoreCase) >= 0 && reqCount < 4)
-                            reqCount = 4;
+                        // Reuse exact existing block definition when coming from drawing Legend (fallback to generated if absent)
+                        ObjectId roomFixDefId = ObjectId.Null;
+                        if (drawFixtures)
+                        {
+                            if (bt.Has(roomPhot.CatalogName))
+                                roomFixDefId = bt[roomPhot.CatalogName];
+                            else
+                                roomFixDefId = EnsureLuminaireBlockDef(db, tr, bt, SanitizeSymbolName(roomPhot.CatalogName), roomPhot.WidthM * unitsPerM, roomPhot.LengthM * unitsPerM);
+                        }
 
-                        double aspect = lenM / widM;
+                        // Generalized code Room Index K = 2*A / (P*Hm) + Zonal Cavity UF
+                        double kIndex = ComputeRoomIndexK(rm.AreaM2, rm.PerimeterM, hm);
+                        double cu = EstimateUtilizationFactor(
+                            kIndex, reflCeil, reflWall, reflFloor,
+                            roomPhot.DownwardFraction, roomPhot.BeamAngleDeg,
+                            ceilCavM, workplaneM, hm);
+
                         int nx, ny;
-                        if (reqGridCols.HasValue && reqGridCols.Value > 0 && reqGridRows.HasValue && reqGridRows.Value > 0)
-                        {
-                            nx = reqGridCols.Value;
-                            ny = reqGridRows.Value;
-                            reqCount = nx * ny;
-                        }
-                        else if (reqFixtureCount.HasValue && reqFixtureCount.Value > 0)
-                        {
-                            reqCount = reqFixtureCount.Value;
-                            // Find exact divisor pair (f1, f2) closest to room aspect ratio!
-                            int bestNx = reqCount, bestNy = 1;
-                            double bestDiff = double.MaxValue;
-                            for (int d = 1; d <= reqCount; d++)
-                            {
-                                if (reqCount % d != 0) continue;
-                                int other = reqCount / d;
-                                double diff = Math.Abs(((double)d / other) - aspect);
-                                if (diff < bestDiff) { bestDiff = diff; bestNx = d; bestNy = other; }
-                            }
-                            nx = bestNx;
-                            ny = bestNy;
-                        }
-                        else
-                        {
-                            nx = Math.Max(1, (int)Math.Round(Math.Sqrt(reqCount * aspect)));
-                            ny = Math.Max(1, (int)Math.Ceiling((double)reqCount / nx));
-                            if (reqCount == 4 && aspect >= 0.55 && aspect <= 1.85) { nx = 2; ny = 2; }
-                        }
-
-                        List<double[]> placedM = new List<double[]>();
-                        // Try symmetric grid; if L-shaped room clips too many points, step density slightly up until inside count >= reqCount
-                        for (int attempt = 0; attempt < 4; attempt++)
-                        {
-                            placedM.Clear();
-                            double sx = lenM / nx;
-                            double sy = widM / ny;
-                            for (int iy = 0; iy < ny; iy++)
-                            {
-                                double py = rm.MinYm + sy * (iy + 0.5);
-                                for (int ix = 0; ix < nx; ix++)
-                                {
-                                    double px = rm.MinXm + sx * (ix + 0.5);
-                                    if (IsPointInPolygon2D(rm.VerticesM, px, py))
-                                        placedM.Add(new double[] { px, py, mountH, 0.0 });
-                                }
-                            }
-                            if (placedM.Count >= reqCount || placedM.Count == nx * ny) break;
-                            nx++; ny++;
-                        }
-                        if (placedM.Count == 0)
-                            placedM.Add(new double[] { rm.CentroidXm, rm.CentroidYm, mountH, 0.0 });
+                        string shapeStrategy;
+                        LightingEvalSummary eval;
+                        List<double[]> placedM = SolveOptimalRoomFixtures(
+                            rm, roomPhot, rule, mountH, hm, mf, cu,
+                            reflCeil, reflWall, reflFloor, workplaneM,
+                            allowSpaceOverride, reqFixtureCount, reqGridCols, reqGridRows,
+                            out nx, out ny, out shapeStrategy, out eval);
 
                         fixturesPerRoomM.Add(placedM);
 
-                        // Step 3: Point-by-Point Illuminance Grid evaluation inside room polygon
-                        int evalNx = Math.Max(5, Math.Min(14, (int)Math.Ceiling(lenM / 0.75)));
-                        int evalNy = Math.Max(5, Math.Min(14, (int)Math.Ceiling(widM / 0.75)));
-                        double sumE = 0.0, minE = double.MaxValue, maxE = 0.0;
-                        int evalPts = 0;
-                        double lumenIndirect = (placedM.Count * roomPhot.TotalLumens * Math.Max(0.05, cu - 0.35 * roomPhot.DownwardFraction) * mf) / Math.Max(1.0, rm.AreaM2);
-
-                        for (int gy = 0; gy < evalNy; gy++)
-                        {
-                            double y = rm.MinYm + (widM > 0 ? ((rm.MaxYm - rm.MinYm) * (gy + 0.5) / evalNy) : 0);
-                            for (int gx = 0; gx < evalNx; gx++)
-                            {
-                                double x = rm.MinXm + (rm.MaxXm - rm.MinXm) * (gx + 0.5) / evalNx;
-                                if (!IsPointInPolygon2D(rm.VerticesM, x, y)) continue;
-                                double eDirect = 0.0;
-                                for (int fi = 0; fi < placedM.Count; fi++)
-                                {
-                                    double dx = x - placedM[fi][0];
-                                    double dy = y - placedM[fi][1];
-                                    double dSq = dx * dx + dy * dy + hm * hm;
-                                    double d = Math.Sqrt(dSq);
-                                    double cosTheta = hm / d;
-                                    double thetaDeg = Math.Acos(Math.Max(-1.0, Math.Min(1.0, cosTheta))) * 180.0 / Math.PI;
-                                    double phiDeg = Math.Atan2(dy, dx) * 180.0 / Math.PI;
-                                    double cd = SampleCandela(roomPhot, thetaDeg, phiDeg);
-                                    eDirect += (cd * cosTheta / dSq) * mf;
-                                }
-                                double ePt = eDirect + lumenIndirect;
-                                sumE += ePt;
-                                if (ePt < minE) minE = ePt;
-                                if (ePt > maxE) maxE = ePt;
-                                evalPts++;
-                            }
-                        }
-
-                        double avgLux = evalPts > 0 ? (sumE / evalPts) : ((placedM.Count * roomPhot.TotalLumens * cu * mf) / rm.AreaM2);
-                        if (evalPts == 0) minE = avgLux * 0.7;
-                        double u0 = avgLux > 1e-6 ? Math.Min(1.0, minE / avgLux) : 0.0;
+                        double avgLux = eval.AvgLux;
+                        double minE = eval.MinLux;
+                        double u0 = eval.UniformityU0;
                         double roomWatts = placedM.Count * roomPhot.Watts;
                         double lpd = roomWatts / Math.Max(0.5, rm.AreaM2);
-                        bool passCode = avgLux >= rule.TargetLux * 0.90 && u0 >= rule.MinUniformity * 0.85;
+                        bool passCode = eval.PassCode;
 
                         totalFixturesPlaced += placedM.Count;
                         totalWattsAll += roomWatts;
 
-                        // Step 4: Place real CAD fixture blocks + 3-phase balanced wiring + room summary label
+                        // Place real CAD fixture blocks (honoring room axis rotation) + polygon-safe 3-phase wiring
                         if (drawFixtures)
                         {
                             List<Point2d>[] phasePts = new List<Point2d>[] { new List<Point2d>(), new List<Point2d>(), new List<Point2d>() };
@@ -1597,8 +3246,10 @@ namespace AIEngineer.AutoCAD
                             {
                                 double fx = placedM[fi][0] * unitsPerM;
                                 double fy = placedM[fi][1] * unitsPerM;
+                                double rotRad = (placedM[fi].Length > 3 ? placedM[fi][3] : 0.0) * Math.PI / 180.0;
                                 BlockReference br = new BlockReference(new Point3d(fx, fy, 0.0), roomFixDefId);
                                 br.Layer = fixLayer;
+                                br.Rotation = rotRad;
                                 int ph = fi % 3;
                                 if (balanceCircuits) br.ColorIndex = phaseColors[ph];
                                 ms.AppendEntity(br);
@@ -1611,24 +3262,23 @@ namespace AIEngineer.AutoCAD
                             {
                                 for (int ph = 0; ph < 3; ph++)
                                 {
-                                    if (phasePts[ph].Count >= 2)
-                                    {
-                                        Polyline wPl = new Polyline();
-                                        wPl.Layer = wireLayer;
-                                        wPl.ColorIndex = phaseColors[ph];
-                                        for (int wi = 0; wi < phasePts[ph].Count; wi++)
-                                            wPl.AddVertexAt(wi, phasePts[ph][wi], 0.18, 0.0, 0.0);
-                                        ms.AppendEntity(wPl);
-                                        tr.AddNewlyCreatedDBObject(wPl, true);
-                                        createdIds.Add(wPl.ObjectId);
-                                    }
+                                    EmitPolygonAwareWiringForPhase(
+                                        ms, tr, rm.VerticesM, rm.VisualCenterXm, rm.VisualCenterYm,
+                                        phasePts[ph], unitsPerM, wireLayer, phaseColors[ph], createdIds);
                                 }
                             }
                         }
 
+                        if (drawIsolux)
+                        {
+                            DrawIsoluxHeatmapOverlay(db, ms, tr, rm, eval, rule.TargetLux, unitsPerM, uStyle, createdIds);
+                        }
+
                         if (stampLabels)
                         {
-                            string lblText = placedM.Count.ToString(CultureInfo.InvariantCulture) + "×" +
+                            double lenM = Math.Max(0.8, rm.MaxXm - rm.MinXm);
+                            string tagPfx = !string.IsNullOrEmpty(roomPhot.LegendTag) ? ("[" + roomPhot.LegendTag + "] ") : "";
+                            string lblText = placedM.Count.ToString(CultureInfo.InvariantCulture) + "×" + tagPfx +
                                              Math.Round(roomPhot.Watts).ToString(CultureInfo.InvariantCulture) + "W" +
                                              "\\P" + avgLux.ToString("0", CultureInfo.InvariantCulture) + " lx | U0:" + u0.ToString("0.00", CultureInfo.InvariantCulture);
                             MText mt = new MText();
@@ -1637,14 +3287,22 @@ namespace AIEngineer.AutoCAD
                             mt.ColorIndex = passCode ? (short)3 : (short)2;
                             mt.TextStyleId = uStyle;
                             mt.TextHeight = lblH;
-                            mt.Width = Math.Max(0.4, (lenM - 0.30) * unitsPerM);
-                            mt.Attachment = AttachmentPoint.TopCenter;
-                            mt.Location = new Point3d(rm.CentroidXm * unitsPerM, (rm.CentroidYm - 0.25) * unitsPerM, 0.0);
+                            mt.Width = Math.Max(0.4, Math.Min(3.2, lenM - 0.30) * unitsPerM);
+                            mt.Attachment = AttachmentPoint.MiddleCenter;
+                            mt.Location = new Point3d(rm.VisualCenterXm * unitsPerM, Math.Max(rm.MinYm + 0.35, rm.VisualCenterYm - 0.18) * unitsPerM, 0.0);
                             mt.Contents = lblText;
                             ms.AppendEntity(mt);
                             tr.AddNewlyCreatedDBObject(mt, true);
                             createdIds.Add(mt.ObjectId);
                         }
+
+                        string layoutBadge = (shapeStrategy == "rect_grid" || shapeStrategy == "explicit_grid")
+                            ? (nx.ToString(CultureInfo.InvariantCulture) + "x" + ny.ToString(CultureInfo.InvariantCulture))
+                            : (shapeStrategy == "polar_circular"
+                                ? ("Polar " + placedM.Count)
+                                : (shapeStrategy.IndexOf("lloyd", StringComparison.OrdinalIgnoreCase) >= 0
+                                    ? ("Curved " + placedM.Count)
+                                    : ("Zones " + placedM.Count)));
 
                         calcSheet.Rows.Add(new List<string>
                         {
@@ -1653,7 +3311,7 @@ namespace AIEngineer.AutoCAD
                             rm.AreaM2.ToString("0.00", CultureInfo.InvariantCulture),
                             rule.TargetLux.ToString("0", CultureInfo.InvariantCulture),
                             placedM.Count.ToString(CultureInfo.InvariantCulture),
-                            nx.ToString(CultureInfo.InvariantCulture) + "x" + ny.ToString(CultureInfo.InvariantCulture),
+                            layoutBadge,
                             avgLux.ToString("0", CultureInfo.InvariantCulture),
                             u0.ToString("0.00", CultureInfo.InvariantCulture),
                             roomWatts.ToString("0.#", CultureInfo.InvariantCulture),
@@ -1666,14 +3324,25 @@ namespace AIEngineer.AutoCAD
                             { "room_name", rm.Name },
                             { "space_category", rule.SpaceCategory },
                             { "luminaire", roomPhot.CatalogName },
+                            { "legend_tag", roomPhot.LegendTag },
+                            { "spec_source", roomPhot.SpecSource },
                             { "watts_per_fixture", roomPhot.Watts },
+                            { "lumens_per_fixture", roomPhot.TotalLumens },
+                            { "lumens_estimated", roomPhot.LumensEstimated },
                             { "area_m2", Math.Round(rm.AreaM2, 2) },
+                            { "perimeter_m", Math.Round(rm.PerimeterM, 2) },
+                            { "room_index_k", Math.Round(kIndex, 2) },
                             { "target_lux", rule.TargetLux },
                             { "fixtures_count", placedM.Count },
-                            { "grid", nx + "x" + ny },
+                            { "grid", layoutBadge },
+                            { "shape_strategy", shapeStrategy },
                             { "avg_lux", Math.Round(avgLux, 1) },
                             { "min_lux", Math.Round(minE, 1) },
                             { "uniformity_u0", Math.Round(u0, 2) },
+                            { "min_uniformity_req", rule.MinUniformity },
+                            { "actual_shr", Math.Round(eval.ActualMaxShr, 2) },
+                            { "max_shr_allowed", Math.Round(roomPhot.MaxShr, 2) },
+                            { "border_exclusion_m", eval.BorderExclusionM },
                             { "watts", Math.Round(roomWatts, 1) },
                             { "lpd_w_m2", Math.Round(lpd, 2) },
                             { "cu_estimated", Math.Round(cu, 2) },
@@ -1794,10 +3463,17 @@ namespace AIEngineer.AutoCAD
             Dictionary<string, object> res = new Dictionary<string, object>
             {
                 { "standard", standard },
-                { "luminaire", phot.CatalogName },
-                { "lumens_per_fixture", phot.TotalLumens },
-                { "watts_per_fixture", phot.Watts },
-                { "ies_loaded", !string.IsNullOrEmpty(phot.SourceFile) },
+                { "fixture_source", fixtureSourceArg },
+                { "luminaire", primarySummaryPhot.CatalogName },
+                { "legend_tag", primarySummaryPhot.LegendTag },
+                { "spec_source", primarySummaryPhot.SpecSource },
+                { "lumens_per_fixture", primarySummaryPhot.TotalLumens },
+                { "lumens_estimated", primarySummaryPhot.LumensEstimated },
+                { "watts_per_fixture", primarySummaryPhot.Watts },
+                { "beam_angle_deg", Math.Round(primarySummaryPhot.BeamAngleDeg, 1) },
+                { "max_shr", Math.Round(primarySummaryPhot.MaxShr, 2) },
+                { "ies_loaded", !string.IsNullOrEmpty(primarySummaryPhot.SourceFile) },
+                { "isolux_drawn", drawIsolux },
                 { "units_per_m", unitsPerM },
                 { "scale_inferred", scaleInferred },
                 { "scale_warning", scaleWarning },
@@ -1808,6 +3484,7 @@ namespace AIEngineer.AutoCAD
                 { "created_count", createdIds.Count },
                 { "erased_count", erasedIds.Count },
                 { "switched_to_model", switchedToModel },
+                { "warnings", warnings },
                 { "rooms", roomSummaries }
             };
 
@@ -1828,7 +3505,7 @@ namespace AIEngineer.AutoCAD
                 string stfOut = GetStr(args, "stf_path") ?? ExcelTableInterop.ResolveDefaultExportPath(doc, "dialux_project", ".stf");
                 string projName = Path.GetFileNameWithoutExtension(doc.Name ?? "Lighting_Project");
                 res["stf_exported"] = true;
-                res["stf_path"] = WriteDialuxStfFile(stfOut, projName, rooms, fixturesPerRoomM, phot, roomH, workplaneM, reflCeil, reflWall, reflFloor, mf);
+                res["stf_path"] = WriteDialuxStfFile(stfOut, projName, rooms, fixturesPerRoomM, primarySummaryPhot, roomH, workplaneM, reflCeil, reflWall, reflFloor, mf);
             }
 
             return Ok(res);
@@ -2497,16 +4174,20 @@ namespace AIEngineer.AutoCAD
                                     bn.IndexOf("DOWNLIGHT", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                     bn.IndexOf("PANEL", StringComparison.OrdinalIgnoreCase) >= 0;
                                 bool hasSpec = false;
-                                if (inLegendDb && legSpec != null && legSpec.Watt.HasValue && legSpec.Watt.Value > 0.0)
+                                if (inLegendDb && legSpec != null && ((legSpec.Watt.HasValue && legSpec.Watt.Value > 0.0) || (legSpec.Lumens.HasValue && legSpec.Lumens.Value > 10.0)))
                                 {
-                                    w = legSpec.Watt.Value;
-                                    lm = Math.Round(w * 100.0, 0);
+                                    presetProf = BuildPhotometricProfileFromLegendSpec(legSpec, presetProf, null, null);
+                                    w = presetProf.Watts;
+                                    lm = presetProf.TotalLumens;
                                     hasSpec = true;
                                 }
-                                PhotometricProfile prof = !string.IsNullOrWhiteSpace(iesPath)
-                                    ? ParsePhotometricFile(iesPath, lm, w, bn)
+                                string effectiveIes = !string.IsNullOrWhiteSpace(iesPath)
+                                    ? iesPath
+                                    : (inLegendDb && legSpec != null && !string.IsNullOrWhiteSpace(legSpec.IesPath) ? legSpec.IesPath : "");
+                                PhotometricProfile prof = !string.IsNullOrWhiteSpace(effectiveIes)
+                                    ? ParsePhotometricFile(effectiveIes, lm, w, bn)
                                     : presetProf;
-                                if (!string.IsNullOrWhiteSpace(iesPath) && prof != null)
+                                if (!string.IsNullOrWhiteSpace(effectiveIes) && prof != null)
                                 {
                                     w = prof.Watts;
                                     lm = prof.TotalLumens;
@@ -2522,7 +4203,8 @@ namespace AIEngineer.AutoCAD
                                     LengthM = prof != null && prof.LengthM > 0 ? prof.LengthM : presetProf.LengthM,
                                     WidthM = prof != null && prof.WidthM > 0 ? prof.WidthM : presetProf.WidthM,
                                     HeightM = prof != null && prof.HeightM > 0 ? prof.HeightM : presetProf.HeightM,
-                                    IesPath = iesPath ?? "",
+                                    MountingType = !string.IsNullOrWhiteSpace(presetProf.MountingType) ? presetProf.MountingType : "Recessed",
+                                    IesPath = effectiveIes ?? "",
                                     Manufacturer = prof != null && !string.IsNullOrWhiteSpace(prof.Manufacturer) ? prof.Manufacturer : presetProf.Manufacturer,
                                     Photometry = prof,
                                     HasVerifiedLegendSpec = verifiedForMissingGate,
@@ -3573,6 +5255,9 @@ namespace AIEngineer.AutoCAD
                 int oldCount = Math.Max(1, curCountByRoom.ContainsKey(rm.Handle) ? curCountByRoom[rm.Handle] : 1);
                 string curBlock = curBlockByRoom.ContainsKey(rm.Handle) ? curBlockByRoom[rm.Handle] : "auto";
                 PhotometricProfile blockDefaults = ResolveDialuxLuminaireDefaults(curBlock, 36.0, 3600.0);
+                ProjectLegendSpecItem reLegSpec;
+                if (TryGetProjectLegendSpec(doc, curBlock, out reLegSpec) && reLegSpec != null)
+                    blockDefaults = BuildPhotometricProfileFromLegendSpec(reLegSpec, blockDefaults, null, null);
 
                 bool failLux = meas.MeasuredLux < rule.TargetLux * 0.95;
                 bool failU0 = meas.MeasuredU0 > 0.0 && meas.MeasuredU0 < reqU0 - 0.02;

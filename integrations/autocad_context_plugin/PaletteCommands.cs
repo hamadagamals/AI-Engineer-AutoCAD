@@ -570,7 +570,7 @@ namespace AIEngineer.AutoCAD
                             object raw;
                             if (error != null && error.TryGetValue("detail", out raw)) detail = Convert.ToString(raw, CultureInfo.InvariantCulture);
                         }
-                        catch (System.Exception) { }
+                        catch (System.Exception ex) { CadDiagnosticLog.Warn("PaletteCommands.ParseLocalApiError", ex); }
                         if (detail != null && detail.Length > 512) detail = detail.Substring(0, 512);
                         throw new InvalidOperationException("Local API HTTP " + (int)response.StatusCode + ": " + detail);
                     }

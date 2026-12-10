@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
 
@@ -553,6 +555,496 @@ namespace AIEngineer.AutoCAD
                     return true;
             }
             return false;
+        }
+
+        // ==================== Phase 10: Single-Pass Document Room & Text Snapshot Cache ====================
+
+        private sealed class CachedRawRoomPoly
+        {
+            public string Handle = "";
+            public string LayerName = "";
+            public List<Point2d> VerticesRaw = new List<Point2d>();
+            public double AreaRaw;
+            public double PerimeterRaw;
+            public double MinXRaw;
+            public double MinYRaw;
+            public double MaxXRaw;
+            public double MaxYRaw;
+            public double PolySpanRaw;
+            public bool HasCurves;
+            public bool IsCircularLike;
+        }
+
+        private sealed class DocumentRoomAndTextSnapshot
+        {
+            public long DbVersion;
+            public string LayerSignature = "";
+            public bool IncludeExcludedBoundaries;
+            public double UnitsPerM = 1000.0;
+            public bool ScaleInferred;
+            public string ScaleWarning = "";
+            public Extents3d? MainDrawingExtents;
+            public List<NearbyTextItem> AllTextsM = new List<NearbyTextItem>();
+            public SpatialGrid2D<NearbyTextItem> TextGridM = new SpatialGrid2D<NearbyTextItem>(2.5);
+            public List<CachedRawRoomPoly> CandidateRooms = new List<CachedRawRoomPoly>();
+        }
+
+        private static readonly object s_snapCacheLock = new object();
+        private static readonly Dictionary<IntPtr, long> s_dbVersionByDb = new Dictionary<IntPtr, long>();
+        private static readonly HashSet<IntPtr> s_dbVersionHooked = new HashSet<IntPtr>();
+        private static readonly Dictionary<IntPtr, DocumentRoomAndTextSnapshot> s_roomTextSnapByDb =
+            new Dictionary<IntPtr, DocumentRoomAndTextSnapshot>();
+
+        private static void EnsureDbVersionTrackerHooked(Database db)
+        {
+            if (db == null || db.UnmanagedObject == IntPtr.Zero) return;
+            IntPtr key = db.UnmanagedObject;
+            lock (s_snapCacheLock)
+            {
+                if (s_dbVersionHooked.Contains(key)) return;
+                s_dbVersionHooked.Add(key);
+                if (!s_dbVersionByDb.ContainsKey(key)) s_dbVersionByDb[key] = 1L;
+            }
+            try
+            {
+                db.ObjectAppended += OnDbVersionMutated;
+                db.ObjectModified += OnDbVersionMutated;
+                db.ObjectErased += OnDbVersionErased;
+            }
+            catch (System.Exception ex)
+            {
+                CadDiagnosticLog.Warn("CadSpatialIndex.HookDbVersion", ex);
+            }
+        }
+
+        private static void BumpDbVersion(DBObject obj)
+        {
+            if (obj == null || obj.Database == null || obj.Database.UnmanagedObject == IntPtr.Zero) return;
+            IntPtr key = obj.Database.UnmanagedObject;
+            lock (s_snapCacheLock)
+            {
+                long cur = 0;
+                s_dbVersionByDb.TryGetValue(key, out cur);
+                s_dbVersionByDb[key] = cur + 1L;
+            }
+        }
+
+        private static void OnDbVersionMutated(object sender, ObjectEventArgs e)
+        {
+            if (e == null) return;
+            BumpDbVersion(e.DBObject);
+        }
+
+        private static void OnDbVersionErased(object sender, ObjectErasedEventArgs e)
+        {
+            if (e == null) return;
+            BumpDbVersion(e.DBObject);
+        }
+
+        private static void EvictSpatialCachesForDb(Database db, IntPtr dbPtr)
+        {
+            if (db != null)
+            {
+                try
+                {
+                    db.ObjectAppended -= OnDbVersionMutated;
+                    db.ObjectModified -= OnDbVersionMutated;
+                    db.ObjectErased -= OnDbVersionErased;
+                }
+                catch (System.Exception ex)
+                {
+                    CadDiagnosticLog.Warn("CadSpatialIndex.UnhookDbVersion", ex);
+                }
+            }
+            if (dbPtr != IntPtr.Zero)
+            {
+                lock (s_snapCacheLock)
+                {
+                    s_dbVersionHooked.Remove(dbPtr);
+                    s_dbVersionByDb.Remove(dbPtr);
+                    s_roomTextSnapByDb.Remove(dbPtr);
+                }
+            }
+        }
+
+        private static string ComputeHiddenLayersSignature(Dictionary<string, bool> layerHiddenFlags)
+        {
+            if (layerHiddenFlags == null || layerHiddenFlags.Count == 0) return "";
+            List<string> hidden = new List<string>();
+            foreach (KeyValuePair<string, bool> kv in layerHiddenFlags)
+            {
+                if (kv.Value && !string.IsNullOrEmpty(kv.Key))
+                    hidden.Add(kv.Key.ToUpperInvariant());
+            }
+            if (hidden.Count == 0) return "";
+            hidden.Sort(StringComparer.Ordinal);
+            return string.Join("|", hidden.ToArray());
+        }
+
+        internal static List<Point2d> TessellateClosedBoundaryPoints(
+            Entity ent,
+            double scaleToOut,
+            out bool hasCurves,
+            out bool isCircularLike,
+            out double exactAreaOut2,
+            out double exactPerimeterOut)
+        {
+            hasCurves = false;
+            isCircularLike = false;
+            exactAreaOut2 = 0.0;
+            exactPerimeterOut = 0.0;
+            List<Point2d> pts = new List<Point2d>();
+            if (ent == null || ent.IsErased) return pts;
+
+            Polyline pl = ent as Polyline;
+            if (pl != null)
+            {
+                if (!pl.Closed || pl.NumberOfVertices < 3) return pts;
+                int nv = pl.NumberOfVertices;
+                double perim = 0.0;
+                for (int v = 0; v < nv; v++)
+                {
+                    Point2d p0 = pl.GetPoint2dAt(v);
+                    Point2d p1 = pl.GetPoint2dAt((v + 1) % nv);
+                    double b = pl.GetBulgeAt(v);
+                    pts.Add(new Point2d(p0.X * scaleToOut, p0.Y * scaleToOut));
+
+                    double dx = (p1.X - p0.X) * scaleToOut;
+                    double dy = (p1.Y - p0.Y) * scaleToOut;
+                    double chord = Math.Sqrt(dx * dx + dy * dy);
+                    if (Math.Abs(b) > 1e-4 && chord > 1e-9)
+                    {
+                        hasCurves = true;
+                        double sweep = 4.0 * Math.Atan(b);
+                        double sweepAbs = Math.Abs(sweep);
+                        int steps = Math.Max(6, Math.Min(36, (int)Math.Ceiling((sweepAbs * 180.0 / Math.PI) / 10.0)));
+                        double cotHalf = (1.0 - b * b) / (2.0 * b);
+                        double sx0 = p0.X * scaleToOut, sy0 = p0.Y * scaleToOut;
+                        double sx1 = p1.X * scaleToOut, sy1 = p1.Y * scaleToOut;
+                        double cx = 0.5 * (sx0 + sx1) - 0.5 * cotHalf * (sy1 - sy0);
+                        double cy = 0.5 * (sy0 + sy1) + 0.5 * cotHalf * (sx1 - sx0);
+                        double radius = Math.Sqrt((sx0 - cx) * (sx0 - cx) + (sy0 - cy) * (sy0 - cy));
+                        double startAng = Math.Atan2(sy0 - cy, sx0 - cx);
+                        for (int s = 1; s < steps; s++)
+                        {
+                            double ang = startAng + sweep * ((double)s / steps);
+                            pts.Add(new Point2d(cx + radius * Math.Cos(ang), cy + radius * Math.Sin(ang)));
+                        }
+                        perim += radius * sweepAbs;
+                    }
+                    else
+                    {
+                        perim += chord;
+                    }
+                }
+                try { exactAreaOut2 = Math.Abs(pl.Area) * scaleToOut * scaleToOut; }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("CadSpatialIndex.PolyArea", ex); }
+                exactPerimeterOut = perim;
+                return pts;
+            }
+
+            Circle cr = ent as Circle;
+            if (cr != null)
+            {
+                double r = Math.Abs(cr.Radius) * scaleToOut;
+                if (r <= 1e-6) return pts;
+                hasCurves = true;
+                isCircularLike = true;
+                int segs = 36;
+                double cx = cr.Center.X * scaleToOut;
+                double cy = cr.Center.Y * scaleToOut;
+                for (int i = 0; i < segs; i++)
+                {
+                    double ang = (2.0 * Math.PI * i) / segs;
+                    pts.Add(new Point2d(cx + r * Math.Cos(ang), cy + r * Math.Sin(ang)));
+                }
+                exactAreaOut2 = Math.PI * r * r;
+                exactPerimeterOut = 2.0 * Math.PI * r;
+                return pts;
+            }
+
+            Curve cv = ent as Curve;
+            if (cv != null && (ent is Ellipse || ent is Spline))
+            {
+                bool looksClosed = false;
+                try
+                {
+                    if (ent is Ellipse && Math.Abs(cv.EndParam - cv.StartParam) >= 2.0 * Math.PI - 0.05) looksClosed = true;
+                    else if (cv.StartPoint.DistanceTo(cv.EndPoint) <= 1e-2) looksClosed = true;
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("CadSpatialIndex.CurveClosed", ex); }
+                if (!looksClosed) return pts;
+
+                hasCurves = true;
+                int segs = 36;
+                double p0 = cv.StartParam;
+                double p1 = cv.EndParam;
+                if (p1 - p0 <= 1e-6) return pts;
+                for (int i = 0; i < segs; i++)
+                {
+                    double pr = p0 + (p1 - p0) * ((double)i / segs);
+                    try
+                    {
+                        Point3d pt = cv.GetPointAtParameter(pr);
+                        pts.Add(new Point2d(pt.X * scaleToOut, pt.Y * scaleToOut));
+                    }
+                    catch (System.Exception ex)
+                    {
+                        CadDiagnosticLog.Warn("CadSpatialIndex.CurvePt", ex);
+                    }
+                }
+                if (pts.Count < 3) { pts.Clear(); return pts; }
+                try { exactAreaOut2 = Math.Abs(cv.Area) * scaleToOut * scaleToOut; }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("CadSpatialIndex.CurveArea", ex); }
+                double perim = 0.0;
+                for (int i = 0; i < pts.Count; i++)
+                    perim += pts[i].GetDistanceTo(pts[(i + 1) % pts.Count]);
+                exactPerimeterOut = perim;
+                return pts;
+            }
+
+            return pts;
+        }
+
+        private static DocumentRoomAndTextSnapshot GetOrBuildRoomAndTextSnapshot(
+            Document doc,
+            Database db,
+            BlockTableRecord ms,
+            Transaction tr,
+            Dictionary<string, bool> layerHiddenFlags,
+            Func<string, bool> isExcludedBoundaryLayer,
+            bool includeExcludedBoundaries = false)
+        {
+            EnsureDocDestroyedHook();
+            EnsureDbVersionTrackerHooked(db);
+
+            IntPtr dbPtr = (db != null) ? db.UnmanagedObject : IntPtr.Zero;
+            string lyrSig = ComputeHiddenLayersSignature(layerHiddenFlags);
+            long curVer = 1L;
+            if (dbPtr != IntPtr.Zero)
+            {
+                lock (s_snapCacheLock)
+                {
+                    s_dbVersionByDb.TryGetValue(dbPtr, out curVer);
+                    DocumentRoomAndTextSnapshot cached;
+                    if (s_roomTextSnapByDb.TryGetValue(dbPtr, out cached) &&
+                        cached != null &&
+                        cached.DbVersion == curVer &&
+                        (cached.IncludeExcludedBoundaries || !includeExcludedBoundaries) &&
+                        string.Equals(cached.LayerSignature, lyrSig, StringComparison.Ordinal))
+                    {
+                        return cached;
+                    }
+                }
+            }
+
+            DocumentRoomAndTextSnapshot snap = new DocumentRoomAndTextSnapshot();
+            snap.DbVersion = curVer;
+            snap.LayerSignature = lyrSig;
+            snap.IncludeExcludedBoundaries = includeExcludedBoundaries;
+
+            List<double> rawFixSpans = new List<double>();
+            List<double> rawPolySpans = new List<double>();
+            List<NearbyTextItem> rawTexts = new List<NearbyTextItem>();
+
+            foreach (ObjectId id in ms)
+            {
+                if (id.IsErased) continue;
+                Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
+                if (ent == null || ent.IsErased) continue;
+                if (IsAiAnnotationLayer(ent.Layer)) continue;
+                bool isLegendLyr = IsLegendOrHighlightLayer(ent.Layer);
+                bool isVis = IsEntityVisible(ent, layerHiddenFlags);
+
+                Extents3d ex = new Extents3d();
+                bool hasBounds = false;
+                try
+                {
+                    ex = ent.GeometricExtents;
+                    hasBounds = IsFiniteBounds(ex);
+                }
+                catch (System.Exception exBnd) { CadDiagnosticLog.Warn("CadSpatialIndex.SnapExt", exBnd); }
+
+                if (hasBounds)
+                {
+                    if (!snap.MainDrawingExtents.HasValue) snap.MainDrawingExtents = ex;
+                    else { Extents3d u = snap.MainDrawingExtents.Value; u.AddExtents(ex); snap.MainDrawingExtents = u; }
+                }
+
+                if (!isVis) continue;
+
+                BlockReference br = ent as BlockReference;
+                if (br != null && !isLegendLyr && hasBounds)
+                {
+                    string bn = ResolveBlockName(tr, br);
+                    if (!string.IsNullOrEmpty(bn) && !IsAnonymousBlockName(bn) && !IsSystemBlockName(bn) &&
+                        !IsPanelOrFrameBlockName(bn) && !IsCircuitTerminatorArrowBlock(bn) && !IsPanelDistributionBlockName(bn))
+                    {
+                        double sp = Math.Max(ex.MaxPoint.X - ex.MinPoint.X, ex.MaxPoint.Y - ex.MinPoint.Y);
+                        if (sp > 1e-4) rawFixSpans.Add(sp);
+                    }
+                    continue;
+                }
+
+                if (isLegendLyr) continue;
+
+                if (ent is DBText || ent is MText)
+                {
+                    string txt = ExtractEntityTextString(ent);
+                    if (string.IsNullOrWhiteSpace(txt) || !hasBounds) continue;
+                    rawTexts.Add(new NearbyTextItem
+                    {
+                        Handle = ent.Handle.ToString(),
+                        Text = txt,
+                        Cx = (ex.MinPoint.X + ex.MaxPoint.X) * 0.5,
+                        Cy = (ex.MinPoint.Y + ex.MaxPoint.Y) * 0.5,
+                        Bounds = ex
+                    });
+                    continue;
+                }
+
+                bool isRoomGeomCandidate = (ent is Polyline) || (ent is Circle) || (ent is Ellipse) || (ent is Spline);
+                if (!isRoomGeomCandidate) continue;
+                bool isExclLyr = isExcludedBoundaryLayer != null && isExcludedBoundaryLayer(ent.Layer);
+                if (!includeExcludedBoundaries && isExclLyr) continue;
+
+                bool hasCurves, isCirc;
+                double areaRaw, perimRaw;
+                List<Point2d> vertsRaw = TessellateClosedBoundaryPoints(ent, 1.0, out hasCurves, out isCirc, out areaRaw, out perimRaw);
+                if (vertsRaw.Count < 3) continue;
+
+                if (areaRaw <= 1e-6)
+                {
+                    double sa = 0.0;
+                    for (int vi = 0; vi < vertsRaw.Count; vi++)
+                    {
+                        Point2d va = vertsRaw[vi];
+                        Point2d vb = vertsRaw[(vi + 1) % vertsRaw.Count];
+                        sa += va.X * vb.Y - vb.X * va.Y;
+                    }
+                    areaRaw = Math.Abs(sa) * 0.5;
+                }
+
+                double pMinX = double.MaxValue, pMinY = double.MaxValue, pMaxX = double.MinValue, pMaxY = double.MinValue;
+                for (int vi = 0; vi < vertsRaw.Count; vi++)
+                {
+                    Point2d vp = vertsRaw[vi];
+                    if (vp.X < pMinX) pMinX = vp.X;
+                    if (vp.Y < pMinY) pMinY = vp.Y;
+                    if (vp.X > pMaxX) pMaxX = vp.X;
+                    if (vp.Y > pMaxY) pMaxY = vp.Y;
+                }
+                double polySpan = Math.Max(pMaxX - pMinX, pMaxY - pMinY);
+                if (!isExclLyr && polySpan > 0.2) rawPolySpans.Add(polySpan);
+
+                snap.CandidateRooms.Add(new CachedRawRoomPoly
+                {
+                    Handle = ent.Handle.ToString(),
+                    LayerName = ent.Layer ?? "",
+                    VerticesRaw = vertsRaw,
+                    AreaRaw = areaRaw,
+                    PerimeterRaw = perimRaw,
+                    MinXRaw = pMinX,
+                    MinYRaw = pMinY,
+                    MaxXRaw = pMaxX,
+                    MaxYRaw = pMaxY,
+                    PolySpanRaw = polySpan,
+                    HasCurves = hasCurves,
+                    IsCircularLike = isCirc
+                });
+            }
+
+            // Infer UnitsPerM in the same pass (zero extra DB scans!)
+            double rawUnitsPerM = Convert.ToDouble(GetUnitsInfo(db)["units_per_m"], CultureInfo.InvariantCulture);
+            if (rawUnitsPerM <= 1e-9) rawUnitsPerM = 1000.0;
+
+            double dwgSpan = 0.0;
+            if (snap.MainDrawingExtents.HasValue)
+            {
+                Extents3d me = snap.MainDrawingExtents.Value;
+                dwgSpan = Math.Max(me.MaxPoint.X - me.MinPoint.X, me.MaxPoint.Y - me.MinPoint.Y);
+            }
+            double medFixSpan = 0.0;
+            List<double> smallSpans = new List<double>();
+            for (int i = 0; i < rawFixSpans.Count; i++)
+            {
+                if (dwgSpan <= 1e-3 || rawFixSpans[i] < dwgSpan * 0.08) smallSpans.Add(rawFixSpans[i]);
+            }
+            if (smallSpans.Count > 0)
+            {
+                smallSpans.Sort();
+                medFixSpan = smallSpans[smallSpans.Count / 2];
+            }
+
+            bool scInf;
+            string scWarn;
+            double unitsPerM = ResolveEffectiveUnitsPerMeter(db, rawUnitsPerM, dwgSpan, medFixSpan, out scInf, out scWarn);
+            if (!scInf && rawPolySpans.Count > 0)
+            {
+                rawPolySpans.Sort();
+                double medRoomSpan = rawPolySpans[rawPolySpans.Count / 2];
+                UnitsValue iu = db.Insunits;
+                if (medRoomSpan >= 1.5 && medRoomSpan <= 35.0 && (iu == UnitsValue.Undefined || iu == UnitsValue.Millimeters || iu == UnitsValue.Centimeters || iu == UnitsValue.Inches))
+                {
+                    if (iu != UnitsValue.Meters)
+                    {
+                        scInf = true;
+                        scWarn = "تم اكتشاف أن الغرف مرسومة بالمتر (1 وحدة = 1 متر) رغم ضبط INSUNITS على " + iu + "؛ تم توحيد المقياس تلقائياً.";
+                    }
+                    unitsPerM = 1.0;
+                }
+                else if (medRoomSpan >= 150.0 && medRoomSpan < 950.0 && (iu == UnitsValue.Undefined || iu == UnitsValue.Meters))
+                {
+                    if (iu != UnitsValue.Centimeters)
+                    {
+                        scInf = true;
+                        scWarn = "تم اكتشاف أن الغرف مرسومة بالسنتيمتر رغم ضبط INSUNITS على " + iu + "؛ تم توحيد المقياس تلقائياً.";
+                    }
+                    unitsPerM = 100.0;
+                }
+                else if (medRoomSpan >= 950.0 && medRoomSpan <= 35000.0 && (iu == UnitsValue.Undefined || iu == UnitsValue.Meters || iu == UnitsValue.Centimeters || iu == UnitsValue.Inches))
+                {
+                    if (iu != UnitsValue.Millimeters)
+                    {
+                        scInf = true;
+                        scWarn = "تم اكتشاف أن الغرف مرسومة بالمليمتر رغم ضبط INSUNITS على " + iu + "؛ تم توحيد المقياس تلقائياً.";
+                    }
+                    unitsPerM = 1000.0;
+                }
+            }
+
+            if (unitsPerM <= 1e-9) unitsPerM = 1000.0;
+            snap.UnitsPerM = unitsPerM;
+            snap.ScaleInferred = scInf;
+            snap.ScaleWarning = scWarn ?? "";
+
+            snap.TextGridM = new SpatialGrid2D<NearbyTextItem>(2.5);
+            for (int ti = 0; ti < rawTexts.Count; ti++)
+            {
+                NearbyTextItem src = rawTexts[ti];
+                NearbyTextItem mItem = new NearbyTextItem
+                {
+                    Handle = src.Handle,
+                    Text = src.Text,
+                    Cx = src.Cx / unitsPerM,
+                    Cy = src.Cy / unitsPerM,
+                    Bounds = src.Bounds
+                };
+                snap.AllTextsM.Add(mItem);
+                snap.TextGridM.Add(mItem.Cx - 0.1, mItem.Cy - 0.1, mItem.Cx + 0.1, mItem.Cy + 0.1, mItem);
+            }
+
+            if (dbPtr != IntPtr.Zero)
+            {
+                lock (s_snapCacheLock)
+                {
+                    long latestVer;
+                    if (s_dbVersionByDb.TryGetValue(dbPtr, out latestVer))
+                        snap.DbVersion = latestVer;
+                    s_roomTextSnapByDb[dbPtr] = snap;
+                }
+            }
+            return snap;
         }
     }
 }
