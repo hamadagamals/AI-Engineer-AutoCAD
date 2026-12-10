@@ -50,12 +50,14 @@ namespace AIEngineer.AutoCAD
     {
         public void Initialize()
         {
+            DynamicRoomGripOverrule.Register();
             ConnectionReviewChannel.Start();
             OperatorCommandChannel.Start();
             OperatorCommandChannel.TryPublishNow();
         }
         public void Terminate()
         {
+            DynamicRoomGripOverrule.Unregister();
             OperatorCommandChannel.Stop();
             ConnectionReviewChannel.Stop();
             DrawingChangeTracker.Stop();

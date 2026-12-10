@@ -221,6 +221,7 @@ function Write-AutoCADBundlePackage(
         <Command Global="AIENGPANELMFG" Local="AIENGPANELMFG" />
         <Command Global="AIENGINVENTORY" Local="AIENGINVENTORY" />
         <Command Global="AIENGDIALUX" Local="AIENGDIALUX" />
+        <Command Global="AIENGROOM" Local="AIENGROOM" />
       </Commands>
     </ComponentEntry>
   </Components>
@@ -253,6 +254,7 @@ function Write-AutoCADBundlePackage(
         <Command Global="AIENGPANELMFG" Local="AIENGPANELMFG" />
         <Command Global="AIENGINVENTORY" Local="AIENGINVENTORY" />
         <Command Global="AIENGDIALUX" Local="AIENGDIALUX" />
+        <Command Global="AIENGROOM" Local="AIENGROOM" />
       </Commands>
     </ComponentEntry>
   </Components>

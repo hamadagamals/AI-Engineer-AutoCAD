@@ -820,7 +820,18 @@ namespace AIEngineer.AutoCAD
                     string lDoors = EnsureLayerSafe(db, tr, "A-DOORS-WINDOWS", 4, "Continuous");
                     string lGarden = EnsureLayerSafe(db, tr, "A-GARDEN", 3, "Continuous");
                     string lText = EnsureLayerSafe(db, tr, "A-TEXT", 2, "Continuous");
-                    string lDim = EnsureLayerSafe(db, tr, "A-DIM", 6, "Continuous");
+                    string lDim = EnsureLayerSafe(db, tr, "A-DIM", 9, "Continuous");
+                    try
+                    {
+                        LayerTable ltDim = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+                        if (ltDim.Has(lDim))
+                        {
+                            LayerTableRecord ltrDim = (LayerTableRecord)tr.GetObject(ltDim[lDim], OpenMode.ForWrite);
+                            if (ltrDim.Color.ColorIndex == 6)
+                                ltrDim.Color = Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByAci, 9);
+                        }
+                    }
+                    catch (System.Exception __swallowedDimClr) { CadDiagnosticLog.Warn("CadArchitecturalLayoutTools:DimLayerColor", __swallowedDimClr); }
 
                     HashSet<string> archLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                     {
@@ -989,6 +1000,11 @@ namespace AIEngineer.AutoCAD
                                 if (!ws.IsExterior) continue;
                                 double segLen = ws.EndCoord - ws.StartCoord;
                                 if (segLen < 0.85) continue;
+                                // Avoid duplicating overall top/right dimensions on a single-wall straight side
+                                if (ws.IsHorizontal && !string.IsNullOrEmpty(ws.RoomNeg) && Math.Abs((segLen + tWall) - totalW) < 0.08)
+                                    continue;
+                                if (!ws.IsHorizontal && !string.IsNullOrEmpty(ws.RoomNeg) && Math.Abs((segLen + tWall) - totalD) < 0.08)
+                                    continue;
                                 string lbl = segLen.ToString("0.00", CultureInfo.InvariantCulture) + " m";
                                 if (ws.IsHorizontal)
                                 {
@@ -2395,6 +2411,104 @@ namespace AIEngineer.AutoCAD
                 AddWallLine(ms, tr, wallLayer, faceCoordM * unitsPerM, s0M * unitsPerM, faceCoordM * unitsPerM, s1M * unitsPerM, createdIds);
         }
 
+        internal static ObjectId EnsureArchDoorBlockDef(Database db, Transaction tr, double widthM, double wallThickM, double unitsPerM, bool hingeRight)
+        {
+            int wMm = Math.Max(400, (int)Math.Round(widthM * 1000.0));
+            int tMm = Math.Max(80, (int)Math.Round(wallThickM * 1000.0));
+            int uTag = Math.Max(1, (int)Math.Round(unitsPerM * 100.0));
+            string blkName = "_AI_DOOR_" + wMm.ToString(CultureInfo.InvariantCulture) + "x" + tMm.ToString(CultureInfo.InvariantCulture) + "_" + uTag.ToString(CultureInfo.InvariantCulture) + (hingeRight ? "_R" : "_L");
+            BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+            if (bt.Has(blkName)) return bt[blkName];
+
+            bt.UpgradeOpen();
+            BlockTableRecord btr = new BlockTableRecord();
+            btr.Name = blkName;
+            ObjectId btrId = bt.Add(btr);
+            tr.AddNewlyCreatedDBObject(btr, true);
+
+            double wU = widthM * unitsPerM;
+            double halfT = wallThickM * 0.5 * unitsPerM;
+            double leafT = Math.Max(0.035 * unitsPerM, Math.Min(0.055 * unitsPerM, wU * 0.045));
+
+            // Jamb caps on layer "0" (inherits BlockReference layer/color cleanly)
+            Action<double, double, double, double> addLn = delegate(double x0, double y0, double x1, double y1)
+            {
+                Line ln = new Line(new Point3d(x0, y0, 0.0), new Point3d(x1, y1, 0.0));
+                ln.Layer = "0";
+                ln.ColorIndex = 256;
+                btr.AppendEntity(ln);
+                tr.AddNewlyCreatedDBObject(ln, true);
+            };
+            addLn(0.0, -halfT, 0.0, halfT);
+            addLn(wU, -halfT, wU, halfT);
+
+            // Architectural door leaf panel + 90-degree swing arc (swings into +Y)
+            double hx = hingeRight ? wU : 0.0;
+            double hy = halfT;
+            double lx0 = hingeRight ? (wU - leafT) : 0.0;
+            double lx1 = hingeRight ? wU : leafT;
+            Polyline leafPl = new Polyline();
+            leafPl.Layer = "0";
+            leafPl.ColorIndex = 256;
+            leafPl.AddVertexAt(0, new Point2d(lx0, hy), 0, 0, 0);
+            leafPl.AddVertexAt(1, new Point2d(lx1, hy), 0, 0, 0);
+            leafPl.AddVertexAt(2, new Point2d(lx1, hy + wU), 0, 0, 0);
+            leafPl.AddVertexAt(3, new Point2d(lx0, hy + wU), 0, 0, 0);
+            leafPl.Closed = true;
+            btr.AppendEntity(leafPl);
+            tr.AddNewlyCreatedDBObject(leafPl, true);
+
+            Arc swingArc = new Arc(
+                new Point3d(hx, hy, 0.0),
+                wU,
+                hingeRight ? (0.5 * Math.PI) : 0.0,
+                hingeRight ? Math.PI : (0.5 * Math.PI));
+            swingArc.Layer = "0";
+            swingArc.ColorIndex = 256;
+            btr.AppendEntity(swingArc);
+            tr.AddNewlyCreatedDBObject(swingArc, true);
+
+            return btrId;
+        }
+
+        internal static ObjectId EnsureArchWindowBlockDef(Database db, Transaction tr, double widthM, double wallThickM, double unitsPerM)
+        {
+            int wMm = Math.Max(300, (int)Math.Round(widthM * 1000.0));
+            int tMm = Math.Max(80, (int)Math.Round(wallThickM * 1000.0));
+            int uTag = Math.Max(1, (int)Math.Round(unitsPerM * 100.0));
+            string blkName = "_AI_WINDOW_" + wMm.ToString(CultureInfo.InvariantCulture) + "x" + tMm.ToString(CultureInfo.InvariantCulture) + "_" + uTag.ToString(CultureInfo.InvariantCulture);
+            BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+            if (bt.Has(blkName)) return bt[blkName];
+
+            bt.UpgradeOpen();
+            BlockTableRecord btr = new BlockTableRecord();
+            btr.Name = blkName;
+            ObjectId btrId = bt.Add(btr);
+            tr.AddNewlyCreatedDBObject(btr, true);
+
+            double wU = widthM * unitsPerM;
+            double halfT = wallThickM * 0.5 * unitsPerM;
+            double glassOff = halfT * 0.28;
+
+            Action<double, double, double, double, short> addLn = delegate(double x0, double y0, double x1, double y1, short ci)
+            {
+                Line ln = new Line(new Point3d(x0, y0, 0.0), new Point3d(x1, y1, 0.0));
+                ln.Layer = "0";
+                ln.ColorIndex = ci;
+                btr.AppendEntity(ln);
+                tr.AddNewlyCreatedDBObject(ln, true);
+            };
+            // Frame sills & jambs + double glazing bars
+            addLn(0.0, -halfT, wU, -halfT, 3);
+            addLn(0.0, halfT, wU, halfT, 3);
+            addLn(0.0, -halfT, 0.0, halfT, 3);
+            addLn(wU, -halfT, wU, halfT, 3);
+            addLn(0.0, -glassOff, wU, -glassOff, 4);
+            addLn(0.0, glassOff, wU, glassOff, 4);
+
+            return btrId;
+        }
+
         private static void DrawArchitecturalDoorsAndWindows(
             Database db,
             BlockTableRecord ms,
@@ -2410,75 +2524,89 @@ namespace AIEngineer.AutoCAD
             for (int i = 0; i < doors.Count; i++)
             {
                 ArchDoorOpening dr = doors[i];
-                double cNeg = dr.WallCenterCoord - halfT;
-                double cPos = dr.WallCenterCoord + halfT;
-                // Draw jamb caps on both sides of the opening
-                if (dr.IsHorizontalWall)
+                if (dr.IsOpenPassage)
                 {
-                    AddLayerLine(ms, tr, layer, 256, dr.StartCoord * unitsPerM, cNeg * unitsPerM, dr.StartCoord * unitsPerM, cPos * unitsPerM, createdIds);
-                    AddLayerLine(ms, tr, layer, 256, dr.EndCoord * unitsPerM, cNeg * unitsPerM, dr.EndCoord * unitsPerM, cPos * unitsPerM, createdIds);
+                    double cNeg = dr.WallCenterCoord - halfT;
+                    double cPos = dr.WallCenterCoord + halfT;
+                    if (dr.IsHorizontalWall)
+                    {
+                        AddLayerLine(ms, tr, layer, 256, dr.StartCoord * unitsPerM, cNeg * unitsPerM, dr.StartCoord * unitsPerM, cPos * unitsPerM, createdIds);
+                        AddLayerLine(ms, tr, layer, 256, dr.EndCoord * unitsPerM, cNeg * unitsPerM, dr.EndCoord * unitsPerM, cPos * unitsPerM, createdIds);
+                    }
+                    else
+                    {
+                        AddLayerLine(ms, tr, layer, 256, cNeg * unitsPerM, dr.StartCoord * unitsPerM, cPos * unitsPerM, dr.StartCoord * unitsPerM, createdIds);
+                        AddLayerLine(ms, tr, layer, 256, cNeg * unitsPerM, dr.EndCoord * unitsPerM, cPos * unitsPerM, dr.EndCoord * unitsPerM, createdIds);
+                    }
+                    continue;
                 }
-                else
-                {
-                    AddLayerLine(ms, tr, layer, 256, cNeg * unitsPerM, dr.StartCoord * unitsPerM, cPos * unitsPerM, dr.StartCoord * unitsPerM, createdIds);
-                    AddLayerLine(ms, tr, layer, 256, cNeg * unitsPerM, dr.EndCoord * unitsPerM, cPos * unitsPerM, dr.EndCoord * unitsPerM, createdIds);
-                }
-                if (dr.IsOpenPassage) continue;
 
-                // Draw Door Leaf (90-degree open) and Swing Arc into RoomB
+                // Insert Door as a true AutoCAD BlockReference (_AI_DOOR_...) with exact 90-degree rotation
                 double dw = dr.WidthM;
-                double hx = dr.HingeM.X * unitsPerM;
-                double hy = dr.HingeM.Y * unitsPerM;
-                double rU = dw * unitsPerM;
+                bool hingeAtEnd = dr.IsHorizontalWall
+                    ? (Math.Abs(dr.HingeM.X - dr.EndCoord) < Math.Abs(dr.HingeM.X - dr.StartCoord))
+                    : (Math.Abs(dr.HingeM.Y - dr.EndCoord) < Math.Abs(dr.HingeM.Y - dr.StartCoord));
 
-                double openDx = 0.0, openDy = 0.0;
-                double startAng = 0.0, endAng = Math.PI * 0.5;
+                Point3d insPt;
+                double rotRad;
+                bool useRightBlock;
                 if (dr.IsHorizontalWall)
                 {
-                    bool up = (dr.WallSideInB == "S");
-                    openDy = up ? rU : -rU;
-                    startAng = up ? 0.0 : 1.5 * Math.PI;
-                    endAng = up ? 0.5 * Math.PI : 2.0 * Math.PI;
+                    bool swingUp = (dr.WallSideInB == "S");
+                    if (swingUp)
+                    {
+                        insPt = new Point3d(dr.StartCoord * unitsPerM, dr.WallCenterCoord * unitsPerM, 0.0);
+                        rotRad = 0.0;
+                        useRightBlock = hingeAtEnd;
+                    }
+                    else
+                    {
+                        insPt = new Point3d(dr.EndCoord * unitsPerM, dr.WallCenterCoord * unitsPerM, 0.0);
+                        rotRad = Math.PI;
+                        useRightBlock = !hingeAtEnd;
+                    }
                 }
                 else
                 {
-                    bool right = (dr.WallSideInB == "W");
-                    openDx = right ? rU : -rU;
-                    startAng = right ? 0.0 : 0.5 * Math.PI;
-                    endAng = right ? 0.5 * Math.PI : Math.PI;
+                    bool swingRight = (dr.WallSideInB == "W");
+                    if (!swingRight)
+                    {
+                        insPt = new Point3d(dr.WallCenterCoord * unitsPerM, dr.StartCoord * unitsPerM, 0.0);
+                        rotRad = 0.5 * Math.PI;
+                        useRightBlock = hingeAtEnd;
+                    }
+                    else
+                    {
+                        insPt = new Point3d(dr.WallCenterCoord * unitsPerM, dr.EndCoord * unitsPerM, 0.0);
+                        rotRad = 1.5 * Math.PI;
+                        useRightBlock = !hingeAtEnd;
+                    }
                 }
 
-                AddLayerLine(ms, tr, layer, 256, hx, hy, hx + openDx, hy + openDy, createdIds);
-                Arc swingArc = new Arc(new Point3d(hx, hy, 0.0), rU, startAng, endAng);
-                swingArc.Layer = layer;
-                swingArc.ColorIndex = 256;
-                ms.AppendEntity(swingArc);
-                tr.AddNewlyCreatedDBObject(swingArc, true);
-                createdIds.Add(swingArc.ObjectId);
+                ObjectId doorDefId = EnsureArchDoorBlockDef(db, tr, dw, tWall, unitsPerM, useRightBlock);
+                BlockReference doorRef = new BlockReference(insPt, doorDefId);
+                doorRef.Rotation = rotRad;
+                doorRef.Layer = layer;
+                doorRef.ColorIndex = 256;
+                ms.AppendEntity(doorRef);
+                tr.AddNewlyCreatedDBObject(doorRef, true);
+                createdIds.Add(doorRef.ObjectId);
             }
 
             for (int i = 0; i < windows.Count; i++)
             {
                 ArchWindowOpening wn = windows[i];
-                double cNeg = wn.WallCenterCoord - halfT;
-                double cPos = wn.WallCenterCoord + halfT;
-                double cMid = wn.WallCenterCoord;
-                if (wn.IsHorizontalWall)
-                {
-                    AddLayerLine(ms, tr, layer, 3, wn.StartCoord * unitsPerM, cNeg * unitsPerM, wn.EndCoord * unitsPerM, cNeg * unitsPerM, createdIds);
-                    AddLayerLine(ms, tr, layer, 3, wn.StartCoord * unitsPerM, cMid * unitsPerM, wn.EndCoord * unitsPerM, cMid * unitsPerM, createdIds);
-                    AddLayerLine(ms, tr, layer, 3, wn.StartCoord * unitsPerM, cPos * unitsPerM, wn.EndCoord * unitsPerM, cPos * unitsPerM, createdIds);
-                    AddLayerLine(ms, tr, layer, 3, wn.StartCoord * unitsPerM, cNeg * unitsPerM, wn.StartCoord * unitsPerM, cPos * unitsPerM, createdIds);
-                    AddLayerLine(ms, tr, layer, 3, wn.EndCoord * unitsPerM, cNeg * unitsPerM, wn.EndCoord * unitsPerM, cPos * unitsPerM, createdIds);
-                }
-                else
-                {
-                    AddLayerLine(ms, tr, layer, 3, cNeg * unitsPerM, wn.StartCoord * unitsPerM, cNeg * unitsPerM, wn.EndCoord * unitsPerM, createdIds);
-                    AddLayerLine(ms, tr, layer, 3, cMid * unitsPerM, wn.StartCoord * unitsPerM, cMid * unitsPerM, wn.EndCoord * unitsPerM, createdIds);
-                    AddLayerLine(ms, tr, layer, 3, cPos * unitsPerM, wn.StartCoord * unitsPerM, cPos * unitsPerM, wn.EndCoord * unitsPerM, createdIds);
-                    AddLayerLine(ms, tr, layer, 3, cNeg * unitsPerM, wn.StartCoord * unitsPerM, cPos * unitsPerM, wn.StartCoord * unitsPerM, createdIds);
-                    AddLayerLine(ms, tr, layer, 3, cNeg * unitsPerM, wn.EndCoord * unitsPerM, cPos * unitsPerM, wn.EndCoord * unitsPerM, createdIds);
-                }
+                ObjectId winDefId = EnsureArchWindowBlockDef(db, tr, wn.WidthM, tWall, unitsPerM);
+                Point3d wIns = wn.IsHorizontalWall
+                    ? new Point3d(wn.StartCoord * unitsPerM, wn.WallCenterCoord * unitsPerM, 0.0)
+                    : new Point3d(wn.WallCenterCoord * unitsPerM, wn.StartCoord * unitsPerM, 0.0);
+                BlockReference winRef = new BlockReference(wIns, winDefId);
+                winRef.Rotation = wn.IsHorizontalWall ? 0.0 : (0.5 * Math.PI);
+                winRef.Layer = layer;
+                winRef.ColorIndex = 256;
+                ms.AppendEntity(winRef);
+                tr.AddNewlyCreatedDBObject(winRef, true);
+                createdIds.Add(winRef.ObjectId);
             }
         }
 
@@ -2497,12 +2625,24 @@ namespace AIEngineer.AutoCAD
             createdIds.Add(ln.ObjectId);
         }
 
-        private static void AddArchDimension(Database db, BlockTableRecord ms, Transaction tr, string layer, double unitsPerM, Point3d p1, Point3d p2, Point3d dimLinePt, string textOverride, List<ObjectId> createdIds)
+        internal static void AddArchDimension(Database db, BlockTableRecord ms, Transaction tr, string layer, double unitsPerM, Point3d p1, Point3d p2, Point3d dimLinePt, string textOverride, List<ObjectId> createdIds, short colorIndex = 9)
         {
             AlignedDimension dim = new AlignedDimension(p1, p2, dimLinePt, textOverride, db.Dimstyle);
             dim.Layer = layer;
-            dim.ColorIndex = 256;
-            try { dim.Dimtxt = 0.22 * unitsPerM; dim.Dimasz = 0.14 * unitsPerM; } catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadArchitecturalLayoutTools:L2423", __swallowed5); }
+            dim.ColorIndex = colorIndex;
+            try
+            {
+                Autodesk.AutoCAD.Colors.Color softClr = Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByAci, colorIndex);
+                dim.Dimclrd = softClr;
+                dim.Dimclre = softClr;
+                dim.Dimclrt = softClr;
+                dim.Dimtxt = 0.16 * unitsPerM;
+                dim.Dimasz = 0.10 * unitsPerM;
+                dim.Dimexo = 0.08 * unitsPerM;
+                dim.Dimexe = 0.08 * unitsPerM;
+                dim.Dimgap = 0.06 * unitsPerM;
+            }
+            catch (System.Exception __swallowed5) { CadDiagnosticLog.Warn("CadArchitecturalLayoutTools:L2423", __swallowed5); }
             ms.AppendEntity(dim);
             tr.AddNewlyCreatedDBObject(dim, true);
             if (createdIds != null) createdIds.Add(dim.ObjectId);

@@ -1266,6 +1266,7 @@ namespace AIEngineer.AutoCAD
                    n == "lighting_design_engine" ||
                    n == "rebalance_lighting_from_dialux" ||
                    n == "design_architectural_floorplan" ||
+                   n == "create_dynamic_room" ||
                    n == "extract_sketch_from_cad" ||
                    n == "design_electrical_floorplan" ||
                    n == "export_dialux_stf" ||
@@ -2869,7 +2870,10 @@ namespace AIEngineer.AutoCAD
                 "     * If the engineer asks to distribute lighting fixtures **first before wiring/connections** (`'قبل ما توصل التوصيلات'`), pass `balance_circuits: false` to `lighting_design_engine` so no wires are drawn yet!\n" +
                 "   - **Stage 3 (Switches, Sockets & Clean Circuit Routing):** Call `design_electrical_floorplan` to place switches at door latch sides (bathroom switches outside door per ECP), sockets away from doors/windows, dedicated AC radials, DB panel, and lane-separated non-tangled home-run wiring.\n" +
                 "   - **Stage 4 (Final QA + Visual Check):** Run `audit_electrical_drawing` or `capture_visual_view(scope: 'extents')` to verify zero overlapping labels, zero orphan fixtures, and clean legibility BEFORE telling the engineer it is done.\n" +
-                "6u. INTERACTIVE ELECTRICAL SHOP-DRAWING ROUTING & STANDARD-LENGTH BOQ (`electrical_shop_drawing` + AutoCAD commands `AIENGSHOP` / `AIENGSHOPBOX` / `AIENGSHOPBOQ`):\n" +
+                "6u. INTERACTIVE DYNAMIC ROOM BLOCK WITH LIVE ARROW GRIPS (`create_dynamic_room` + AutoCAD command `AIENGROOM`):\n" +
+                "   - Whenever the engineer asks for a **dynamic room / parametric editable room block** ('غرفة ديناميك', 'غرفة داينمك', 'بلوك دينمك', 'أسهم تحريك', 'تغيير مقاس الغرفة وشكلها وسمك الجدار ومكان واتساع الباب والشباك'), ALWAYS call **`create_dynamic_room`** (with `replace_existing: true` if replacing a previous single room)!\n" +
+                "   - `create_dynamic_room` inserts a REAL interactive Dynamic Room Block (`_AI_DYN_ROOM_*`) containing nested **real AutoCAD Door Block (`_AI_DOOR_*`)** and **real AutoCAD Window Block (`_AI_WINDOW_*`)**, subtle light-gray dimensions (`A-DIM` Color 9), clean double-line walls, AND **10 live interactive AutoCAD Grip Arrows (`GripOverrule`)**: click the room to drag Width, Depth, Wall Thickness, L-Shape Corner reshape, Door Position (slides across ALL 4 walls!), Door Width, Door Swing Flip (1-click!), Window Position (slides across ALL 4 walls!), and Window Width — OR update it via `create_dynamic_room(action: 'update', ...)`!\n" +
+                "6v. INTERACTIVE ELECTRICAL SHOP-DRAWING ROUTING & STANDARD-LENGTH BOQ (`electrical_shop_drawing` + AutoCAD commands `AIENGSHOP` / `AIENGSHOPBOX` / `AIENGSHOPBOQ`):\n" +
                 "   - Use `electrical_shop_drawing` when the engineer asks to discover panels/circuits, list conduit/tray/wire catalogs, route curved conduits (`PVC/UPVC/EMT/IMC/RGS`) or cable trays/ladders with automatic elbow curves, standard `3.0m` stick cutting & couplings (`جلب`), clamps (`شدادات`), snap/split boxes/pull-boxes (`علب كهرباء / ترييح`), smart `Leader` tags, dynamic sync after moving boxes, or cumulative shop-drawing BOQ + Excel export.\n" +
                 "   - Remind the engineer when appropriate that typing **`AIENGSHOP`** (or clicking **`شوب دروينج`** in the palette) starts live rubber-band mouse routing with cascading cursor menus!\n" +
                 "7. SAFE COPYING OUTSIDE LARGE DRAWINGS & FRAMING: Whenever asked to copy elements outside the drawing ('نسخة خارج المخطط') or put ONE frame/box around them ('مربع واحد'), use `copy_entities` with `entity_type: \"BlockReference\"` (or handles/filters), `auto_offset_outside: \"right\"`, `draw_frame: true` + concise `frame_label` if they want one bounding box around all copies, and `select_copied: true` / `zoom: true`.\n" +
@@ -3011,13 +3015,13 @@ namespace AIEngineer.AutoCAD
             }
 
             if (ContainsAnyKeyword(low,
-                "بيت", "فيلا", "فيللا", "شقة", "معماري", "كروكي", "غرفة", "غرف", "حمام", "مطبخ", "ممر", "صالة", "حديقة", "جدار", "سماكة", "باب", "ابواب", "أبواب",
+                "بيت", "فيلا", "فيللا", "شقة", "معماري", "كروكي", "غرفة", "غرف", "حمام", "مطبخ", "ممر", "صالة", "حديقة", "جدار", "سماكة", "سمك", "باب", "ابواب", "أبواب", "شباك", "شبابيك", "ديناميك", "داينمك", "دينمك", "اسهم", "أسهم",
                 "افياش", "أفياش", "فيش", "مفاتيح", "مفتاح", "سوكيت", "توصيلات", "الكود المصري",
-                "villa", "house", "apartment", "floorplan", "floor plan", "sketch", "architectural", "bedroom", "bathroom", "kitchen", "corridor", "garden", "door", "socket", "switch"))
+                "villa", "house", "apartment", "floorplan", "floor plan", "sketch", "architectural", "room", "dynamic", "grip", "bedroom", "bathroom", "kitchen", "corridor", "garden", "door", "window", "socket", "switch"))
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
-                    "design_architectural_floorplan", "extract_sketch_from_cad", "manage_layers", "measure_and_compare", "approve_or_rollback_preview");
+                    "create_dynamic_room", "design_architectural_floorplan", "extract_sketch_from_cad", "manage_layers", "measure_and_compare", "approve_or_rollback_preview");
                 if (ContainsAnyKeyword(low,
                     "كهرباء", "كهربا", "توصيلات", "افياش", "أفياش", "فيش", "مفاتيح", "مفتاح", "سوكيت", "لوحة", "متكامل",
                     "electrical", "socket", "switch", "circuit", "mep", "panel"))
@@ -4436,6 +4440,36 @@ namespace AIEngineer.AutoCAD
                     { "replace_existing", Prop("boolean", "Replace previous A-WALLS/A-ROOMS/A-DOORS-WINDOWS/A-GARDEN/A-TEXT/A-DIM entities (default true).") },
                     { "draw_dimensions", Prop("boolean", "Draw overall building dimensions on A-DIM (default true).") },
                     { "zoom", Prop("boolean", "Zoom onto completed architectural plan (default true).") }
+                })));
+
+            tools.Add(Tool("create_dynamic_room",
+                "Creates or updates a REAL interactive Dynamic Room Block (_AI_DYN_ROOM_*) inside AutoCAD with live cyan/green/gold draggable arrow grips (GripOverrule), real nested Door Block (_AI_DOOR_*) and Window Block (_AI_WINDOW_*), subtle light-gray dimensions (Color 9), adjustable wall thickness, rectangle or L-shape geometry, and live mouse grip dragging for Width, Depth, Wall Thickness, L-Shape corner, Door position/width/swing-flip across all 4 walls, and Window position/width across all 4 walls.",
+                ObjSchema(new Dictionary<string, object>
+                {
+                    { "action", Prop("string", "'create' (default), 'update' (edits existing dynamic room in-place), or 'inspect' (lists dynamic rooms).") },
+                    { "handle", Prop("string", "Optional handle of an existing dynamic room block to update.") },
+                    { "name", Prop("string", "Room label text (default 'غرفة').") },
+                    { "width_m", Prop("number", "Clear interior room width in meters (default 5.0).") },
+                    { "depth_m", Prop("number", "Clear interior room depth in meters (default 4.0).") },
+                    { "wall_thickness_m", Prop("number", "Wall thickness in meters, 0.10..0.45 (default 0.20).") },
+                    { "shape", Prop("string", "'rectangle' (default) or 'l_shape'.") },
+                    { "notch_width_m", Prop("number", "Optional NE corner cutout width in meters for L-shape.") },
+                    { "notch_depth_m", Prop("number", "Optional NE corner cutout depth in meters for L-shape.") },
+                    { "has_door", Prop("boolean", "Include nested Door Block (default true).") },
+                    { "door_side", Prop("string", "Door wall side: 'south' (default), 'north', 'east', or 'west'.") },
+                    { "door_width_m", Prop("number", "Door opening width in meters (default 1.00).") },
+                    { "door_offset_m", Prop("number", "Clear distance from wall inner start to door opening in meters (default 0.45).") },
+                    { "door_hinge_end", Prop("boolean", "Hinge at far end of opening instead of start (default false).") },
+                    { "door_swing_out", Prop("boolean", "Door swings outward instead of inward (default false).") },
+                    { "has_window", Prop("boolean", "Include nested Window Block (default true).") },
+                    { "window_side", Prop("string", "Window wall side: 'north' (default), 'south', 'east', or 'west'.") },
+                    { "window_width_m", Prop("number", "Window opening width in meters (default 1.50).") },
+                    { "window_offset_m", Prop("number", "Optional clear distance from wall inner start (-1 = centered).") },
+                    { "draw_dimensions", Prop("boolean", "Draw subtle light-gray outer dimensions (default true).") },
+                    { "dim_color", Prop("integer", "ACI dimension color index (default 9 = subtle light gray).") },
+                    { "origin_m", ArrProp("number", "Optional [x, y] insertion origin in meters (default [0, 0]).") },
+                    { "replace_existing", Prop("boolean", "Replace previous single room / architectural layers before creating (default false).") },
+                    { "zoom", Prop("boolean", "Zoom onto the dynamic room (default true).") }
                 })));
 
             tools.Add(Tool("extract_sketch_from_cad",

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-10 - Phase 8.3: Interactive Dynamic Room Block (`create_dynamic_room` / `AIENGROOM`), Real Door & Window Blocks & Light-Gray Architectural Dimensions
+
+- **Interactive Dynamic Room Block & Live GripOverrule (`integrations/autocad_context_plugin/CadDynamicRoomEngine.cs`, `ContextCommands.cs`, `CadToolExecutor.cs`, `DirectCadAgent.cs`, `build.ps1`, `SETUP-AI-ENGINEER.ps1`):**
+  - Added Tool #47 **`create_dynamic_room`** and AutoCAD command **`AIENGROOM`** to generate unified parametric room blocks (`_AI_DYN_ROOM_*`) storing compact `AIENG_DYN_ROOM` XData with real nested Door (`_AI_DOOR_*`) and Window (`_AI_WINDOW_*`) `BlockReference`s, clean cut double-line walls (Rectangle and L-Shape), and subtle light-gray dimensions (`A-DIM`, ACI Color `9`).
+  - Implemented `DynamicRoomGripOverrule` (`addLast: false`, `SetXDataFilter("AIENG_DYN_ROOM")`, GC-retained `DynamicRoomGripData` with `IsPerViewport = true`, `WorldDraw => false`, `OnGripStatusChanged` cleanup, and full `GripDataCollection` + `Point3dCollection` parity) exposing 10 live interactive grips: Base Move, East Width Stretch, North Depth Stretch, Wall Thickness, NE L-Shape Corner Reshape, Door Position Slide across all 4 walls, Door Width Stretch, 1-Click Door Swing Flip (`TriggerGrip`), Window Position Slide across all 4 walls, and Window Width Stretch.
+  - Verified compilation for AutoCAD 2024 (`.NET 4.x`) and headless `accoreconsole.exe` live grip stretch (`5.00m -> 6.50m`) and L-shape corner notch (`1.50m x 1.20m`) regeneration.
+- **Architectural Door/Window Blocks & Subtle Dimensions (`integrations/autocad_context_plugin/CadArchitecturalLayoutTools.cs`):**
+  - Upgraded `DrawArchitecturalDoorsAndWindows` to insert real canonical AutoCAD `BlockReference`s (`EnsureArchDoorBlockDef` with 4cm leaf + true circular 90° arc and positive unit scale; `EnsureArchWindowBlockDef` with frame & double glazing) instead of loose lines/arcs.
+  - Softened `A-DIM` layer and dimension styles from bright magenta (ACI `6`) to subtle light gray (ACI `9`) with refined text/arrow sizes and eliminated duplicate per-segment exterior dimensions on straight full-span walls.
+
 ## 2026-11-30 - Phase 8.2: Commercial Security, .NET 8 AutoCAD Support, Installer DPAPI & LV Short-Circuit Hardening
 
 - **Installer & DPAPI Security Hardening (`SETUP-AI-ENGINEER.ps1`, `SETUP-AI-ENGINEER.bat`):**
