@@ -80,6 +80,7 @@ namespace AIEngineer.AutoCAD
             public string BlockRefHandle = "";
             public double WidthM = 0.90;
             public double WallThicknessM = 0.20;
+            public bool CustomThickness = false;
             public string RoomId = "";
             public int SegmentIndex = 0;
             public double StationRatio = 0.5;
@@ -293,6 +294,7 @@ namespace AIEngineer.AutoCAD
                     { "block_handle", op.BlockRefHandle },
                     { "width_m", Math.Round(op.WidthM, 3) },
                     { "wall_thickness_m", Math.Round(op.WallThicknessM, 3) },
+                    { "custom_t", op.CustomThickness },
                     { "room_id", op.RoomId },
                     { "segment_index", op.SegmentIndex },
                     { "station_ratio", Math.Round(op.StationRatio, 4) },
@@ -406,7 +408,8 @@ namespace AIEngineer.AutoCAD
                 op.Kind = (GetStr(od, "kind") ?? "door").ToLowerInvariant() == "window" ? "window" : "door";
                 op.BlockRefHandle = GetStr(od, "block_handle") ?? "";
                 op.WidthM = Math.Max(0.40, GetDouble(od, "width_m", op.Kind == "window" ? 1.50 : 0.90));
-                op.WallThicknessM = Math.Max(0.08, GetDouble(od, "wall_thickness_m", s.DefaultExtWallThicknessM));
+                op.WallThicknessM = Math.Max(0.06, GetDouble(od, "wall_thickness_m", s.DefaultExtWallThicknessM));
+                op.CustomThickness = GetBool(od, "custom_t", false);
                 op.RoomId = GetStr(od, "room_id") ?? "";
                 op.SegmentIndex = GetInt(od, "segment_index", 0);
                 op.StationRatio = GetDouble(od, "station_ratio", 0.5);
@@ -1213,10 +1216,13 @@ namespace AIEngineer.AutoCAD
             op.X = snappedPt.X / unitsPerM;
             op.Y = snappedPt.Y / unitsPerM;
             op.AngleRad = NormalizeAngleRad(snappedAngle);
-            if (hostRoom.WallThicknessM > 0.05)
-                op.WallThicknessM = hostRoom.WallThicknessM;
-            else
-                op.WallThicknessM = state.DefaultExtWallThicknessM;
+            if (!op.CustomThickness)
+            {
+                if (hostRoom.WallThicknessM > 0.05)
+                    op.WallThicknessM = hostRoom.WallThicknessM;
+                else
+                    op.WallThicknessM = state.DefaultExtWallThicknessM;
+            }
         }
 
         private static Point2d ComputePolygonCentroidM(List<Point2d> pts)
@@ -4063,14 +4069,52 @@ namespace AIEngineer.AutoCAD
             {
                 if (action == "add_room")
                 {
+                    if (GetBool(args, "replace_existing", false))
+                    {
+                        using (Transaction trClr = db.TransactionManager.StartTransaction())
+                        {
+                            BlockTable btClr = (BlockTable)trClr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                            BlockTableRecord msClr = (BlockTableRecord)trClr.GetObject(btClr[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                            EraseDynHandles(db, trClr, state.GeneratedWallHandles, erasedIds);
+                            EraseDynHandles(db, trClr, state.GeneratedHatchHandles, erasedIds);
+                            EraseDynHandles(db, trClr, state.GeneratedDimHandles, erasedIds);
+                            for (int oi = 0; oi < state.Openings.Count; oi++)
+                                EraseDynHandles(db, trClr, new List<string> { state.Openings[oi].BlockRefHandle }, erasedIds);
+                            for (int ri = 0; ri < state.Rooms.Count; ri++)
+                                EraseDynHandles(db, trClr, new List<string> { state.Rooms[ri].ControlPolyHandle, state.Rooms[ri].RefPolyHandle, state.Rooms[ri].LabelHandle }, erasedIds);
+                            for (int ci = 0; ci < state.Columns.Count; ci++)
+                                EraseDynHandles(db, trClr, new List<string> { state.Columns[ci].Handle, state.Columns[ci].HatchHandle }, erasedIds);
+                            trClr.Commit();
+                        }
+                        state.Rooms.Clear();
+                        state.Openings.Clear();
+                        state.Columns.Clear();
+                        state.GeneratedWallHandles.Clear();
+                        state.GeneratedHatchHandles.Clear();
+                        state.GeneratedDimHandles.Clear();
+                    }
+
                     state.Active = true;
+                    if (args.ContainsKey("draw_dimensions"))
+                        state.AutoDimensions = GetBool(args, "draw_dimensions", true);
+                    else if (state.Rooms.Count == 0 && (args.ContainsKey("has_door") || args.ContainsKey("has_window")))
+                        state.AutoDimensions = true;
+
                     string rName = GetStr(args, "name") ?? ("غرفة " + (state.Rooms.Count + 1));
                     string rCat = NormalizeArchCategory(GetStr(args, "category"), rName);
                     double wM = Math.Max(0.80, GetDouble(args, "width_m", 4.0));
                     double dM = Math.Max(0.80, GetDouble(args, "depth_m", 4.0));
-                    double tW = GetDouble(args, "wall_thickness_m", state.DefaultExtWallThicknessM);
+                    double tW = Math.Max(0.08, Math.Min(0.60, GetDouble(args, "wall_thickness_m", state.DefaultExtWallThicknessM)));
+                    if (state.Rooms.Count == 0)
+                        state.DefaultExtWallThicknessM = tW;
                     double xM = GetDouble(args, "x_m", 0.0);
                     double yM = GetDouble(args, "y_m", 0.0);
+                    List<object> originArr = AsList(args.ContainsKey("origin_m") ? args["origin_m"] : null);
+                    if (originArr.Count >= 2 && !args.ContainsKey("x_m") && !args.ContainsKey("y_m"))
+                    {
+                        xM = Convert.ToDouble(originArr[0], CultureInfo.InvariantCulture);
+                        yM = Convert.ToDouble(originArr[1], CultureInfo.InvariantCulture);
+                    }
 
                     string snapTo = GetStr(args, "snap_to_room");
                     if (!string.IsNullOrWhiteSpace(snapTo))
@@ -4130,12 +4174,108 @@ namespace AIEngineer.AutoCAD
                     }
                     if (newRoom.Vertices.Count < 3)
                     {
-                        newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM, Bulge = 0.0 });
-                        newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM, Bulge = 0.0 });
-                        newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM + dM, Bulge = 0.0 });
-                        newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM + dM, Bulge = 0.0 });
+                        string shp = (GetStr(args, "shape") ?? "rectangle").Trim().ToLowerInvariant();
+                        double nW = GetDouble(args, "notch_width_m", 0.0);
+                        double nD = GetDouble(args, "notch_depth_m", 0.0);
+                        string nCorner = (GetStr(args, "notch_corner") ?? "ne").Trim().ToLowerInvariant();
+                        if ((shp == "l_shape" || shp == "l") && nW >= 0.35 && nD >= 0.35 && wM > nW + 0.8 && dM > nD + 0.8)
+                        {
+                            if (nCorner == "nw")
+                            {
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM + dM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + nW, Y = yM + dM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + nW, Y = yM + dM - nD });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM + dM - nD });
+                            }
+                            else if (nCorner == "se")
+                            {
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM - nW, Y = yM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM - nW, Y = yM + nD });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM + nD });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM + dM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM + dM });
+                            }
+                            else if (nCorner == "sw")
+                            {
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + nW, Y = yM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM + dM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM + dM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM + nD });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + nW, Y = yM + nD });
+                            }
+                            else // ne
+                            {
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM + dM - nD });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM - nW, Y = yM + dM - nD });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM + wM - nW, Y = yM + dM });
+                                newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM + dM });
+                            }
+                        }
+                        else
+                        {
+                            newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM, Bulge = 0.0 });
+                            newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM, Bulge = 0.0 });
+                            newRoom.Vertices.Add(new DynVertex2d { X = xM + wM, Y = yM + dM, Bulge = 0.0 });
+                            newRoom.Vertices.Add(new DynVertex2d { X = xM, Y = yM + dM, Bulge = 0.0 });
+                        }
                     }
                     state.Rooms.Add(newRoom);
+
+                    if (GetBool(args, "has_door", false))
+                    {
+                        int dEdge = ResolveRoomEdgeIndex(newRoom, GetStr(args, "door_side") ?? "south", -1);
+                        DynVertex2d dva = newRoom.Vertices[dEdge];
+                        DynVertex2d dvb = newRoom.Vertices[(dEdge + 1) % newRoom.Vertices.Count];
+                        double dSegLen = Math.Max(0.4, Math.Sqrt((dvb.X - dva.X) * (dvb.X - dva.X) + (dvb.Y - dva.Y) * (dvb.Y - dva.Y)));
+                        double dw = Math.Max(0.60, Math.Min(2.40, GetDouble(args, "door_width_m", 1.00)));
+                        double dOff = GetDouble(args, "door_offset_m", -1.0);
+                        double dRatio = dOff >= 0.0 ? Math.Max(0.10, Math.Min(0.90, (dOff + dw * 0.5) / dSegLen)) : GetDouble(args, "door_station_ratio", 0.28);
+                        DynOpeningRecord dOp = new DynOpeningRecord();
+                        dOp.OpeningId = "D" + (state.Openings.Count + 1);
+                        dOp.Kind = "door";
+                        dOp.WidthM = dw;
+                        double dThk = GetDouble(args, "door_thickness_m", -1.0);
+                        if (dThk > 0.05) { dOp.WallThicknessM = dThk; dOp.CustomThickness = true; }
+                        else { dOp.WallThicknessM = tW; }
+                        dOp.FlipHinge = GetBool(args, "door_hinge_end", false);
+                        dOp.FlipSwing = GetBool(args, "door_swing_out", false);
+                        dOp.RoomId = newRoom.RoomId;
+                        dOp.SegmentIndex = dEdge;
+                        dOp.StationRatio = dRatio;
+                        dOp.X = dva.X + (dvb.X - dva.X) * dRatio;
+                        dOp.Y = dva.Y + (dvb.Y - dva.Y) * dRatio;
+                        state.Openings.Add(dOp);
+                    }
+
+                    if (GetBool(args, "has_window", false))
+                    {
+                        int wEdge = ResolveRoomEdgeIndex(newRoom, GetStr(args, "window_side") ?? "north", -1);
+                        DynVertex2d wva = newRoom.Vertices[wEdge];
+                        DynVertex2d wvb = newRoom.Vertices[(wEdge + 1) % newRoom.Vertices.Count];
+                        double wSegLen = Math.Max(0.4, Math.Sqrt((wvb.X - wva.X) * (wvb.X - wva.X) + (wvb.Y - wva.Y) * (wvb.Y - wva.Y)));
+                        double ww = Math.Max(0.50, Math.Min(4.50, GetDouble(args, "window_width_m", 1.50)));
+                        double wOff = GetDouble(args, "window_offset_m", -1.0);
+                        double wRatio = wOff >= 0.0 ? Math.Max(0.10, Math.Min(0.90, (wOff + ww * 0.5) / wSegLen)) : GetDouble(args, "window_station_ratio", 0.50);
+                        DynOpeningRecord wOp = new DynOpeningRecord();
+                        wOp.OpeningId = "W" + (state.Openings.Count + 1);
+                        wOp.Kind = "window";
+                        wOp.WidthM = ww;
+                        double wThk = GetDouble(args, "window_thickness_m", -1.0);
+                        if (wThk > 0.05) { wOp.WallThicknessM = wThk; wOp.CustomThickness = true; }
+                        else { wOp.WallThicknessM = tW; }
+                        wOp.RoomId = newRoom.RoomId;
+                        wOp.SegmentIndex = wEdge;
+                        wOp.StationRatio = wRatio;
+                        wOp.X = wva.X + (wvb.X - wva.X) * wRatio;
+                        wOp.Y = wva.Y + (wvb.Y - wva.Y) * wRatio;
+                        state.Openings.Add(wOp);
+                    }
                 }
                 else if (action == "add_notch_u")
                 {
@@ -4254,6 +4394,12 @@ namespace AIEngineer.AutoCAD
                     else
                     {
                         if (args.ContainsKey("width_m")) targetOp.WidthM = Math.Max(0.40, Math.Min(6.00, GetDouble(args, "width_m", targetOp.WidthM)));
+                        if (args.ContainsKey("wall_thickness_m") || args.ContainsKey("thickness_m") || args.ContainsKey("frame_thickness_m"))
+                        {
+                            double opT = GetDouble(args, "thickness_m", GetDouble(args, "wall_thickness_m", GetDouble(args, "frame_thickness_m", targetOp.WallThicknessM)));
+                            targetOp.WallThicknessM = Math.Max(0.06, Math.Min(0.60, opT));
+                            targetOp.CustomThickness = true;
+                        }
                         if (GetBool(args, "toggle_flip_swing", false)) targetOp.FlipSwing = !targetOp.FlipSwing;
                         if (GetBool(args, "toggle_flip_hinge", false)) targetOp.FlipHinge = !targetOp.FlipHinge;
                     }
@@ -4317,6 +4463,12 @@ namespace AIEngineer.AutoCAD
                     }
 
                     if (args.ContainsKey("width_m")) op.WidthM = Math.Max(0.45, Math.Min(4.50, GetDouble(args, "width_m", op.WidthM)));
+                    if (args.ContainsKey("wall_thickness_m") || args.ContainsKey("thickness_m") || args.ContainsKey("frame_thickness_m"))
+                    {
+                        double opT = GetDouble(args, "thickness_m", GetDouble(args, "wall_thickness_m", GetDouble(args, "frame_thickness_m", op.WallThicknessM)));
+                        op.WallThicknessM = Math.Max(0.06, Math.Min(0.60, opT));
+                        op.CustomThickness = true;
+                    }
                     if (args.ContainsKey("flip_swing")) op.FlipSwing = GetBool(args, "flip_swing", op.FlipSwing);
                     if (args.ContainsKey("flip_hinge")) op.FlipHinge = GetBool(args, "flip_hinge", op.FlipHinge);
 
@@ -4516,6 +4668,52 @@ namespace AIEngineer.AutoCAD
                 RebuildFusedDynamicArchitecture(doc, state, createdIds, erasedIds, false);
 #if !PANEL_MFG_STANDALONE
                 DynamicArchCommands.EnsureDynamicArchReactor(doc);
+                DynamicArchCommands.EnsureMultiFunctionalGripsEnabled();
+                if (action == "add_room" || GetBool(args, "select_room", false))
+                {
+                    try
+                    {
+                        Autodesk.AutoCAD.ApplicationServices.Application.SetSystemVariable("GRIPS", 2);
+                        Autodesk.AutoCAD.ApplicationServices.Application.SetSystemVariable("PICKFIRST", 1);
+                        List<ObjectId> selIds = new List<ObjectId>();
+                        using (Transaction trSel = db.TransactionManager.StartTransaction())
+                        {
+                            for (int wi = 0; wi < state.GeneratedWallHandles.Count; wi++)
+                            {
+                                ObjectId wid = ResolveHandle(db, state.GeneratedWallHandles[wi]);
+                                if (!wid.IsNull && !wid.IsErased) selIds.Add(wid);
+                            }
+                            for (int oi = 0; oi < state.Openings.Count; oi++)
+                            {
+                                ObjectId oid = ResolveHandle(db, state.Openings[oi].BlockRefHandle);
+                                if (!oid.IsNull && !oid.IsErased) selIds.Add(oid);
+                            }
+                            trSel.Commit();
+                        }
+                        if (selIds.Count > 0)
+                            doc.Editor.SetImpliedSelection(selIds.ToArray());
+                        if (GetBool(args, "zoom", false) && state.Rooms.Count > 0)
+                        {
+                            double zx0 = double.MaxValue, zy0 = double.MaxValue, zx1 = double.MinValue, zy1 = double.MinValue;
+                            for (int ri = 0; ri < state.Rooms.Count; ri++)
+                            {
+                                double rx0, ry0, rx1, ry1;
+                                ComputeRoomBoundsM(state.Rooms[ri], out rx0, out ry0, out rx1, out ry1);
+                                if (rx0 < zx0) zx0 = rx0; if (ry0 < zy0) zy0 = ry0;
+                                if (rx1 > zx1) zx1 = rx1; if (ry1 > zy1) zy1 = ry1;
+                            }
+                            if (zx0 < zx1 && zy0 < zy1)
+                            {
+                                double pad = Math.Max(0.4, state.DefaultExtWallThicknessM * 2.0);
+                                Extents3d zExt = new Extents3d(
+                                    new Point3d((zx0 - pad) * unitsPerM, (zy0 - pad) * unitsPerM, 0.0),
+                                    new Point3d((zx1 + pad) * unitsPerM, (zy1 + pad) * unitsPerM, 0.0));
+                                ZoomToExtents3d(doc, zExt, 1.35);
+                            }
+                        }
+                    }
+                    catch (Exception ex) { CadDiagnosticLog.Warn("DynArch.PreSelectArrows", ex); }
+                }
 #endif
             }
 

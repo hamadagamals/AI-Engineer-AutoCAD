@@ -615,6 +615,8 @@ namespace AIEngineer.AutoCAD
                     items.Add(new DynGripMenuItem("➕ إضافة نقطة على الجدار", delegate { SendGripActionCommand(pt, "_AIENGDYNADDPT "); }));
                     items.Add(new DynGripMenuItem("❌ حذف هذه النقطة (دمج الضلعين)", delegate { SendGripActionCommand(pt, "_AIENGDYNDELPT "); }));
                     items.Add(new DynGripMenuItem("🔀 كسر الجدار (حرف L)", delegate { SendGripActionCommand(pt, "_AIENGDYNSPLIT "); }));
+                    items.Add(new DynGripMenuItem("🔲 عمل تجويف (حرف U)", delegate { SendGripActionCommand(pt, "_AIENGDYNNOTCH "); }));
+                    items.Add(new DynGripMenuItem("📏 تغيير سمك الجدار...", delegate { SendGripActionCommand(pt, "_AIENGDYNTHICK "); }));
                 }
                 return items;
             }
@@ -920,6 +922,9 @@ namespace AIEngineer.AutoCAD
                     modes.Add(MakeMode(1, "تحريك الطرف (X / Y فقط)", "حرّك طرف الحائط باستقامة X أو Y", GripMode.ActionType.DragOn, "", GripMode.CursorType.CursorNone));
                     modes.Add(MakeMode(2, "➕ إضافة نقطة على الجدار", "أضف نقطة كسر على هذا الجدار", GripMode.ActionType.Command, "_AIENGDYNADDPT ", GripMode.CursorType.CursorCrosshairPlus));
                     modes.Add(MakeMode(3, "❌ حذف هذه النقطة", "احذف النقطة لدمج الضلعين في خط واحد", GripMode.ActionType.Command, "_AIENGDYNDELPT ", GripMode.CursorType.CursorCrosshairMinus));
+                    modes.Add(MakeMode(4, "🔀 كسر الجدار (حرف L)", "اكسر الحائط عند هذه الزاوية أو الجدار لعمل حرف L", GripMode.ActionType.Command, "_AIENGDYNSPLIT ", GripMode.CursorType.CursorCrosshairPlus));
+                    modes.Add(MakeMode(5, "🔲 عمل تجويف (حرف U)", "اعمل تجويف حرف U في الجدار", GripMode.ActionType.Command, "_AIENGDYNNOTCH ", GripMode.CursorType.CursorCrosshairPlus));
+                    modes.Add(MakeMode(6, "📏 تغيير سمك الجدار...", "غيّر سمك الحوائط", GripMode.ActionType.Command, "_AIENGDYNTHICK ", GripMode.CursorType.CursorCrosshairLine));
                 }
                 curMode = s_currentGripModeId;
                 return true;
@@ -1073,6 +1078,7 @@ namespace AIEngineer.AutoCAD
                 string opId = OpeningId;
                 List<Autodesk.AutoCAD.Runtime.IMenuItem> items = new List<Autodesk.AutoCAD.Runtime.IMenuItem>();
                 items.Add(new DynGripMenuItem("📏 تعديل العرض بالمتر...", delegate { SendGripActionCommand(pt, "_AIENGDYNOPWIDTH ", opId); }));
+                items.Add(new DynGripMenuItem("📐 تعديل السماكة/العمق بالمتر...", delegate { SendGripActionCommand(pt, "_AIENGDYNOPTHICK ", opId); }));
                 if (OpeningKind != "window")
                     items.Add(new DynGripMenuItem("🔄 عكس اتجاه الفتح (Flip)", delegate { SendGripActionCommand(pt, "_AIENGDYNFLIPOP ", opId); }));
                 items.Add(new DynGripMenuItem("❌ حذف ال" + (OpeningKind == "window" ? "شباك" : "باب"), delegate { SendGripActionCommand(pt, "_AIENGDYNDELOP ", opId); }));
@@ -1234,9 +1240,10 @@ namespace AIEngineer.AutoCAD
                 modes.Clear();
                 modes.Add(MakeMode(1, "تحريك / شد العرض بالماوس", "اسحب المركز للتحريك على الحائط أو السهم لضبط العرض", GripMode.ActionType.DragOn, ""));
                 modes.Add(MakeMode(2, "📏 إدخال العرض بالمتر...", "غيّر عرض الباب أو الشباك بقيمة دقيقة", GripMode.ActionType.Command, "_AIENGDYNOPWIDTH "));
+                modes.Add(MakeMode(3, "📐 إدخال السماكة/العمق بالمتر...", "غيّر سماكة/عمق إطار الباب أو الشباك", GripMode.ActionType.Command, "_AIENGDYNOPTHICK "));
                 if (opKind != "window")
-                    modes.Add(MakeMode(3, "🔄 عكس اتجاه الفتح (Flip)", "اقلب اتجاه فتح ضلفة الباب", GripMode.ActionType.Command, "_AIENGDYNFLIPOP "));
-                modes.Add(MakeMode(4, "❌ حذف من الحائط", "احذف الباب أو الشباك وأغلق الجدار تلقائياً", GripMode.ActionType.Command, "_AIENGDYNDELOP "));
+                    modes.Add(MakeMode(4, "🔄 عكس اتجاه الفتح (Flip)", "اقلب اتجاه فتح ضلفة الباب", GripMode.ActionType.Command, "_AIENGDYNFLIPOP "));
+                modes.Add(MakeMode(5, "❌ حذف من الحائط", "احذف الباب أو الشباك وأغلق الجدار تلقائياً", GripMode.ActionType.Command, "_AIENGDYNDELOP "));
                 curMode = s_currentOpeningModeId;
                 return true;
             }
@@ -2649,6 +2656,53 @@ namespace AIEngineer.AutoCAD
             }
         }
 
+        [CommandMethod("AIENGDYNOPTHICK", CommandFlags.Modal)]
+        public void SetOpeningThicknessInteractiveCommand()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null || doc.Database == null) return;
+            EnsureDynamicArchReactor(doc);
+            CadToolExecutor.DynArchState state = CadToolExecutor.GetOrLoadDynArchStateSnapshot(doc.Database);
+            if (!state.Active || state.Openings.Count == 0) return;
+
+            double unitsPerM = GetUnitsPerMeterFromDb(doc.Database);
+            Point3d pickedPt;
+            string opId;
+            if (!TryConsumePendingGripTarget(out pickedPt, out opId))
+            {
+                PromptPointResult ppr = doc.Editor.GetPoint(new PromptPointOptions("\nاضغط على الباب أو الشباك لتعديل سماكته/عمقه: "));
+                if (ppr.Status != PromptStatus.OK) return;
+                pickedPt = ppr.Value;
+                opId = "";
+            }
+
+            PromptDoubleOptions pdo = new PromptDoubleOptions("\nأدخل السماكة/العمق الجديد للباب أو الشباك بالمتر (مثال 0.12 أو 0.20 أو 0.30): ");
+            pdo.DefaultValue = 0.20;
+            pdo.AllowNegative = false;
+            pdo.AllowZero = false;
+            PromptDoubleResult tRes = doc.Editor.GetDouble(pdo);
+            if (tRes.Status != PromptStatus.OK) return;
+
+            BeginInternalSync();
+            try
+            {
+                s_dynSyncInProgress = true;
+                CadToolExecutor.ExecuteTool(doc, "dynamic_architecture", new Dictionary<string, object>
+                {
+                    { "action", "modify_opening_at" },
+                    { "opening_id", opId },
+                    { "x", pickedPt.X / unitsPerM },
+                    { "y", pickedPt.Y / unitsPerM },
+                    { "thickness_m", tRes.Value }
+                });
+            }
+            finally
+            {
+                s_dynSyncInProgress = false;
+                EndInternalSync();
+            }
+        }
+
         [CommandMethod("AIENGDYNFLIPOP", CommandFlags.Modal)]
         public void FlipOpeningInteractiveCommand()
         {
@@ -3005,6 +3059,7 @@ namespace AIEngineer.AutoCAD
                 Button btnCurve = MakeBtn("كيرف حائط", Color.FromArgb(118, 68, 138));
                 Button btnDoor = MakeBtn("+ باب", Color.FromArgb(38, 128, 118));
                 Button btnWin = MakeBtn("+ شباك", Color.FromArgb(42, 110, 142));
+                Button btnOpThick = MakeBtn("سمك باب/شباك", Color.FromArgb(72, 100, 134));
                 Button btnSync = MakeBtn("تسييح وتحديث", Color.FromArgb(52, 130, 72));
                 Button btnBake = MakeBtn("✓ تثبيت (Bake)", Color.FromArgb(156, 62, 58));
 
@@ -3018,11 +3073,13 @@ namespace AIEngineer.AutoCAD
                 btnCurve.Click += delegate { LaunchAcadCommand("_AIENGDYNCURVE "); };
                 btnDoor.Click += delegate { LaunchAcadCommand("_AIENGDYNDOOR "); };
                 btnWin.Click += delegate { LaunchAcadCommand("_AIENGDYNWIN "); };
+                btnOpThick.Click += delegate { LaunchAcadCommand("_AIENGDYNOPTHICK "); };
                 btnSync.Click += delegate { RunAction("sync_dynamic", new Dictionary<string, object>()); };
                 btnBake.Click += delegate { RunAction("bake_and_freeze", new Dictionary<string, object>()); Close(); };
 
                 flow.Controls.Add(btnBake);
                 flow.Controls.Add(btnSync);
+                flow.Controls.Add(btnOpThick);
                 flow.Controls.Add(btnWin);
                 flow.Controls.Add(btnDoor);
                 flow.Controls.Add(btnCurve);

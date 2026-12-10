@@ -3439,13 +3439,67 @@ namespace AcCoreRegressionHarness
                         { "width_m", 6.5 },
                         { "wall_thickness_m", 0.30 },
                         { "shape", "l_shape" },
+                        { "notch_corner", "nw" },
                         { "notch_width_m", 1.5 },
                         { "notch_depth_m", 1.2 },
                         { "zoom", false }
                     }
                 });
-                AssertTrue(GetBoolVal(r25Upd, "ok"), "Test 25 create_dynamic_room update (thickness + L-shape) failed");
-                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|L_SHAPE|DOOR_WINDOW\n");
+                AssertTrue(GetBoolVal(r25Upd, "ok"), "Test 25 create_dynamic_room update (thickness + NW L-shape) failed");
+                string r25RoomId = GetStrVal(r25Upd, "room_id");
+
+                Dictionary<string, object> r25U1 = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_notch_u" },
+                        { "room_name", r25RoomId },
+                        { "side", "south" },
+                        { "width_m", 1.4 },
+                        { "depth_m", 0.7 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25U1, "ok"), "Test 25 first U-notch failed");
+
+                Dictionary<string, object> r25U2 = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_notch_u" },
+                        { "room_name", r25RoomId },
+                        { "side", "east" },
+                        { "width_m", 1.1 },
+                        { "depth_m", 0.6 },
+                        { "inward", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25U2, "ok"), "Test 25 second U-notch failed");
+
+                Dictionary<string, object> r25Curve = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "set_edge_curve" },
+                        { "room_name", r25RoomId },
+                        { "side", "west" },
+                        { "sagitta_m", 0.45 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25Curve, "ok"), "Test 25 edge curve failed");
+
+                Dictionary<string, object> r25Win2 = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_window" },
+                        { "room_name", r25RoomId },
+                        { "side", "east" },
+                        { "width_m", 2.1 },
+                        { "thickness_m", 0.35 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25Win2, "ok"), "Test 25 add 2nd window with thickness failed");
+                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

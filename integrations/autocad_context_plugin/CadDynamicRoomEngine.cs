@@ -410,41 +410,28 @@ namespace AIEngineer.AutoCAD
 
         public static void Register()
         {
-            if (_registered)
-            {
-                Overrule.Overruling = true;
-                return;
-            }
-            try
-            {
-                _instance = new DynamicRoomGripOverrule();
-                _instance.SetXDataFilter(DynamicRoomEngine.XDataAppName);
-                // addLast: false ensures our overrule runs BEFORE AutoCAD's built-in BlockReference grip handler!
-                Overrule.AddOverrule(RXObject.GetClass(typeof(BlockReference)), _instance, false);
-                Overrule.Overruling = true;
-                _registered = true;
-            }
-            catch (System.Exception ex)
-            {
-                CadDiagnosticLog.Warn("DynamicRoomGripOverrule.Register", ex);
-            }
+            // Unified DynArch (CadDynamicArchUI) handles wall Line grips and opening BlockReference grips directly
+            // so registering a second BlockReference GripOverrule is unnecessary and would compete for grips.
+            _registered = false;
         }
 
         public static void Unregister()
         {
-            if (!_registered || _instance == null) return;
-            try
+            if (_registered && _instance != null)
             {
-                Overrule.RemoveOverrule(RXObject.GetClass(typeof(BlockReference)), _instance);
-                _instance.Dispose();
-                _instance = null;
-                _registered = false;
-                _retainedGrips.Clear();
+                try
+                {
+                    Overrule.RemoveOverrule(RXObject.GetClass(typeof(BlockReference)), _instance);
+                    _instance.Dispose();
+                }
+                catch (System.Exception ex)
+                {
+                    CadDiagnosticLog.Warn("DynamicRoomGripOverrule.Unregister", ex);
+                }
             }
-            catch (System.Exception ex)
-            {
-                CadDiagnosticLog.Warn("DynamicRoomGripOverrule.Unregister", ex);
-            }
+            _instance = null;
+            _registered = false;
+            _retainedGrips.Clear();
         }
 
         public override bool IsApplicable(RXObject overruledSubject)
@@ -1321,301 +1308,268 @@ namespace AIEngineer.AutoCAD
         internal static Dictionary<string, object> CreateOrUpdateDynamicRoom(Document doc, Dictionary<string, object> args)
         {
             if (doc == null) return Err("No active AutoCAD document.");
-            DynamicRoomGripOverrule.Register();
             Database db = doc.Database;
             string action = (GetStr(args, "action") ?? "create").Trim().ToLowerInvariant();
             string targetHandle = (GetStr(args, "handle") ?? "").Trim();
             bool zoom = GetBool(args, "zoom", true);
-            bool replaceExisting = GetBool(args, "replace_existing", false);
 
             if (action == "inspect" || action == "list")
             {
-                List<Dictionary<string, object>> found = new List<Dictionary<string, object>>();
-                using (DocumentLock docLock = doc.LockDocument())
-                using (Transaction tr = db.TransactionManager.StartTransaction())
-                {
-                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
-                    BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
-                    foreach (ObjectId oid in ms)
-                    {
-                        BlockReference br = tr.GetObject(oid, OpenMode.ForRead) as BlockReference;
-                        if (br == null || br.IsErased) continue;
-                        DynamicRoomParams rp = DynamicRoomEngine.ReadParamsFromEntity(br);
-                        if (rp == null) continue;
-                        found.Add(BuildDynamicRoomPayload(br, rp));
-                    }
-                    tr.Commit();
-                }
+                Dictionary<string, object> stRes = ExecuteDynamicArchitecture(doc, new Dictionary<string, object> { { "action", "status" } });
+                List<object> rooms = AsList(stRes.ContainsKey("rooms") ? stRes["rooms"] : null);
                 return Ok(new Dictionary<string, object>
                 {
-                    { "count", found.Count },
-                    { "dynamic_rooms", found }
+                    { "count", rooms.Count },
+                    { "dynamic_rooms", rooms },
+                    { "engine", "dynamic_architecture" }
                 });
             }
 
-            BlockReference resultRef = null;
-            DynamicRoomParams finalParams = null;
-            string blockName = "";
-            string handleStr = "";
-            List<ObjectId> createdIds = new List<ObjectId>();
-            List<ObjectId> erasedIds = new List<ObjectId>();
-            Extents3d? roomExt = null;
-
-            using (DocumentLock docLock = doc.LockDocument())
+            if (action == "update" || !string.IsNullOrEmpty(targetHandle))
             {
-                using (Transaction tr = db.TransactionManager.StartTransaction())
+                using (DocumentLock docLock = doc.LockDocument())
                 {
-                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
-                    BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
-
-                    // Try finding existing dynamic room to update
-                    BlockReference existingRef = null;
-                    if (action == "update" || !string.IsNullOrEmpty(targetHandle))
+                    double unitsPerM = GetDynWallUnitsPerM(db);
+                    DynArchState state = LoadDynArchStateFromDwgNod(db);
+                    DynRoomRecord rm = null;
+                    if (!string.IsNullOrEmpty(targetHandle))
                     {
-                        foreach (ObjectId oid in ms)
+                        for (int ri = 0; ri < state.Rooms.Count; ri++)
                         {
-                            BlockReference br = tr.GetObject(oid, OpenMode.ForRead) as BlockReference;
-                            if (br == null || br.IsErased) continue;
-                            if (!DynamicRoomEngine.HasDynamicRoomXData(br)) continue;
-                            if (!string.IsNullOrEmpty(targetHandle))
+                            DynRoomRecord cand = state.Rooms[ri];
+                            if (string.Equals(cand.ControlPolyHandle, targetHandle, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(cand.RefPolyHandle, targetHandle, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(cand.LabelHandle, targetHandle, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(cand.RoomId, targetHandle, StringComparison.OrdinalIgnoreCase))
                             {
-                                if (string.Equals(br.Handle.ToString(), targetHandle, StringComparison.OrdinalIgnoreCase))
+                                rm = cand;
+                                break;
+                            }
+                        }
+                    }
+                    if (rm == null && state.Rooms.Count > 0)
+                        rm = state.Rooms[state.Rooms.Count - 1];
+
+                    if (rm != null)
+                    {
+                        double x0, y0, x1, y1;
+                        ComputeRoomBoundsM(rm, out x0, out y0, out x1, out y1);
+                        double newW = Math.Max(0.80, GetNullableDouble(args, "width_m") ?? Math.Max(0.80, x1 - x0));
+                        double newD = Math.Max(0.80, GetNullableDouble(args, "depth_m") ?? Math.Max(0.80, y1 - y0));
+                        double? argT = GetNullableDouble(args, "wall_thickness_m");
+                        if (argT.HasValue)
+                        {
+                            double clT = Math.Max(0.08, Math.Min(0.60, argT.Value));
+                            rm.WallThicknessM = clT;
+                            rm.EdgeThicknessesM.Clear();
+                            state.DefaultExtWallThicknessM = clT;
+                        }
+                        string nm = GetStr(args, "name");
+                        if (!string.IsNullOrWhiteSpace(nm)) rm.Name = nm.Trim();
+                        if (args.ContainsKey("draw_dimensions"))
+                            state.AutoDimensions = GetBool(args, "draw_dimensions", state.AutoDimensions);
+
+                        string shp = (GetStr(args, "shape") ?? "").Trim().ToLowerInvariant();
+                        double? nwOpt = GetNullableDouble(args, "notch_width_m");
+                        double? ndOpt = GetNullableDouble(args, "notch_depth_m");
+                        string nCorner = (GetStr(args, "notch_corner") ?? "ne").Trim().ToLowerInvariant();
+                        if (args.ContainsKey("width_m") || args.ContainsKey("depth_m") || !string.IsNullOrEmpty(shp) || nwOpt.HasValue || ndOpt.HasValue)
+                        {
+                            rm.Vertices.Clear();
+                            double nW = nwOpt ?? Math.Round(newW * 0.40, 2);
+                            double nD = ndOpt ?? Math.Round(newD * 0.40, 2);
+                            if ((shp == "l_shape" || shp == "l" || shp == "حرف l" || nwOpt.HasValue || ndOpt.HasValue) &&
+                                nW >= 0.35 && nD >= 0.35 && newW > nW + 0.8 && newD > nD + 0.8)
+                            {
+                                if (nCorner == "nw")
                                 {
-                                    existingRef = br;
-                                    break;
+                                    rm.Vertices.Add(new DynVertex2d { X = x0, Y = y0 });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW, Y = y0 });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW, Y = y0 + newD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + nW, Y = y0 + newD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + nW, Y = y0 + newD - nD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0, Y = y0 + newD - nD });
+                                }
+                                else if (nCorner == "se")
+                                {
+                                    rm.Vertices.Add(new DynVertex2d { X = x0, Y = y0 });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW - nW, Y = y0 });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW - nW, Y = y0 + nD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW, Y = y0 + nD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW, Y = y0 + newD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0, Y = y0 + newD });
+                                }
+                                else if (nCorner == "sw")
+                                {
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + nW, Y = y0 });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW, Y = y0 });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW, Y = y0 + newD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0, Y = y0 + newD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0, Y = y0 + nD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + nW, Y = y0 + nD });
+                                }
+                                else
+                                {
+                                    rm.Vertices.Add(new DynVertex2d { X = x0, Y = y0 });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW, Y = y0 });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW, Y = y0 + newD - nD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW - nW, Y = y0 + newD - nD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0 + newW - nW, Y = y0 + newD });
+                                    rm.Vertices.Add(new DynVertex2d { X = x0, Y = y0 + newD });
                                 }
                             }
                             else
                             {
-                                existingRef = br; // latest dynamic room
+                                rm.Vertices.Add(new DynVertex2d { X = x0, Y = y0 });
+                                rm.Vertices.Add(new DynVertex2d { X = x0 + newW, Y = y0 });
+                                rm.Vertices.Add(new DynVertex2d { X = x0 + newW, Y = y0 + newD });
+                                rm.Vertices.Add(new DynVertex2d { X = x0, Y = y0 + newD });
                             }
+                            UpdateRoomControlPolyVertices(db, rm, unitsPerM);
                         }
-                    }
 
-                    if (existingRef != null)
-                    {
-                        existingRef.UpgradeOpen();
-                        DynamicRoomParams p = DynamicRoomEngine.ReadParamsFromEntity(existingRef) ?? new DynamicRoomParams();
-                        ApplyDynamicRoomArgs(p, args);
-                        p.ClampValid();
-                        DynamicRoomEngine.WriteParamsAndRebuildBlock(db, tr, existingRef, p);
-                        resultRef = existingRef;
-                        finalParams = p;
-                        blockName = existingRef.Name;
-                        handleStr = existingRef.Handle.ToString();
-                        try { roomExt = existingRef.GeometricExtents; } catch (System.Exception ex) { CadDiagnosticLog.Warn("DynamicRoom.ExtentsExisting", ex); }
-                    }
-                    else
-                    {
-                        if (replaceExisting)
+                        // Optional door/window updates in-place
+                        if (args.ContainsKey("has_door") && !GetBool(args, "has_door", true))
                         {
-                            HashSet<string> archLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                            for (int oi = state.Openings.Count - 1; oi >= 0; oi--)
+                                if (state.Openings[oi].Kind == "door" && state.Openings[oi].RoomId == rm.RoomId) state.Openings.RemoveAt(oi);
+                        }
+                        else if (args.ContainsKey("door_width_m") || args.ContainsKey("door_side") || args.ContainsKey("door_thickness_m") || args.ContainsKey("door_swing_out") || args.ContainsKey("door_hinge_end"))
+                        {
+                            DynOpeningRecord dOp = null;
+                            for (int oi = 0; oi < state.Openings.Count; oi++)
+                                if (state.Openings[oi].Kind == "door" && state.Openings[oi].RoomId == rm.RoomId) { dOp = state.Openings[oi]; break; }
+                            if (dOp != null)
                             {
-                                "A-WALLS", "A-ROOMS", "A-DOORS-WINDOWS", "A-TEXT", "A-DIM", "A-WALL", "A-DOOR", "A-WINDOW"
-                            };
-                            foreach (ObjectId oid in ms)
-                            {
-                                Entity oe = tr.GetObject(oid, OpenMode.ForRead) as Entity;
-                                if (oe == null || oe.IsErased) continue;
-                                if (DynamicRoomEngine.HasDynamicRoomXData(oe) || archLayers.Contains(oe.Layer ?? ""))
+                                double? dw = GetNullableDouble(args, "door_width_m");
+                                if (dw.HasValue) dOp.WidthM = Math.Max(0.45, Math.Min(4.50, dw.Value));
+                                double? dt = GetNullableDouble(args, "door_thickness_m");
+                                if (dt.HasValue) { dOp.WallThicknessM = Math.Max(0.06, Math.Min(0.60, dt.Value)); dOp.CustomThickness = true; }
+                                if (args.ContainsKey("door_swing_out")) dOp.FlipSwing = GetBool(args, "door_swing_out", dOp.FlipSwing);
+                                if (args.ContainsKey("door_hinge_end")) dOp.FlipHinge = GetBool(args, "door_hinge_end", dOp.FlipHinge);
+                                string ds = GetStr(args, "door_side");
+                                if (!string.IsNullOrWhiteSpace(ds))
                                 {
-                                    oe.UpgradeOpen();
-                                    oe.Erase(true);
-                                    erasedIds.Add(oid);
+                                    int eIdx = ResolveRoomEdgeIndex(rm, ds, -1);
+                                    DynVertex2d va = rm.Vertices[eIdx], vb = rm.Vertices[(eIdx + 1) % rm.Vertices.Count];
+                                    dOp.SegmentIndex = eIdx;
+                                    dOp.X = (va.X + vb.X) * 0.5;
+                                    dOp.Y = (va.Y + vb.Y) * 0.5;
                                 }
                             }
                         }
 
-                        // Resolve units (default Meters on empty drawings)
-                        int nonAiCount = 0;
-                        foreach (ObjectId oid in ms)
+                        if (args.ContainsKey("has_window") && !GetBool(args, "has_window", true))
                         {
-                            Entity oe = tr.GetObject(oid, OpenMode.ForRead) as Entity;
-                            if (oe == null || oe.IsErased || IsAiAnnotationLayer(oe.Layer)) continue;
-                            nonAiCount++;
+                            for (int oi = state.Openings.Count - 1; oi >= 0; oi--)
+                                if (state.Openings[oi].Kind == "window" && state.Openings[oi].RoomId == rm.RoomId) state.Openings.RemoveAt(oi);
                         }
-                        double unitsPerM = 1.0;
-                        if (nonAiCount == 0)
+                        else if (args.ContainsKey("window_width_m") || args.ContainsKey("window_side") || args.ContainsKey("window_thickness_m"))
                         {
-                            try { db.Insunits = UnitsValue.Meters; } catch (System.Exception ex) { CadDiagnosticLog.Warn("DynamicRoom.SetInsunits", ex); }
-                            unitsPerM = 1.0;
+                            DynOpeningRecord wOp = null;
+                            for (int oi = 0; oi < state.Openings.Count; oi++)
+                                if (state.Openings[oi].Kind == "window" && state.Openings[oi].RoomId == rm.RoomId) { wOp = state.Openings[oi]; break; }
+                            if (wOp != null)
+                            {
+                                double? ww = GetNullableDouble(args, "window_width_m");
+                                if (ww.HasValue) wOp.WidthM = Math.Max(0.45, Math.Min(4.50, ww.Value));
+                                double? wt = GetNullableDouble(args, "window_thickness_m");
+                                if (wt.HasValue) { wOp.WallThicknessM = Math.Max(0.06, Math.Min(0.60, wt.Value)); wOp.CustomThickness = true; }
+                                string ws = GetStr(args, "window_side");
+                                if (!string.IsNullOrWhiteSpace(ws))
+                                {
+                                    int eIdx = ResolveRoomEdgeIndex(rm, ws, -1);
+                                    DynVertex2d va = rm.Vertices[eIdx], vb = rm.Vertices[(eIdx + 1) % rm.Vertices.Count];
+                                    wOp.SegmentIndex = eIdx;
+                                    wOp.X = (va.X + vb.X) * 0.5;
+                                    wOp.Y = (va.Y + vb.Y) * 0.5;
+                                }
+                            }
                         }
-                        else
+
+                        List<ObjectId> updCreated = new List<ObjectId>();
+                        List<ObjectId> updErased = new List<ObjectId>();
+                        RebuildFusedDynamicArchitecture(doc, state, updCreated, updErased, false);
+#if !PANEL_MFG_STANDALONE
+                        DynamicArchCommands.EnsureDynamicArchReactor(doc);
+                        DynamicArchCommands.EnsureMultiFunctionalGripsEnabled();
+#endif
+                        double ux0, uy0, ux1, uy1;
+                        ComputeRoomBoundsM(rm, out ux0, out uy0, out ux1, out uy1);
+                        return Ok(new Dictionary<string, object>
                         {
-                            Dictionary<string, bool> lh = BuildLayerHiddenMap(db, tr);
-                            bool scInf;
-                            string scWarn;
-                            unitsPerM = ResolveLightingUnitsPerMeter(db, ms, tr, lh, out scInf, out scWarn);
-                            if (unitsPerM <= 1e-9) unitsPerM = 1.0;
-                        }
-
-                        DynamicRoomParams p = new DynamicRoomParams();
-                        p.UnitsPerM = unitsPerM;
-                        ApplyDynamicRoomArgs(p, args);
-                        p.ClampValid();
-
-                        // Create unique dedicated BlockTableRecord for this dynamic room
-                        int idx = 1;
-                        while (bt.Has("_AI_DYN_ROOM_" + idx.ToString(CultureInfo.InvariantCulture))) idx++;
-                        blockName = "_AI_DYN_ROOM_" + idx.ToString(CultureInfo.InvariantCulture);
-                        p.Id = "DYN_RM_" + idx.ToString(CultureInfo.InvariantCulture);
-
-                        bt.UpgradeOpen();
-                        BlockTableRecord roomBtr = new BlockTableRecord();
-                        roomBtr.Name = blockName;
-                        ObjectId btrId = bt.Add(roomBtr);
-                        tr.AddNewlyCreatedDBObject(roomBtr, true);
-
-                        DynamicRoomEngine.RebuildDynamicRoomBlockContents(db, tr, roomBtr, p);
-
-                        double[] originArr = GetDoubleArray(args, "origin_m");
-                        double ox = (originArr != null && originArr.Length >= 2) ? originArr[0] : 0.0;
-                        double oy = (originArr != null && originArr.Length >= 2) ? originArr[1] : 0.0;
-
-                        string lWalls = EnsureLayerSafe(db, tr, "A-WALLS", 7, "Continuous");
-                        BlockReference bref = new BlockReference(new Point3d(ox * unitsPerM, oy * unitsPerM, 0.0), btrId);
-                        bref.Layer = lWalls;
-                        bref.ColorIndex = 256;
-                        ms.AppendEntity(bref);
-                        tr.AddNewlyCreatedDBObject(bref, true);
-                        DynamicRoomEngine.WriteParamsXData(db, tr, bref, p);
-                        createdIds.Add(bref.ObjectId);
-
-                        resultRef = bref;
-                        finalParams = p;
-                        handleStr = bref.Handle.ToString();
-                        try { roomExt = bref.GeometricExtents; } catch (System.Exception ex) { CadDiagnosticLog.Warn("DynamicRoom.ExtentsNew", ex); }
+                            { "handle", !string.IsNullOrEmpty(rm.ControlPolyHandle) ? rm.ControlPolyHandle : rm.RefPolyHandle },
+                            { "room_id", rm.RoomId },
+                            { "name", rm.Name },
+                            { "width_m", Math.Round(ux1 - ux0, 2) },
+                            { "depth_m", Math.Round(uy1 - uy0, 2) },
+                            { "wall_thickness_m", Math.Round(rm.WallThicknessM, 2) },
+                            { "clear_area_m2", Math.Round(rm.AreaSqm, 2) },
+                            { "engine", "dynamic_architecture" },
+                            { "door_is_block", true },
+                            { "window_is_block", true }
+                        });
                     }
-
-                    db.UpdateExt(true);
-                    tr.Commit();
                 }
-
-                if (createdIds.Count > 0 || erasedIds.Count > 0)
-                {
-                    CadUndoEntry undo = new CadUndoEntry();
-                    undo.ToolName = "create_dynamic_room";
-                    undo.Summary = "Dynamic Room Block (" + finalParams.Name + " " + finalParams.WidthM.ToString("0.00", CultureInfo.InvariantCulture) + "x" + finalParams.DepthM.ToString("0.00", CultureInfo.InvariantCulture) + "m)";
-                    undo.CreatedIds.AddRange(createdIds);
-                    undo.ErasedIds.AddRange(erasedIds);
-                    PushUndoEntry(doc, undo);
-                }
-
-                if (zoom && roomExt.HasValue && IsFiniteBounds(roomExt.Value))
-                    ZoomToExtents3d(doc, roomExt.Value, 1.35);
-                else
-                    doc.Editor.Regen();
-
-                // Ensure AutoCAD grips & pickfirst are active and pre-select the dynamic room so all 10 arrows appear immediately!
-                try
-                {
-                    Autodesk.AutoCAD.ApplicationServices.Application.SetSystemVariable("GRIPS", 2);
-                    Autodesk.AutoCAD.ApplicationServices.Application.SetSystemVariable("PICKFIRST", 1);
-                    if (resultRef != null && !resultRef.ObjectId.IsNull)
-                        doc.Editor.SetImpliedSelection(new ObjectId[] { resultRef.ObjectId });
-                }
-                catch (System.Exception ex) { CadDiagnosticLog.Warn("DynamicRoom.SelectGrips", ex); }
-                doc.Editor.UpdateScreen();
             }
 
-            Dictionary<string, object> payload = BuildDynamicRoomPayload(resultRef, finalParams);
-            payload["block_name"] = blockName;
-            payload["handle"] = handleStr;
-            payload["door_is_block"] = finalParams.HasDoor;
-            payload["window_is_block"] = finalParams.HasWindow;
-            payload["interactive_grips"] = new string[]
+            // Default create path -> delegate cleanly to full multi-wall DynArch engine
+            Dictionary<string, object> createArgs = new Dictionary<string, object>(args ?? new Dictionary<string, object>(), StringComparer.OrdinalIgnoreCase);
+            createArgs["action"] = "add_room";
+            if (!createArgs.ContainsKey("width_m")) createArgs["width_m"] = 5.0;
+            if (!createArgs.ContainsKey("depth_m")) createArgs["depth_m"] = 4.0;
+            if (!createArgs.ContainsKey("wall_thickness_m")) createArgs["wall_thickness_m"] = 0.20;
+            if (!createArgs.ContainsKey("has_door")) createArgs["has_door"] = true;
+            if (!createArgs.ContainsKey("door_side")) createArgs["door_side"] = "south";
+            if (!createArgs.ContainsKey("door_width_m")) createArgs["door_width_m"] = 1.00;
+            if (!createArgs.ContainsKey("has_window")) createArgs["has_window"] = true;
+            if (!createArgs.ContainsKey("window_side")) createArgs["window_side"] = "north";
+            if (!createArgs.ContainsKey("window_width_m")) createArgs["window_width_m"] = 1.50;
+            if (!createArgs.ContainsKey("draw_dimensions")) createArgs["draw_dimensions"] = true;
+            createArgs["select_room"] = true;
+            createArgs["zoom"] = zoom;
+
+            Dictionary<string, object> archRes = ExecuteDynamicArchitecture(doc, createArgs);
+            if (!GetBoolValSafe(archRes, "ok")) return archRes;
+
+            List<object> createdRooms = AsList(archRes.ContainsKey("rooms") ? archRes["rooms"] : null);
+            Dictionary<string, object> lastRoom = createdRooms.Count > 0 ? AsDict(createdRooms[createdRooms.Count - 1]) : null;
+            string roomHandle = lastRoom != null ? (GetStr(lastRoom, "control_handle") ?? GetStr(lastRoom, "ref_handle") ?? "") : "";
+            string roomId = lastRoom != null ? (GetStr(lastRoom, "room_id") ?? "R1") : "R1";
+
+            Dictionary<string, object> resp = new Dictionary<string, object>(archRes)
             {
-                "Move Room (base square)",
-                "Stretch Width East (cyan arrow)",
-                "Stretch Depth North (cyan arrow)",
-                "Wall Thickness (west diamond)",
-                "Reshape L-Shape Corner (gold diamond at NE inner corner)",
-                "Slide Door Position across any wall (green double-arrow)",
-                "Stretch Door Width (cyan arrow)",
-                "Click to Flip Door Swing (green flip arrow)",
-                "Slide Window Position across any wall (cyan double-arrow)",
-                "Stretch Window Width (cyan arrow)"
+                { "handle", roomHandle },
+                { "room_id", roomId },
+                { "block_name", "DynArch:" + roomId },
+                { "name", GetStr(createArgs, "name") ?? "غرفة" },
+                { "width_m", Math.Round(GetDouble(createArgs, "width_m", 5.0), 2) },
+                { "depth_m", Math.Round(GetDouble(createArgs, "depth_m", 4.0), 2) },
+                { "wall_thickness_m", Math.Round(GetDouble(createArgs, "wall_thickness_m", 0.20), 2) },
+                { "clear_area_m2", lastRoom != null ? Math.Round(GetDouble(lastRoom, "area_sqm", 20.0), 2) : 20.0 },
+                { "has_door", GetBool(createArgs, "has_door", true) },
+                { "has_window", GetBool(createArgs, "has_window", true) },
+                { "door_is_block", GetBool(createArgs, "has_door", true) },
+                { "window_is_block", GetBool(createArgs, "has_window", true) },
+                { "engine", "dynamic_architecture" },
+                { "interactive_grips", new string[]
+                {
+                    "Wall Midpoint Cyan Arrows (◀ ▶ / ▲ ▼): Stretch ANY wall in X/Y with live 60fps preview & dimensions",
+                    "All 4 Wall Corner Grips: Drag any corner OR right-click for L-Shape (AIENGDYNSPLIT), U-Notch (AIENGDYNNOTCH), Add/Delete Point",
+                    "Wall Right-Click Menu: Wall Thickness (AIENGDYNTHICK), Multiple U-Notches, Curved Wall Arc (AIENGDYNCURVE), Add Door / Add Extra Window",
+                    "Door & Window Center Grip: Slide along ANY wall (auto-heals old wall and cuts new opening)",
+                    "Door & Window Cyan Arrows (◀ ▶): Stretch opening width OR right-click for Thickness/Depth (AIENGDYNOPTHICK), Flip Swing, Delete"
+                } }
             };
-            return Ok(payload);
+            return Ok(resp);
         }
 
-        private static void ApplyDynamicRoomArgs(DynamicRoomParams p, Dictionary<string, object> args)
+        private static bool GetBoolValSafe(Dictionary<string, object> d, string k)
         {
-            if (args == null) return;
-            string nm = GetStr(args, "name");
-            if (!string.IsNullOrWhiteSpace(nm)) p.Name = nm.Trim();
-            string cat = GetStr(args, "category");
-            if (!string.IsNullOrWhiteSpace(cat)) p.Category = cat.Trim();
-
-            double? w = GetNullableDouble(args, "width_m");
-            if (w.HasValue) p.WidthM = w.Value;
-            double? d = GetNullableDouble(args, "depth_m");
-            if (d.HasValue) p.DepthM = d.Value;
-            double? t = GetNullableDouble(args, "wall_thickness_m");
-            if (t.HasValue) p.WallThicknessM = t.Value;
-
-            string shape = (GetStr(args, "shape") ?? "").Trim().ToLowerInvariant();
-            double? nw = GetNullableDouble(args, "notch_width_m");
-            double? nd = GetNullableDouble(args, "notch_depth_m");
-            if (shape == "rectangle" || shape == "rect" || shape == "مستطيل")
-            {
-                p.NotchWidthM = 0.0;
-                p.NotchDepthM = 0.0;
-            }
-            else if (shape == "l_shape" || shape == "l" || shape == "حرف l" || nw.HasValue || nd.HasValue)
-            {
-                p.NotchWidthM = nw.HasValue ? nw.Value : Math.Round(p.WidthM * 0.40, 2);
-                p.NotchDepthM = nd.HasValue ? nd.Value : Math.Round(p.DepthM * 0.40, 2);
-            }
-
-            if (args.ContainsKey("has_door")) p.HasDoor = GetBool(args, "has_door", p.HasDoor);
-            string dSide = GetStr(args, "door_side");
-            if (!string.IsNullOrWhiteSpace(dSide)) p.DoorSide = DynamicRoomParams.NormalizeSide(dSide, p.DoorSide);
-            double? dw = GetNullableDouble(args, "door_width_m");
-            if (dw.HasValue) p.DoorWidthM = dw.Value;
-            double? dOff = GetNullableDouble(args, "door_offset_m");
-            if (dOff.HasValue) p.DoorOffsetM = dOff.Value;
-            if (args.ContainsKey("door_hinge_end")) p.DoorHingeEnd = GetBool(args, "door_hinge_end", p.DoorHingeEnd);
-            if (args.ContainsKey("door_swing_out")) p.DoorSwingOut = GetBool(args, "door_swing_out", p.DoorSwingOut);
-
-            if (args.ContainsKey("has_window")) p.HasWindow = GetBool(args, "has_window", p.HasWindow);
-            string wSide = GetStr(args, "window_side");
-            if (!string.IsNullOrWhiteSpace(wSide)) p.WindowSide = DynamicRoomParams.NormalizeSide(wSide, p.WindowSide);
-            double? ww = GetNullableDouble(args, "window_width_m");
-            if (ww.HasValue) p.WindowWidthM = ww.Value;
-            double? wOff = GetNullableDouble(args, "window_offset_m");
-            if (wOff.HasValue) p.WindowOffsetM = wOff.Value;
-
-            if (args.ContainsKey("draw_dimensions")) p.DrawDimensions = GetBool(args, "draw_dimensions", p.DrawDimensions);
-            int? dc = GetNullableInt(args, "dim_color");
-            if (dc.HasValue && dc.Value >= 1 && dc.Value <= 255) p.DimColorIndex = (short)dc.Value;
-        }
-
-        private static Dictionary<string, object> BuildDynamicRoomPayload(BlockReference br, DynamicRoomParams p)
-        {
-            return new Dictionary<string, object>
-            {
-                { "handle", br != null ? br.Handle.ToString() : "" },
-                { "name", p.Name },
-                { "shape", p.IsLShape ? "l_shape" : "rectangle" },
-                { "width_m", Math.Round(p.WidthM, 2) },
-                { "depth_m", Math.Round(p.DepthM, 2) },
-                { "outer_width_m", Math.Round(p.OuterWidthM, 2) },
-                { "outer_depth_m", Math.Round(p.OuterDepthM, 2) },
-                { "wall_thickness_m", Math.Round(p.WallThicknessM, 2) },
-                { "clear_area_m2", Math.Round(p.ClearAreaM2, 2) },
-                { "notch_width_m", Math.Round(p.NotchWidthM, 2) },
-                { "notch_depth_m", Math.Round(p.NotchDepthM, 2) },
-                { "has_door", p.HasDoor },
-                { "door_side", p.DoorSide },
-                { "door_width_m", Math.Round(p.DoorWidthM, 2) },
-                { "door_offset_m", Math.Round(p.DoorOffsetM, 2) },
-                { "has_window", p.HasWindow },
-                { "window_side", p.WindowSide },
-                { "window_width_m", Math.Round(p.WindowWidthM, 2) },
-                { "window_offset_m", Math.Round(p.GetResolvedWindowOffset(), 2) },
-                { "dim_color", (int)p.DimColorIndex }
-            };
+            if (d == null || !d.ContainsKey(k) || d[k] == null) return false;
+            if (d[k] is bool) return (bool)d[k];
+            bool b;
+            return bool.TryParse(Convert.ToString(d[k], CultureInfo.InvariantCulture), out b) && b;
         }
     }
 
@@ -1626,7 +1580,6 @@ namespace AIEngineer.AutoCAD
         {
             Document doc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
-            DynamicRoomGripOverrule.Register();
             Editor ed = doc.Editor;
             PromptPointOptions ppo = new PromptPointOptions("\nاختر نقطة إدراج الغرفة الديناميكية (أو Enter لنقطة 0,0): ");
             ppo.AllowNone = true;
@@ -1639,19 +1592,18 @@ namespace AIEngineer.AutoCAD
             {
                 { "action", "create" },
                 { "name", "غرفة" },
-                { "width_m", 5.0 },
+                { "width_m", 6.0 },
                 { "depth_m", 4.0 },
                 { "wall_thickness_m", 0.20 },
                 { "door_side", "south" },
                 { "door_width_m", 1.00 },
                 { "window_side", "north" },
                 { "window_width_m", 1.50 },
-                { "dim_color", 9 },
                 { "origin_m", new double[] { ox, oy } },
                 { "zoom", true }
             };
-            Dictionary<string, object> res = CadToolExecutor.CreateOrUpdateDynamicRoom(doc, args);
-            ed.WriteMessage("\n[AI-Engineer] تم إدراج غرفة ديناميكية ببلوك باب وبلوك شباك وأسهم سحب تفاعلية. اضغط على الغرفة لإظهار أسهم التحكم.\n");
+            CadToolExecutor.CreateOrUpdateDynamicRoom(doc, args);
+            ed.WriteMessage("\n[AI-Engineer] تم إدراج غرفة ديناميكية كاملة بالأسهم الزرقاء على كل الحوائط والزوايا والباب والشباك (كليك يمين أو AIENGDYNARCH لـ L / U / كيرف / سماكة / شبابيك إضافية).\n");
         }
     }
 }

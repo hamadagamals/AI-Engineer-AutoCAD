@@ -2882,9 +2882,10 @@ namespace AIEngineer.AutoCAD
                 "6w. LIVE ARCHITECTURAL FINISHES BOQ, GYPSUM ZONES, MANPOWER & FLEXIBLE CUSTOM RULES (`project_boq_and_manpower` + AutoCAD commands `AIENGARCHBOQ` / `AIENGMANPOWER`):\n" +
                 "   - Use `project_boq_and_manpower` whenever the engineer asks for Architectural Finishes BOQ (`arch_boq`: net masonry deducting shared walls & openings, net internal wall plaster/paint deducting doors & windows, bathroom/kitchen ceramic walls, floor marble/porcelain/ceramic/HDF, net skirting minus doors, plain ceilings, Gypsum Board & cove lighting), custom Gypsum Board zones (`add_gypsum_zone`, `remove_gypsum_zone`), room finish presets (`set_room_finish`), full unified Electrical + Architectural + Manpower schedules (`full_boq_and_manpower`, `manpower_schedule` computing exact **Skilled Worker / Helper / Engineer man-hours & crew sizing**), or multi-sheet Excel (`export_excel`).\n" +
                 "   - **Flexible AI Norms & Custom Formulas (`project_database.json`):** Whenever the engineer asks for a NEW item/calculation or wants to change a site productivity rate (e.g. 'عدّل معدل سحب السلك إلى 200 م/يوم' or 'أضف بند عزل حمامات = wet_rooms_floor_m2 * 1.15 واحسب العمالة'), NEVER say C# recompilation is required — IMMEDIATELY call `set_productivity_norm` or `set_custom_rule` (safe formulas over live metrics like `total_floor_m2`, `total_net_walls_m2`, `total_gypsum_m2`, `wet_rooms_floor_m2`, `conduit_total_m`, `wire_total_m`, `fixtures_total_ea`, etc.) so it persists in `project_database.json` and appears in AutoCAD & Excel instantly!\n" +
-                "6x. INTERACTIVE DYNAMIC ROOM BLOCK WITH LIVE ARROW GRIPS (`create_dynamic_room` + AutoCAD command `AIENGROOM`):\n" +
-                "   - Whenever the engineer asks for a **single dynamic room / parametric editable room block** ('غرفة ديناميك', 'غرفة داينمك', 'بلوك دينمك', 'أسهم تحريك', 'تغيير مقاس الغرفة وشكلها وسمك الجدار ومكان واتساع الباب والشباك'), ALWAYS call **`create_dynamic_room`** (with `replace_existing: true` if replacing a previous single room)!\n" +
-                "   - `create_dynamic_room` inserts a REAL interactive Dynamic Room Block (`_AI_DYN_ROOM_*`) containing nested **real AutoCAD Door Block (`_AI_DOOR_*`)** and **real AutoCAD Window Block (`_AI_WINDOW_*`)**, subtle light-gray dimensions (`A-DIM` Color 9), clean double-line walls, AND **10 live interactive AutoCAD Grip Arrows (`GripOverrule`)**: click the room to drag Width, Depth, Wall Thickness, L-Shape Corner reshape, Door Position (slides across ALL 4 walls!), Door Width, Door Swing Flip (1-click!), Window Position (slides across ALL 4 walls!), and Window Width — OR update it via `create_dynamic_room(action: 'update', ...)`!\n" +
+                "6x. INTERACTIVE DYNAMIC ROOMS & ARCHITECTURAL BLOCKS (`create_dynamic_room` / `dynamic_architecture` + AutoCAD commands `AIENGROOM` / `AIENGDYNARCH`):\n" +
+                "   - BOTH `create_dynamic_room` and `dynamic_architecture` operate on the **unified interactive Dynamic Architecture Engine** (cyan push/pull directional arrows on ALL 4 walls + all 4 corners + movable/resizable Door & Window blocks with cyan width arrows & thickness control + auto light-gray dimensions)!\n" +
+                "   - For a single new room request ('غرفة 4 في 6 dynamic بباب وشباك'), call `create_dynamic_room(width_m: 6, depth_m: 4, has_door: true, has_window: true)` — then ANY follow-up change (making L-shape at ANY corner via `split_wall` or corner drag, adding ONE OR MORE U-notches anywhere via `add_notch_u`, curving any wall via `set_edge_curve`, changing wall thickness via `set_wall_thickness`, adding a 2nd/3rd window via `add_window`, deleting a window/door via `modify_opening_at(delete: true)`, changing door/window width or thickness via `modify_door`/`modify_window`) works directly on that exact room via `dynamic_architecture`!\n" +
+                "   - Tell the engineer clearly that ALL 4 walls and the door/window show live cyan arrows immediately when selected, and right-clicking (or hovering) ANY wall/corner/opening grip (or running `AIENGDYNARCH`) opens 1-click tools for L-shape in any corner, multiple U-notches anywhere, curves, wall thickness, door/window width & thickness, and adding extra windows!\n" +
                 "7. SAFE COPYING OUTSIDE LARGE DRAWINGS & FRAMING: Whenever asked to copy elements outside the drawing ('نسخة خارج المخطط') or put ONE frame/box around them ('مربع واحد'), use `copy_entities` with `entity_type: \"BlockReference\"` (or handles/filters), `auto_offset_outside: \"right\"`, `draw_frame: true` + concise `frame_label` if they want one bounding box around all copies, and `select_copied: true` / `zoom: true`.\n" +
                 "8. GEOMETRY PRECISION & SELF-VERIFICATION: When placing shapes side-by-side at a clear distance, inspect the exact `bounds` returned by `draw_entities` and call `measure_and_compare` (mode='distance'); if ANY coordinate or gap differs from what the engineer requested, IMMEDIATELY correct it using `modify_entities` BEFORE giving your final answer!\n" +
                 "9. STRICT TRUTH & NO HALLUCINATION: NEVER invent wattage/VA ratings or panel loads or claim you extracted/invented specs, coordinates/schedules/BOQ, built MV/LV SLD/feeder calculations, calculated/distributed lighting, exported `.stf`/Excel/PDF files, cleaned/purged/compared drawings, added arrows/tables/clouds, deleted, aligned, arrayed, separated, selected, renamed, converted into a block, or drew anything unless the corresponding tool (`build_distribution_network_and_sld`, `guided_circuit_inventory`, `lighting_design_engine`, `export_dialux_stf`, `extract_load_schedule`, `quantity_takeoff`, `manage_attributes`, `text_tools`, `advanced_geometry_ops`, `drawing_qa_cleanup`, `layout_and_plot_tools`, `manage_block_library`, `export_to_excel`, `import_excel_table`, `annotate_block_coordinates`, `draw_block_legend`, `draw_entities`, `delete_entities`, `copy_entities`, `modify_entities`, `create_block`, `convert_matching_shapes_to_block`, `select_entities`, `zoom_view`) ACTUALLY ran and returned `ok: true` in this turn! NEVER copy or write bracketed logs like `[Executed tools in AutoCAD: ...]` in your reply!\n" +
@@ -4490,32 +4491,34 @@ namespace AIEngineer.AutoCAD
                 })));
 
             tools.Add(Tool("create_dynamic_room",
-                "Creates or updates a REAL interactive Dynamic Room Block (_AI_DYN_ROOM_*) inside AutoCAD with live cyan/green/gold draggable arrow grips (GripOverrule), real nested Door Block (_AI_DOOR_*) and Window Block (_AI_WINDOW_*), subtle light-gray dimensions (Color 9), adjustable wall thickness, rectangle or L-shape geometry, and live mouse grip dragging for Width, Depth, Wall Thickness, L-Shape corner, Door position/width/swing-flip across all 4 walls, and Window position/width across all 4 walls.",
+                "Creates or updates a full interactive Dynamic Room using the unified Dynamic Architecture Engine inside AutoCAD: all 4 walls and corners have live cyan push/pull directional arrows and corner grips (L-shape in ANY corner, multiple U-notches anywhere, curved walls, per-wall or room thickness), real interactive Door & Window blocks with slide grips, cyan width arrows, thickness/depth control (AIENGDYNOPTHICK), adding extra windows/doors, and live auto-updating dimensions.",
                 ObjSchema(new Dictionary<string, object>
                 {
                     { "action", Prop("string", "'create' (default), 'update' (edits existing dynamic room in-place), or 'inspect' (lists dynamic rooms).") },
-                    { "handle", Prop("string", "Optional handle of an existing dynamic room block to update.") },
+                    { "handle", Prop("string", "Optional handle of an existing dynamic room to update.") },
                     { "name", Prop("string", "Room label text (default 'غرفة').") },
                     { "width_m", Prop("number", "Clear interior room width in meters (default 5.0).") },
                     { "depth_m", Prop("number", "Clear interior room depth in meters (default 4.0).") },
-                    { "wall_thickness_m", Prop("number", "Wall thickness in meters, 0.10..0.45 (default 0.20).") },
+                    { "wall_thickness_m", Prop("number", "Wall thickness in meters, 0.08..0.60 (default 0.20).") },
                     { "shape", Prop("string", "'rectangle' (default) or 'l_shape'.") },
-                    { "notch_width_m", Prop("number", "Optional NE corner cutout width in meters for L-shape.") },
-                    { "notch_depth_m", Prop("number", "Optional NE corner cutout depth in meters for L-shape.") },
-                    { "has_door", Prop("boolean", "Include nested Door Block (default true).") },
+                    { "notch_corner", Prop("string", "Corner for initial L-shape cutout: 'ne' (default), 'nw', 'se', or 'sw'.") },
+                    { "notch_width_m", Prop("number", "Optional corner cutout width in meters for L-shape.") },
+                    { "notch_depth_m", Prop("number", "Optional corner cutout depth in meters for L-shape.") },
+                    { "has_door", Prop("boolean", "Include interactive Door Block (default true).") },
                     { "door_side", Prop("string", "Door wall side: 'south' (default), 'north', 'east', or 'west'.") },
                     { "door_width_m", Prop("number", "Door opening width in meters (default 1.00).") },
-                    { "door_offset_m", Prop("number", "Clear distance from wall inner start to door opening in meters (default 0.45).") },
+                    { "door_thickness_m", Prop("number", "Optional door frame/jamb thickness/depth in meters.") },
+                    { "door_offset_m", Prop("number", "Clear distance from wall inner start to door opening in meters.") },
                     { "door_hinge_end", Prop("boolean", "Hinge at far end of opening instead of start (default false).") },
                     { "door_swing_out", Prop("boolean", "Door swings outward instead of inward (default false).") },
-                    { "has_window", Prop("boolean", "Include nested Window Block (default true).") },
+                    { "has_window", Prop("boolean", "Include interactive Window Block (default true).") },
                     { "window_side", Prop("string", "Window wall side: 'north' (default), 'south', 'east', or 'west'.") },
                     { "window_width_m", Prop("number", "Window opening width in meters (default 1.50).") },
+                    { "window_thickness_m", Prop("number", "Optional window frame thickness/depth in meters.") },
                     { "window_offset_m", Prop("number", "Optional clear distance from wall inner start (-1 = centered).") },
-                    { "draw_dimensions", Prop("boolean", "Draw subtle light-gray outer dimensions (default true).") },
-                    { "dim_color", Prop("integer", "ACI dimension color index (default 9 = subtle light gray).") },
+                    { "draw_dimensions", Prop("boolean", "Draw auto-updating subtle dimensions (default true).") },
                     { "origin_m", ArrProp("number", "Optional [x, y] insertion origin in meters (default [0, 0]).") },
-                    { "replace_existing", Prop("boolean", "Replace previous single room / architectural layers before creating (default false).") },
+                    { "replace_existing", Prop("boolean", "Replace previous dynamic rooms before creating (default false).") },
                     { "zoom", Prop("boolean", "Zoom onto the dynamic room (default true).") }
                 })));
 

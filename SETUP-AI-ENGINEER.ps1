@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     AI-Engineer Commercial Setup and In-App Host Integration Wizard (AutoCAD & Revit).
 .DESCRIPTION
@@ -242,6 +242,7 @@ function Write-AutoCADBundlePackage(
         <Command Global="AIENGDYNDELPT" Local="AIENGDYNDELPT" />
         <Command Global="AIENGDYNTHICK" Local="AIENGDYNTHICK" />
         <Command Global="AIENGDYNOPWIDTH" Local="AIENGDYNOPWIDTH" />
+        <Command Global="AIENGDYNOPTHICK" Local="AIENGDYNOPTHICK" />
         <Command Global="AIENGDYNFLIPOP" Local="AIENGDYNFLIPOP" />
         <Command Global="AIENGDYNDELOP" Local="AIENGDYNDELOP" />
         <Command Global="AIENGDYNCURVE" Local="AIENGDYNCURVE" />
@@ -302,6 +303,7 @@ function Write-AutoCADBundlePackage(
         <Command Global="AIENGDYNDELPT" Local="AIENGDYNDELPT" />
         <Command Global="AIENGDYNTHICK" Local="AIENGDYNTHICK" />
         <Command Global="AIENGDYNOPWIDTH" Local="AIENGDYNOPWIDTH" />
+        <Command Global="AIENGDYNOPTHICK" Local="AIENGDYNOPTHICK" />
         <Command Global="AIENGDYNFLIPOP" Local="AIENGDYNFLIPOP" />
         <Command Global="AIENGDYNDELOP" Local="AIENGDYNDELOP" />
         <Command Global="AIENGDYNCURVE" Local="AIENGDYNCURVE" />
