@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     AI-Engineer Commercial Setup and In-App Host Integration Wizard (AutoCAD & Revit).
 .DESCRIPTION
@@ -221,6 +221,7 @@ function Write-AutoCADBundlePackage(
         <Command Global="AIENGPANELMFG" Local="AIENGPANELMFG" />
         <Command Global="AIENGINVENTORY" Local="AIENGINVENTORY" />
         <Command Global="AIENGDIALUX" Local="AIENGDIALUX" />
+        <Command Global="AIENGROOM" Local="AIENGROOM" />
         <Command Global="AIENGSHOP" Local="AIENGSHOP" />
         <Command Global="ESHOP" Local="ESHOP" />
         <Command Global="AIENGSHOPBOX" Local="AIENGSHOPBOX" />
@@ -280,6 +281,7 @@ function Write-AutoCADBundlePackage(
         <Command Global="AIENGPANELMFG" Local="AIENGPANELMFG" />
         <Command Global="AIENGINVENTORY" Local="AIENGINVENTORY" />
         <Command Global="AIENGDIALUX" Local="AIENGDIALUX" />
+        <Command Global="AIENGROOM" Local="AIENGROOM" />
         <Command Global="AIENGSHOP" Local="AIENGSHOP" />
         <Command Global="ESHOP" Local="ESHOP" />
         <Command Global="AIENGSHOPBOX" Local="AIENGSHOPBOX" />

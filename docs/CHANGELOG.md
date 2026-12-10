@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-10 - Phase 8.3 (Merged): Interactive Dynamic Room Block (`create_dynamic_room` / `AIENGROOM`), Real Door & Window Blocks & Light-Gray Architectural Dimensions
+
+- **Interactive Dynamic Room Block & Live GripOverrule (`integrations/autocad_context_plugin/CadDynamicRoomEngine.cs`, `ContextCommands.cs`, `CadToolExecutor.cs`, `DirectCadAgent.cs`, `build.ps1`, `SETUP-AI-ENGINEER.ps1`):**
+  - Added Tool **`create_dynamic_room`** and AutoCAD command **`AIENGROOM`** to generate unified parametric room blocks (`_AI_DYN_ROOM_*`) storing compact `AIENG_DYN_ROOM` XData with real nested Door (`_AI_DOOR_*`) and Window (`_AI_WINDOW_*`) `BlockReference`s, clean cut double-line walls (Rectangle and L-Shape), and subtle light-gray dimensions (`A-DIM`, ACI Color `9`).
+  - Implemented `DynamicRoomGripOverrule` (`addLast: false`, `SetXDataFilter("AIENG_DYN_ROOM")`, GC-retained `DynamicRoomGripData` with `IsPerViewport = true`, `WorldDraw => false`, `OnGripStatusChanged` cleanup, and full `GripDataCollection` + `Point3dCollection` parity) exposing 10 live interactive grips: Base Move, East Width Stretch, North Depth Stretch, Wall Thickness, NE L-Shape Corner Reshape, Door Position Slide across all 4 walls, Door Width Stretch, 1-Click Door Swing Flip (`TriggerGrip`), Window Position Slide across all 4 walls, and Window Width Stretch.
+- **Architectural Door/Window Blocks & Subtle Dimensions (`integrations/autocad_context_plugin/CadArchitecturalLayoutTools.cs`):**
+  - Upgraded `DrawArchitecturalDoorsAndWindows` to insert real canonical AutoCAD `BlockReference`s (`EnsureArchDoorBlockDef` with 4cm leaf + true circular 90° arc and positive unit scale; `EnsureArchWindowBlockDef` with frame & double glazing) instead of loose lines/arcs.
+  - Softened `A-DIM` layer and dimension styles from bright magenta (ACI `6`) to subtle light gray (ACI `9`) with refined text/arrow sizes and eliminated duplicate per-segment exterior dimensions on straight full-span walls.
+
 ## 2026-12-02 - Phase 12: Route Crossings, Parallel Conduit Banks, Tray T/Cross/Reducer/Vertical Drops & Support Hardware BOQ
 
 - **Route Crossing / Intersection Handling (`CadShopDrawingAdvancedOps.cs`, `CadElectricalShopDrawingEngine.cs`, `CadElectricalShopDrawingUI.cs`):**

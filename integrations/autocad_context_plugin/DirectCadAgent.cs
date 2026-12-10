@@ -1267,6 +1267,7 @@ namespace AIEngineer.AutoCAD
                    n == "lighting_design_engine" ||
                    n == "rebalance_lighting_from_dialux" ||
                    n == "design_architectural_floorplan" ||
+                   n == "create_dynamic_room" ||
                    n == "extract_sketch_from_cad" ||
                    n == "dynamic_architecture" ||
                    n == "design_electrical_floorplan" ||
@@ -2875,12 +2876,15 @@ namespace AIEngineer.AutoCAD
                 "6u. INTERACTIVE ELECTRICAL SHOP-DRAWING ROUTING & 2-PASS CONDUIT/WIRE BOQ (`electrical_shop_drawing` + AutoCAD commands `AIENGSHOP` / `AIENGSHOPWIRE` / `AIENGSHOPDEV` / `AIENGSHOPBANK` / `AIENGTRAYFIT` / `AIENGSHOPBOX` / `AIENGSHOPBOQ`):\n" +
                 "   - Use `electrical_shop_drawing` to discover panels/circuits, route curved conduits (`PVC/UPVC/EMT/IMC/RGS/Flexible`) or cable trays/ladders (`route_path` supports 2-pass `conductor_mode: 'empty'` conduit-first drafting OR full wire/cable assignment, automatic elbow curves, standard `3.0m` stick cutting, couplings `جلب`, clamps, pull-box warnings, flexible luminaire whips `add_flexible_whip`), resolve conduit/tray crossings visually (`resolve_crossings` or `crossing_mode`: `active_cuts_existing` / `existing_cuts_active` / `jumper_arc` / `none` — keeps full BOQ lengths intact with zero deduction!), route parallel multi-conduit trunks out of panels (`route_parallel_bank` with `conduit_count`, `spacing_m`, `circuit_names`, shared trapezes) and peel/branch off into rooms (`branch_from_bank`), add Equal/Reducing Tray `T`/`Cross`/`Reducer` branches (`add_tray_branch`) or vertical drops/rises (`add_tray_vertical_drop` with `elevation_delta_m`), automatically tally support hardware (threaded rods `تيشات M8/M10`, ceiling Fischer anchors `فيشر`, C-channel Unistrut trapezes `يونسترات`, nuts/washers), assign wires later (`assign_wires_to_route` with automatic NEC/IEC Conduit Fill % check), place live devices (`place_device`), delete routes (`delete_route`), or export Excel (`update_boq` / `export_excel`).\n" +
                 "   - Remind the engineer when appropriate that **`AIENGSHOP`** opens the context-aware right-click menu (`مواسير / أسلاك / كابلات / تقاطعات`), **`AIENGSHOPWIRE`** pulls wires into drawn conduits, **`AIENGSHOPDEV`** drops sockets/switches/fixtures, **`AIENGSHOPBANK`** draws parallel conduit trunks, and **`AIENGTRAYFIT`** adds tray T/Cross/Reducer/Vertical Drops into live BOQ!\n" +
-                "6v. ON-DEMAND DYNAMIC LEGO ROOMS, SLIDING DOORS/WINDOWS & ACIS WALL FUSION (`dynamic_architecture` + AutoCAD commands `AIENGDYNARCH` / `AIENGDYNDOOR` / `AIENGDYNWIN` / `AIENGDYNBAKE`):\n" +
-                "   - Keep AutoCAD lightweight by default; activate dynamic Lego rooms ONLY when the engineer asks to convert an existing plan/sketch in-place (`convert_in_place`: 'حوّل الغرف/الرسمة لديناميك'), add/snap Lego rooms (`add_room`, `clone_or_mirror_rooms` — shared walls fuse automatically to single wall thickness via ACIS Boolean operations, never 2x thickness), break a wall into a U-notch (`add_notch_u`), curve any wall segment (`set_edge_curve`), change wall thickness (`set_wall_thickness`), add/slide/resize/flip detailed framed doors or glazed windows (`add_door`, `modify_door`, `add_window`, `modify_window`), fuse columns (`add_column`), or finalize clean static CAD (`bake_and_freeze`: 'ثبّت الرسمة') / restore original (`restore_original`).\n" +
+                "6v. ON-DEMAND DYNAMIC LEGO ROOMS, SLIDING DOORS/WINDOWS & ACIS WALL FUSION (`dynamic_architecture` + AutoCAD commands `AIENGDYNARCH` / `AIENGDYNDOOR` / `AIENGDYNWIN` / `AIENGDYNNOTCH` / `AIENGDYNBAKE`):\n" +
+                "   - Keep AutoCAD lightweight by default; activate dynamic Lego rooms ONLY when the engineer asks to convert an existing plan/sketch in-place (`convert_in_place`: 'حوّل الغرف/الرسمة لديناميك'), add/snap multi-room Lego rooms (`add_room`, `clone_or_mirror_rooms` — shared walls fuse automatically to single wall thickness via ACIS Boolean operations, never 2x thickness), break a wall into a U-notch (`add_notch_u`), curve any wall segment (`set_edge_curve`), change wall thickness (`set_wall_thickness`), add/slide/resize/flip detailed framed doors or glazed windows (`add_door`, `modify_door`, `add_window`, `modify_window`), fuse columns (`add_column`), or finalize clean static CAD (`bake_and_freeze`: 'ثبّت الرسمة') / restore original (`restore_original`).\n" +
                 "   - Tell the engineer they can freely drag grips, convert edges to Arc, `MOVE`/`COPY` Lego rooms together, or slide doors/windows along walls — AutoCAD automatically heals old wall openings, cuts new openings with jamb frames, fuses touching walls, and updates live chain dimensions + m² areas!\n" +
                 "6w. LIVE ARCHITECTURAL FINISHES BOQ, GYPSUM ZONES, MANPOWER & FLEXIBLE CUSTOM RULES (`project_boq_and_manpower` + AutoCAD commands `AIENGARCHBOQ` / `AIENGMANPOWER`):\n" +
                 "   - Use `project_boq_and_manpower` whenever the engineer asks for Architectural Finishes BOQ (`arch_boq`: net masonry deducting shared walls & openings, net internal wall plaster/paint deducting doors & windows, bathroom/kitchen ceramic walls, floor marble/porcelain/ceramic/HDF, net skirting minus doors, plain ceilings, Gypsum Board & cove lighting), custom Gypsum Board zones (`add_gypsum_zone`, `remove_gypsum_zone`), room finish presets (`set_room_finish`), full unified Electrical + Architectural + Manpower schedules (`full_boq_and_manpower`, `manpower_schedule` computing exact **Skilled Worker / Helper / Engineer man-hours & crew sizing**), or multi-sheet Excel (`export_excel`).\n" +
                 "   - **Flexible AI Norms & Custom Formulas (`project_database.json`):** Whenever the engineer asks for a NEW item/calculation or wants to change a site productivity rate (e.g. 'عدّل معدل سحب السلك إلى 200 م/يوم' or 'أضف بند عزل حمامات = wet_rooms_floor_m2 * 1.15 واحسب العمالة'), NEVER say C# recompilation is required — IMMEDIATELY call `set_productivity_norm` or `set_custom_rule` (safe formulas over live metrics like `total_floor_m2`, `total_net_walls_m2`, `total_gypsum_m2`, `wet_rooms_floor_m2`, `conduit_total_m`, `wire_total_m`, `fixtures_total_ea`, etc.) so it persists in `project_database.json` and appears in AutoCAD & Excel instantly!\n" +
+                "6x. INTERACTIVE DYNAMIC ROOM BLOCK WITH LIVE ARROW GRIPS (`create_dynamic_room` + AutoCAD command `AIENGROOM`):\n" +
+                "   - Whenever the engineer asks for a **single dynamic room / parametric editable room block** ('غرفة ديناميك', 'غرفة داينمك', 'بلوك دينمك', 'أسهم تحريك', 'تغيير مقاس الغرفة وشكلها وسمك الجدار ومكان واتساع الباب والشباك'), ALWAYS call **`create_dynamic_room`** (with `replace_existing: true` if replacing a previous single room)!\n" +
+                "   - `create_dynamic_room` inserts a REAL interactive Dynamic Room Block (`_AI_DYN_ROOM_*`) containing nested **real AutoCAD Door Block (`_AI_DOOR_*`)** and **real AutoCAD Window Block (`_AI_WINDOW_*`)**, subtle light-gray dimensions (`A-DIM` Color 9), clean double-line walls, AND **10 live interactive AutoCAD Grip Arrows (`GripOverrule`)**: click the room to drag Width, Depth, Wall Thickness, L-Shape Corner reshape, Door Position (slides across ALL 4 walls!), Door Width, Door Swing Flip (1-click!), Window Position (slides across ALL 4 walls!), and Window Width — OR update it via `create_dynamic_room(action: 'update', ...)`!\n" +
                 "7. SAFE COPYING OUTSIDE LARGE DRAWINGS & FRAMING: Whenever asked to copy elements outside the drawing ('نسخة خارج المخطط') or put ONE frame/box around them ('مربع واحد'), use `copy_entities` with `entity_type: \"BlockReference\"` (or handles/filters), `auto_offset_outside: \"right\"`, `draw_frame: true` + concise `frame_label` if they want one bounding box around all copies, and `select_copied: true` / `zoom: true`.\n" +
                 "8. GEOMETRY PRECISION & SELF-VERIFICATION: When placing shapes side-by-side at a clear distance, inspect the exact `bounds` returned by `draw_entities` and call `measure_and_compare` (mode='distance'); if ANY coordinate or gap differs from what the engineer requested, IMMEDIATELY correct it using `modify_entities` BEFORE giving your final answer!\n" +
                 "9. STRICT TRUTH & NO HALLUCINATION: NEVER invent wattage/VA ratings or panel loads or claim you extracted/invented specs, coordinates/schedules/BOQ, built MV/LV SLD/feeder calculations, calculated/distributed lighting, exported `.stf`/Excel/PDF files, cleaned/purged/compared drawings, added arrows/tables/clouds, deleted, aligned, arrayed, separated, selected, renamed, converted into a block, or drew anything unless the corresponding tool (`build_distribution_network_and_sld`, `guided_circuit_inventory`, `lighting_design_engine`, `export_dialux_stf`, `extract_load_schedule`, `quantity_takeoff`, `manage_attributes`, `text_tools`, `advanced_geometry_ops`, `drawing_qa_cleanup`, `layout_and_plot_tools`, `manage_block_library`, `export_to_excel`, `import_excel_table`, `annotate_block_coordinates`, `draw_block_legend`, `draw_entities`, `delete_entities`, `copy_entities`, `modify_entities`, `create_block`, `convert_matching_shapes_to_block`, `select_entities`, `zoom_view`) ACTUALLY ran and returned `ok: true` in this turn! NEVER copy or write bracketed logs like `[Executed tools in AutoCAD: ...]` in your reply!\n" +
@@ -3024,16 +3028,16 @@ namespace AIEngineer.AutoCAD
 
             if (ContainsAnyKeyword(low,
                 "بيت", "فيلا", "فيللا", "شقة", "معماري", "كروكي", "غرفة", "غرف", "حمام", "مطبخ", "ممر", "صالة", "حديقة", "جدار", "جدران", "حوائط", "سماكة", "سمك", "باب", "ابواب", "أبواب", "شباك", "شبابيك",
-                "ديناميك", "كيرف", "منحني", "كسرة", "مكعبات", "عمود", "اعمدة", "أعمدة", "ثبت", "ثبّت", "حول", "حوّل",
+                "ديناميك", "داينمك", "دينمك", "اسهم", "أسهم", "كيرف", "منحني", "كسرة", "مكعبات", "عمود", "اعمدة", "أعمدة", "ثبت", "ثبّت", "حول", "حوّل",
                 "محارة", "بياض", "دهانات", "رخام", "بورسلين", "سيراميك", "جيبس بورد", "جبس بورد", "جبس", "بيت نور", "كرانيش", "وزرات", "مباني", "طوب", "تشطيبات",
                 "افياش", "أفياش", "فيش", "مفاتيح", "مفتاح", "سوكيت", "توصيلات", "الكود المصري",
-                "villa", "house", "apartment", "floorplan", "floor plan", "sketch", "architectural", "bedroom", "bathroom", "kitchen", "corridor", "garden", "door", "window", "wall", "socket", "switch",
-                "dynamic", "lego", "fuse", "fusion", "notch", "curve", "bulge", "bake", "column",
+                "villa", "house", "apartment", "floorplan", "floor plan", "sketch", "architectural", "room", "bedroom", "bathroom", "kitchen", "corridor", "garden", "door", "window", "wall", "socket", "switch",
+                "dynamic", "grip", "lego", "fuse", "fusion", "notch", "curve", "bulge", "bake", "column",
                 "plaster", "marble", "porcelain", "ceramic", "gypsum", "skirting", "masonry", "finishes"))
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
-                    "design_architectural_floorplan", "extract_sketch_from_cad", "dynamic_architecture", "project_boq_and_manpower", "manage_layers", "measure_and_compare", "approve_or_rollback_preview");
+                    "create_dynamic_room", "design_architectural_floorplan", "extract_sketch_from_cad", "dynamic_architecture", "project_boq_and_manpower", "manage_layers", "measure_and_compare", "approve_or_rollback_preview");
                 if (ContainsAnyKeyword(low,
                     "كهرباء", "كهربا", "توصيلات", "افياش", "أفياش", "فيش", "مفاتيح", "مفتاح", "سوكيت", "لوحة", "متكامل",
                     "electrical", "socket", "switch", "circuit", "mep", "panel"))
@@ -4483,6 +4487,36 @@ namespace AIEngineer.AutoCAD
                     { "replace_existing", Prop("boolean", "Replace previous A-WALLS/A-ROOMS/A-DOORS-WINDOWS/A-GARDEN/A-TEXT/A-DIM entities (default true).") },
                     { "draw_dimensions", Prop("boolean", "Draw overall building dimensions on A-DIM (default true).") },
                     { "zoom", Prop("boolean", "Zoom onto completed architectural plan (default true).") }
+                })));
+
+            tools.Add(Tool("create_dynamic_room",
+                "Creates or updates a REAL interactive Dynamic Room Block (_AI_DYN_ROOM_*) inside AutoCAD with live cyan/green/gold draggable arrow grips (GripOverrule), real nested Door Block (_AI_DOOR_*) and Window Block (_AI_WINDOW_*), subtle light-gray dimensions (Color 9), adjustable wall thickness, rectangle or L-shape geometry, and live mouse grip dragging for Width, Depth, Wall Thickness, L-Shape corner, Door position/width/swing-flip across all 4 walls, and Window position/width across all 4 walls.",
+                ObjSchema(new Dictionary<string, object>
+                {
+                    { "action", Prop("string", "'create' (default), 'update' (edits existing dynamic room in-place), or 'inspect' (lists dynamic rooms).") },
+                    { "handle", Prop("string", "Optional handle of an existing dynamic room block to update.") },
+                    { "name", Prop("string", "Room label text (default 'غرفة').") },
+                    { "width_m", Prop("number", "Clear interior room width in meters (default 5.0).") },
+                    { "depth_m", Prop("number", "Clear interior room depth in meters (default 4.0).") },
+                    { "wall_thickness_m", Prop("number", "Wall thickness in meters, 0.10..0.45 (default 0.20).") },
+                    { "shape", Prop("string", "'rectangle' (default) or 'l_shape'.") },
+                    { "notch_width_m", Prop("number", "Optional NE corner cutout width in meters for L-shape.") },
+                    { "notch_depth_m", Prop("number", "Optional NE corner cutout depth in meters for L-shape.") },
+                    { "has_door", Prop("boolean", "Include nested Door Block (default true).") },
+                    { "door_side", Prop("string", "Door wall side: 'south' (default), 'north', 'east', or 'west'.") },
+                    { "door_width_m", Prop("number", "Door opening width in meters (default 1.00).") },
+                    { "door_offset_m", Prop("number", "Clear distance from wall inner start to door opening in meters (default 0.45).") },
+                    { "door_hinge_end", Prop("boolean", "Hinge at far end of opening instead of start (default false).") },
+                    { "door_swing_out", Prop("boolean", "Door swings outward instead of inward (default false).") },
+                    { "has_window", Prop("boolean", "Include nested Window Block (default true).") },
+                    { "window_side", Prop("string", "Window wall side: 'north' (default), 'south', 'east', or 'west'.") },
+                    { "window_width_m", Prop("number", "Window opening width in meters (default 1.50).") },
+                    { "window_offset_m", Prop("number", "Optional clear distance from wall inner start (-1 = centered).") },
+                    { "draw_dimensions", Prop("boolean", "Draw subtle light-gray outer dimensions (default true).") },
+                    { "dim_color", Prop("integer", "ACI dimension color index (default 9 = subtle light gray).") },
+                    { "origin_m", ArrProp("number", "Optional [x, y] insertion origin in meters (default [0, 0]).") },
+                    { "replace_existing", Prop("boolean", "Replace previous single room / architectural layers before creating (default false).") },
+                    { "zoom", Prop("boolean", "Zoom onto the dynamic room (default true).") }
                 })));
 
             tools.Add(Tool("extract_sketch_from_cad",

@@ -168,7 +168,7 @@ namespace AcCoreRegressionHarness
                     }
                 }
                 ed.WriteMessage("\nAUTOCAD_TOOLS=" + specs.Count + "|SCHEMA_ERRORS=" + (coreSchemaErrors + newToolDescErrors) + "\n");
-                AssertTrue(specs.Count == 49, "Expected 49 tools, got " + specs.Count);
+                AssertTrue(specs.Count == 50, "Expected 50 tools, got " + specs.Count);
                 AssertTrue(coreSchemaErrors == 0 && newToolDescErrors == 0, "Schema errors found");
 
                 MethodInfo selectSpecs = agentType.GetMethod("SelectRelevantToolSpecs", flags);
@@ -3409,6 +3409,43 @@ namespace AcCoreRegressionHarness
                 });
                 AssertTrue(GetBoolVal(r24Drop, "ok"), "Test 24 add_tray_vertical_drop failed");
                 ed.WriteMessage("\nTEST24=OK|TRAY_TEE_REDUCER|VERTICAL_DROP|UNISTRUT_ROD_BOQ\n");
+
+                // TEST25: Phase 8.3 Merged Dynamic Room Block (create_dynamic_room / AIENGROOM)
+                Dictionary<string, object> r25Create = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "create_dynamic_room",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "create" },
+                        { "name", "غرفة ديناميك 1" },
+                        { "width_m", 5.0 },
+                        { "depth_m", 4.0 },
+                        { "wall_thickness_m", 0.25 },
+                        { "has_door", true },
+                        { "has_window", true },
+                        { "origin_m", new List<object> { 30.0, 0.0 } },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25Create, "ok"), "Test 25 create_dynamic_room create failed");
+                string r25Handle = GetStrVal(r25Create, "handle");
+                AssertTrue(!string.IsNullOrEmpty(r25Handle), "Test 25 missing room block handle");
+
+                Dictionary<string, object> r25Upd = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "create_dynamic_room",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "update" },
+                        { "handle", r25Handle },
+                        { "width_m", 6.5 },
+                        { "wall_thickness_m", 0.30 },
+                        { "shape", "l_shape" },
+                        { "notch_width_m", 1.5 },
+                        { "notch_depth_m", 1.2 },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25Upd, "ok"), "Test 25 create_dynamic_room update (thickness + L-shape) failed");
+                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|L_SHAPE|DOOR_WINDOW\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

@@ -50,6 +50,7 @@ namespace AIEngineer.AutoCAD
     {
         public void Initialize()
         {
+            DynamicRoomGripOverrule.Register();
             ConnectionReviewChannel.Start();
             OperatorCommandChannel.Start();
             OperatorCommandChannel.TryPublishNow();
@@ -59,6 +60,7 @@ namespace AIEngineer.AutoCAD
         }
         public void Terminate()
         {
+            DynamicRoomGripOverrule.Unregister();
 #if !PANEL_MFG_STANDALONE
             DynamicArchCommands.UnregisterDynWallGripSystem();
 #endif

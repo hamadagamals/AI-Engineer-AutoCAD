@@ -496,6 +496,8 @@ namespace AIEngineer.AutoCAD
                         return RebalanceLightingFromDialux(doc, args);
                     case "design_architectural_floorplan":
                         return DesignArchitecturalFloorplan(doc, args);
+                    case "create_dynamic_room":
+                        return CreateOrUpdateDynamicRoom(doc, args);
                     case "extract_sketch_from_cad":
                         return ExtractSketchFromCad(doc, args);
                     case "dynamic_architecture":
