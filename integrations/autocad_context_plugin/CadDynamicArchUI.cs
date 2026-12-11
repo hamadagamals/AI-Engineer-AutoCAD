@@ -1648,6 +1648,20 @@ namespace AIEngineer.AutoCAD
             Document doc = sender as Document ?? AcadApp.DocumentManager.MdiActiveDocument;
             if (doc == null || doc.Database == null || doc.Database.IsDisposed) return;
             IntPtr key = doc.Database.UnmanagedObject;
+            string cmdName = (e != null && e.GlobalCommandName != null)
+                ? e.GlobalCommandName.Trim().ToUpperInvariant()
+                : "";
+            if (cmdName == "QUIT" || cmdName == "CLOSE" || cmdName == "EXIT" || cmdName == "QSAVE" || cmdName == "SAVE" || cmdName == "SAVEAS")
+            {
+                lock (s_dynLock) { s_dynDirtyDbs.Remove(key); }
+                return;
+            }
+            if (cmdName == "U" || cmdName == "UNDO" || cmdName == "MREDO" || cmdName == "REDO")
+            {
+                lock (s_dynLock) { s_dynDirtyDbs.Remove(key); }
+                CadToolExecutor.InvalidateDynArchStateCache(doc.Database);
+                return;
+            }
             lock (s_dynLock)
             {
                 if (s_dynSuppressDepth > 0)

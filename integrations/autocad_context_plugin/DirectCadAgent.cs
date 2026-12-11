@@ -4491,7 +4491,7 @@ namespace AIEngineer.AutoCAD
                 })));
 
             tools.Add(Tool("create_dynamic_room",
-                "Creates or updates a full interactive Dynamic Room using the unified Dynamic Architecture Engine inside AutoCAD: all 4 walls and corners have live cyan push/pull directional arrows and corner grips (L-shape in ANY corner, multiple U-notches anywhere, curved walls, per-wall or room thickness), real interactive Door & Window blocks with slide grips, cyan width arrows, thickness/depth control (AIENGDYNOPTHICK), adding extra windows/doors, and live auto-updating dimensions.",
+                "Creates or updates a full interactive Dynamic Room using the unified Dynamic Architecture Engine inside AutoCAD: all 4 walls and corners have live cyan push/pull directional arrows and corner grips (L-shape in ANY corner, multiple U-notches anywhere, curved walls, per-wall or room thickness), real interactive Door & Window blocks with slide grips, cyan width arrows, thickness/depth control (AIENGDYNOPTHICK), adding extra windows/doors, and live auto-updating dimensions. When rooms already exist and replace_existing is false, calling action='create' automatically places a separate detached room spaced cleanly to the right (2m gap); only pass snap_to_room/snap_side if the user asks to attach a room directly onto the side of another room.",
                 ObjSchema(new Dictionary<string, object>
                 {
                     { "action", Prop("string", "'create' (default), 'update' (edits existing dynamic room in-place), or 'inspect' (lists dynamic rooms).") },

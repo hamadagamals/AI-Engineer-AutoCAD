@@ -1518,11 +1518,12 @@ namespace AIEngineer.AutoCAD
             createArgs["action"] = "add_room";
             if (!createArgs.ContainsKey("width_m")) createArgs["width_m"] = 5.0;
             if (!createArgs.ContainsKey("depth_m")) createArgs["depth_m"] = 4.0;
-            if (!createArgs.ContainsKey("replace_existing") && !createArgs.ContainsKey("snap_to_room"))
+            if (!GetBoolValSafe(createArgs, "replace_existing") && string.IsNullOrWhiteSpace(GetStr(createArgs, "snap_to_room")))
             {
-                DynArchState curArch = LoadDynArchStateFromDwgNod(db);
+                DynArchState curArch = GetOrLoadDynArchState(db);
                 if (curArch != null && curArch.Rooms.Count > 0)
                 {
+                    bool hasExplicitCoords = createArgs.ContainsKey("x_m") || createArgs.ContainsKey("y_m") || createArgs.ContainsKey("origin_m");
                     double nx0 = GetDouble(createArgs, "x_m", 0.0);
                     double ny0 = GetDouble(createArgs, "y_m", 0.0);
                     List<object> origArr = AsList(createArgs.ContainsKey("origin_m") ? createArgs["origin_m"] : null);
@@ -1535,19 +1536,29 @@ namespace AIEngineer.AutoCAD
                     double nd = Math.Max(0.80, GetDouble(createArgs, "depth_m", 4.0));
                     double nx1 = nx0 + nw;
                     double ny1 = ny0 + nd;
-                    double nArea = nw * nd;
+                    double clearance = 0.80;
+                    double maxAllX1 = double.MinValue;
+                    double firstRoomY0 = 0.0;
+                    bool overlapsExisting = !hasExplicitCoords;
+
                     for (int ri = 0; ri < curArch.Rooms.Count; ri++)
                     {
                         double ex0, ey0, ex1, ey1;
                         ComputeRoomBoundsM(curArch.Rooms[ri], out ex0, out ey0, out ex1, out ey1);
-                        double ox = Math.Max(0.0, Math.Min(nx1, ex1) - Math.Max(nx0, ex0));
-                        double oy = Math.Max(0.0, Math.Min(ny1, ey1) - Math.Max(ny0, ey0));
-                        double eArea = Math.Max(0.01, (ex1 - ex0) * (ey1 - ey0));
-                        if ((ox * oy) >= 0.60 * Math.Min(nArea, eArea))
+                        if (ri == 0) firstRoomY0 = ey0;
+                        if (ex1 > maxAllX1) maxAllX1 = ex1;
+                        if (nx1 + clearance > ex0 && nx0 - clearance < ex1 &&
+                            ny1 + clearance > ey0 && ny0 - clearance < ey1)
                         {
-                            createArgs["replace_existing"] = true;
-                            break;
+                            overlapsExisting = true;
                         }
+                    }
+
+                    if (overlapsExisting && maxAllX1 > double.MinValue)
+                    {
+                        createArgs["x_m"] = Math.Round(maxAllX1 + 2.00, 2);
+                        createArgs["y_m"] = hasExplicitCoords ? ny0 : firstRoomY0;
+                        createArgs.Remove("origin_m");
                     }
                 }
             }

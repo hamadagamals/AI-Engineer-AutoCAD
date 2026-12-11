@@ -167,6 +167,17 @@ namespace AIEngineer.AutoCAD
             return loaded;
         }
 
+        internal static void InvalidateDynArchStateCache(Database db)
+        {
+            if (db == null) return;
+            IntPtr key = db.UnmanagedObject;
+            if (key == IntPtr.Zero) return;
+            lock (s_lastCoordLock)
+            {
+                s_dynArchStateByDb.Remove(key);
+            }
+        }
+
         private static DynArchState LoadDynArchStateFromDwgNod(Database db)
         {
             DynArchState state = new DynArchState();

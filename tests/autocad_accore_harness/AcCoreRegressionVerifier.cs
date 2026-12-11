@@ -3553,20 +3553,21 @@ namespace AcCoreRegressionHarness
                 });
                 AssertTrue(GetBoolVal(r25St, "ok"), "Test 25 post-drag status failed");
 
-                Dictionary<string, object> r25Dedup = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                int roomsBeforeAdd = Convert.ToInt32(r25St["rooms_count"], CultureInfo.InvariantCulture);
+                Dictionary<string, object> r25SepAdd = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
                     doc, "create_dynamic_room",
                     new Dictionary<string, object>
                     {
                         { "action", "create" },
-                        { "name", "غرفة بديلة" },
-                        { "width_m", 6.0 },
+                        { "name", "غرفة منفصلة" },
+                        { "width_m", 3.0 },
                         { "depth_m", 4.0 },
                         { "origin_m", new List<object> { 30.0, 0.0 } },
                         { "zoom", false }
                     }
                 });
-                AssertTrue(GetBoolVal(r25Dedup, "ok"), "Test 25 overlap replace failed");
-                AssertTrue(Convert.ToInt32(r25Dedup["rooms_count"], CultureInfo.InvariantCulture) == 1, "Test 25 overlapping create_dynamic_room should auto-replace duplicate stacked rooms");
+                AssertTrue(GetBoolVal(r25SepAdd, "ok"), "Test 25 separate room add failed");
+                AssertTrue(Convert.ToInt32(r25SepAdd["rooms_count"], CultureInfo.InvariantCulture) == roomsBeforeAdd + 1, "Test 25 adding a room without snap_to_room must add a separate detached room instead of replacing");
                 ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
