@@ -1534,8 +1534,11 @@ namespace AIEngineer.AutoCAD
 
             List<object> createdRooms = AsList(archRes.ContainsKey("rooms") ? archRes["rooms"] : null);
             Dictionary<string, object> lastRoom = createdRooms.Count > 0 ? AsDict(createdRooms[createdRooms.Count - 1]) : null;
-            string roomHandle = lastRoom != null ? (GetStr(lastRoom, "control_handle") ?? GetStr(lastRoom, "ref_handle") ?? "") : "";
             string roomId = lastRoom != null ? (GetStr(lastRoom, "room_id") ?? "R1") : "R1";
+            string roomHandle = lastRoom != null
+                ? (GetStr(lastRoom, "handle") ?? GetStr(lastRoom, "ref_handle") ?? GetStr(lastRoom, "control_handle") ?? "")
+                : "";
+            if (string.IsNullOrWhiteSpace(roomHandle)) roomHandle = roomId;
 
             Dictionary<string, object> resp = new Dictionary<string, object>(archRes)
             {
@@ -1546,7 +1549,7 @@ namespace AIEngineer.AutoCAD
                 { "width_m", Math.Round(GetDouble(createArgs, "width_m", 5.0), 2) },
                 { "depth_m", Math.Round(GetDouble(createArgs, "depth_m", 4.0), 2) },
                 { "wall_thickness_m", Math.Round(GetDouble(createArgs, "wall_thickness_m", 0.20), 2) },
-                { "clear_area_m2", lastRoom != null ? Math.Round(GetDouble(lastRoom, "area_sqm", 20.0), 2) : 20.0 },
+                { "clear_area_m2", lastRoom != null ? Math.Round(GetDouble(lastRoom, "area_m2", 20.0), 2) : 20.0 },
                 { "has_door", GetBool(createArgs, "has_door", true) },
                 { "has_window", GetBool(createArgs, "has_window", true) },
                 { "door_is_block", GetBool(createArgs, "has_door", true) },
