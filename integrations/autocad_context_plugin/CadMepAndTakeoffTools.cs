@@ -2146,8 +2146,11 @@ namespace AIEngineer.AutoCAD
                                iu.ToString() + "؛ تم تصحيح المقياس وحساب الطول الفعلي بالمتر تلقائياً.";
                 return 1.0;
             }
-            // Centimeter-authored drawings (fixtures 15..250 units wide) mistagged as Undefined/Meters/Millimeters (keep real Inches 24..48" safe!)
+            // Centimeter-authored drawings (fixtures 15..250 units wide) mistagged as Undefined/Meters/Millimeters
+            // Keep real Millimeter drawings (e.g. drawingSpan >= 2500mm containing 160mm LED downlights) safely at 1000.0!
+            bool allowMmToCmOverride = (iu != UnitsValue.Millimeters) || (drawingSpan > 1e-3 && drawingSpan < 2500.0);
             if (iu != UnitsValue.Centimeters && medianFixtureSpan >= 15.0 && medianFixtureSpan <= 250.0 &&
+                allowMmToCmOverride &&
                 (iu == UnitsValue.Undefined || iu == UnitsValue.Meters || iu == UnitsValue.Millimeters))
             {
                 scaleInferred = true;

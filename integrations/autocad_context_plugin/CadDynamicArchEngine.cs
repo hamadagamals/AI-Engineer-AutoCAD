@@ -2906,8 +2906,8 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    // In clear_interior mode, guarantee room interiors never retain overlapping wall bands
-                    if (state.SnapMode == "clear_interior" && masterWallReg != null)
+                    // Guarantee room interiors never retain overlapping wall bands when rooms adjoin or overlap
+                    if (masterWallReg != null)
                     {
                         for (int ii = 0; ii < interiorRegions.Count; ii++)
                         {
@@ -3047,6 +3047,29 @@ namespace AIEngineer.AutoCAD
                         double rwM = Math.Max(0.5, rx1 - rx0);
                         double rdM = Math.Max(0.5, ry1 - ry0);
                         double textH = Math.Max(0.09 * unitsPerM, Math.Min(0.16 * unitsPerM, Math.Min(rwM, rdM) * 0.065 * unitsPerM));
+
+                        // Keep stale WxD size tags synced or replace with L-Shape/U-Shape when non-rectangular
+                        if (!string.IsNullOrEmpty(rm.Name))
+                        {
+                            bool isNonRectShape = rm.Vertices.Count > 4;
+                            if (!isNonRectShape)
+                            {
+                                for (int vi = 0; vi < rm.Vertices.Count; vi++)
+                                {
+                                    if (Math.Abs(rm.Vertices[vi].Bulge) > 0.01) { isNonRectShape = true; break; }
+                                }
+                            }
+                            string dimTagPattern = @"\s*[\(（]\s*\d+(?:\.\d+)?\s*[xX×\*]\s*\d+(?:\.\d+)?\s*(?:م|m)?\s*[\)）]";
+                            if (System.Text.RegularExpressions.Regex.IsMatch(rm.Name, dimTagPattern))
+                            {
+                                string replTag = isNonRectShape
+                                    ? " (L/تشكيل حر)"
+                                    : string.Format(CultureInfo.InvariantCulture, " ({0:0.##}×{1:0.##})", rwM, rdM);
+                                rm.Name = System.Text.RegularExpressions.Regex.Replace(rm.Name, dimTagPattern, replTag).Trim();
+                                rm.Category = NormalizeArchCategory(rm.Category, rm.Name);
+                            }
+                        }
+
                         string lblTxt = rm.Name + "\\P" + rm.AreaSqm.ToString("0.00", CultureInfo.InvariantCulture) + " m²";
                         Point2d vMid = tessM.Count > 1 ? tessM[tessM.Count / 2] : new Point2d(0.0, 0.0);
                         Point2d vLast = tessM.Count > 0 ? tessM[tessM.Count - 1] : new Point2d(0.0, 0.0);
@@ -3176,6 +3199,58 @@ namespace AIEngineer.AutoCAD
                             dSpec.StartCoord = (isHoriz ? op.X : op.Y) - halfW;
                             dSpec.EndCoord = (isHoriz ? op.X : op.Y) + halfW;
                             dSpec.SwingIntoB = !op.FlipSwing;
+
+                            // Populate exact SwitchSuggestM, WallSideInB, and adjacent RoomA for MEP switch placement
+                            double ux = Math.Cos(op.AngleRad);
+                            double uy = Math.Sin(op.AngleRad);
+                            double inNx = -uy;
+                            double inNy = ux;
+                            ArchRoomSpec hostSpec = null;
+                            for (int sri = 0; sri < archSync.Rooms.Count; sri++)
+                            {
+                                if (string.Equals(archSync.Rooms[sri].Id, op.RoomId, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    hostSpec = archSync.Rooms[sri];
+                                    break;
+                                }
+                            }
+                            if (hostSpec != null)
+                            {
+                                double toInX = (hostSpec.LabelXm ?? hostSpec.Cx) - op.X;
+                                double toInY = (hostSpec.LabelYm ?? hostSpec.Cy) - op.Y;
+                                if (toInX * inNx + toInY * inNy < 0.0)
+                                {
+                                    inNx = -inNx;
+                                    inNy = -inNy;
+                                }
+                            }
+                            if (Math.Abs(inNy) >= Math.Abs(inNx))
+                                dSpec.WallSideInB = inNy >= 0.0 ? "S" : "N";
+                            else
+                                dSpec.WallSideInB = inNx >= 0.0 ? "W" : "E";
+
+                            double hingeSign = op.FlipHinge ? 1.0 : -1.0;
+                            double latchSign = -hingeSign;
+                            double latchAlong = halfW + 0.22;
+                            double inOffset = Math.Max(0.18, op.WallThicknessM * 0.5 + 0.10);
+                            dSpec.SwitchSuggestM = new Point2d(
+                                op.X + ux * latchSign * latchAlong + inNx * inOffset,
+                                op.Y + uy * latchSign * latchAlong + inNy * inOffset);
+
+                            dSpec.RoomA = "EXTERIOR";
+                            double outProbeX = op.X - inNx * (op.WallThicknessM + 0.35);
+                            double outProbeY = op.Y - inNy * (op.WallThicknessM + 0.35);
+                            for (int sri = 0; sri < archSync.Rooms.Count; sri++)
+                            {
+                                ArchRoomSpec candRm = archSync.Rooms[sri];
+                                if (string.Equals(candRm.Id, op.RoomId, StringComparison.OrdinalIgnoreCase)) continue;
+                                if (candRm.PolygonVertsM != null && IsPointInPolygon2D(candRm.PolygonVertsM, outProbeX, outProbeY))
+                                {
+                                    dSpec.RoomA = candRm.Id;
+                                    break;
+                                }
+                            }
+
                             archSync.Doors.Add(dSpec);
                         }
                     }
@@ -4780,6 +4855,16 @@ namespace AIEngineer.AutoCAD
                     double cx = (rx0 + rx1) * 0.5;
                     double cy = (ry0 + ry1) * 0.5;
                     RotateRoomAroundOriginM(db, state, rIdx, cx, cy, cx, cy, angDeg * Math.PI / 180.0, unitsPerM);
+                }
+                else if (action == "rename_room")
+                {
+                    DynRoomRecord rm = FindDynRoom(state, GetStr(args, "room_name") ?? GetStr(args, "room_id"));
+                    if (rm == null) return Err("الغرفة المطلوبة غير موجودة.");
+                    string newName = (GetStr(args, "new_name") ?? GetStr(args, "name") ?? "").Trim();
+                    if (string.IsNullOrEmpty(newName)) return Err("الاسم الجديد للغرفة مطلوب.");
+                    rm.Name = newName;
+                    rm.Category = NormalizeArchCategory(GetStr(args, "category"), newName);
+                    rm.LastGeometrySig = "";
                 }
                 else if (action == "clear_active_dim")
                 {

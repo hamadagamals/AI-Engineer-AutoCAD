@@ -337,6 +337,8 @@ namespace AIEngineer.AutoCAD
                     bool scInf;
                     string scWarn;
                     unitsPerM = ResolveLightingUnitsPerMeter(db, ms, tr, layerHiddenFlags, out scInf, out scWarn);
+                    if (planState != null && planState.Rooms.Count > 0 && planState.UnitsPerM > 1e-6)
+                        unitsPerM = planState.UnitsPerM;
                     if (unitsPerM <= 1e-9) unitsPerM = 1.0;
 
                     if (planState != null && planState.Rooms.Count > 0)
@@ -486,6 +488,15 @@ namespace AIEngineer.AutoCAD
                     }
                     if (dbHost == null) dbHost = allRooms[0];
                     dbPosM = new Point2d(dbHost.X0 + Math.Min(0.65, dbHost.WidthM * 0.25), dbHost.Y0 + 0.16);
+                    if (dbHost.PolygonVertsM != null && dbHost.PolygonVertsM.Count >= 3 && !IsPointInPolygon2D(dbHost.PolygonVertsM, dbPosM.X, dbPosM.Y))
+                    {
+                        double lx = dbHost.LabelXm ?? dbHost.Cx;
+                        double ly = dbHost.LabelYm ?? dbHost.Cy;
+                        if (IsPointInPolygon2D(dbHost.PolygonVertsM, lx, ly))
+                            dbPosM = new Point2d(lx, dbHost.PolygonVertsM[0].Y + 0.22);
+                        if (!IsPointInPolygon2D(dbHost.PolygonVertsM, dbPosM.X, dbPosM.Y))
+                            dbPosM = new Point2d(lx, ly);
+                    }
                     bool foundExistingDb = false;
                     foreach (ObjectId pOid in ms)
                     {
@@ -552,18 +563,31 @@ namespace AIEngineer.AutoCAD
                             }
 
                             Point2d swPt = new Point2d(rm.X0 + 0.25, rm.Y0 + 0.14);
+                            if (rm.PolygonVertsM != null && rm.PolygonVertsM.Count >= 3 && !IsPointInPolygon2D(rm.PolygonVertsM, swPt.X, swPt.Y))
+                                swPt = new Point2d(rm.LabelXm ?? rm.Cx, rm.LabelYm ?? rm.Cy);
                             double swRot = 0.0;
                             if (rmDoor != null)
                             {
-                                swPt = rmDoor.SwitchSuggestM;
+                                bool hasSuggested = Math.Abs(rmDoor.SwitchSuggestM.X) > 1e-4 || Math.Abs(rmDoor.SwitchSuggestM.Y) > 1e-4;
+                                if (hasSuggested)
+                                {
+                                    swPt = rmDoor.SwitchSuggestM;
+                                }
+                                else
+                                {
+                                    double cxD = (rmDoor.StartCoord + rmDoor.EndCoord) * 0.5;
+                                    swPt = rmDoor.IsHorizontalWall
+                                        ? new Point2d(rmDoor.EndCoord + 0.18, rmDoor.WallCenterCoord + (rmDoor.WallSideInB == "N" ? -0.18 : 0.18))
+                                        : new Point2d(rmDoor.WallCenterCoord + (rmDoor.WallSideInB == "E" ? -0.18 : 0.18), cxD + (rmDoor.EndCoord - rmDoor.StartCoord) * 0.5 + 0.18);
+                                }
                                 // ECP Safety: bathroom/WC switch goes cleanly just outside the bath door on corridor/lobby side if RoomA is interior
                                 if ((rm.Category == "bathroom" || rm.Category == "guest_wc" || rm.Category == "ensuite") &&
                                     rmDoor.RoomA != "EXTERIOR")
                                 {
                                     double outOffset = (rmDoor.WallSideInB == "S" || rmDoor.WallSideInB == "W") ? -(tWall + 0.16) : (tWall + 0.16);
                                     swPt = rmDoor.IsHorizontalWall
-                                        ? new Point2d(rmDoor.SwitchSuggestM.X, rmDoor.SwitchSuggestM.Y + outOffset)
-                                        : new Point2d(rmDoor.SwitchSuggestM.X + outOffset, rmDoor.SwitchSuggestM.Y);
+                                        ? new Point2d(swPt.X, swPt.Y + outOffset)
+                                        : new Point2d(swPt.X + outOffset, swPt.Y);
                                 }
                             }
 

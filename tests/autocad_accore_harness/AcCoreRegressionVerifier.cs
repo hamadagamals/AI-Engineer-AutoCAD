@@ -3579,7 +3579,109 @@ namespace AcCoreRegressionHarness
                     }
                 });
                 AssertTrue(GetBoolVal(r25Rot, "ok"), "Test 25 rotate_room 90 failed");
-                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC\n");
+
+                Dictionary<string, object> r25Rename = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "rename_room" },
+                        { "room_name", "غرفة منفصلة" },
+                        { "new_name", "غرفة أطفال" }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25Rename, "ok"), "Test 25 rename_room failed");
+
+                HashSet<ObjectId> r25LabelIdsBefore = new HashSet<ObjectId>();
+                using (Transaction trL25Pre = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable btL25Pre = (BlockTable)trL25Pre.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord msL25Pre = (BlockTableRecord)trL25Pre.GetObject(btL25Pre[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in msL25Pre)
+                    {
+                        Entity ent = trL25Pre.GetObject(oid, OpenMode.ForRead, false) as Entity;
+                        if (ent != null && !ent.IsErased && string.Equals(ent.Layer, "_AI_LIGHTING_LABELS", StringComparison.OrdinalIgnoreCase))
+                            r25LabelIdsBefore.Add(oid);
+                    }
+                    trL25Pre.Commit();
+                }
+
+                Dictionary<string, object> r25Ltg = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "lighting_design_engine",
+                    new Dictionary<string, object>
+                    {
+                        { "room_name", "غرفة أطفال" },
+                        { "standard", "ECP" },
+                        { "stamp_labels", false },
+                        { "draw_table", true },
+                        { "fixture_watts", 15.0 },
+                        { "fixture_count", 8 },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25Ltg, "ok") && GetIntVal(r25Ltg, "rooms_processed") >= 1, "Test 25 lighting_design_engine on hidden A-ROOMS failed: " + jss.Serialize(r25Ltg));
+
+                int r25NewLabelCount = 0;
+                int r25TableCount = 0;
+                using (Transaction trL25 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable btL25 = (BlockTable)trL25.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord msL25 = (BlockTableRecord)trL25.GetObject(btL25[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in msL25)
+                    {
+                        Entity ent = trL25.GetObject(oid, OpenMode.ForRead, false) as Entity;
+                        if (ent == null || ent.IsErased) continue;
+                        if (string.Equals(ent.Layer, "_AI_LIGHTING_LABELS", StringComparison.OrdinalIgnoreCase) && !r25LabelIdsBefore.Contains(oid))
+                            r25NewLabelCount++;
+                        if (string.Equals(ent.Layer, "_AI_LIGHTING_TABLE", StringComparison.OrdinalIgnoreCase)) r25TableCount++;
+                    }
+                    trL25.Commit();
+                }
+                AssertTrue(r25NewLabelCount == 0,
+                    "Test 25 stamp_labels=false must not create new _AI_LIGHTING_LABELS entities, created=" + r25NewLabelCount);
+                AssertTrue(r25TableCount >= 1, "Test 25 draw_table=true must create _AI_LIGHTING_TABLE");
+
+                Dictionary<string, object> r25Mep = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_electrical_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "room_name", "غرفة أطفال" },
+                        { "draw_switches", true },
+                        { "draw_sockets", false },
+                        { "draw_panel", true },
+                        { "route_circuits", false },
+                        { "draw_schedule", false },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25Mep, "ok") && GetIntVal(r25Mep, "switches_placed") >= 1 && GetIntVal(r25Mep, "sockets_placed") == 0,
+                    "Test 25 design_electrical_floorplan failed: " + jss.Serialize(r25Mep));
+                double r25UnitsPerM = GetDblVal(r25Mep, "units_per_m");
+                AssertTrue(r25UnitsPerM > 0.0, "Test 25 invalid units_per_m");
+                int r25SwPlaced = 0;
+                int r25PanelPlaced = 0;
+                using (Transaction trM25 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable btM25 = (BlockTable)trM25.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord msM25 = (BlockTableRecord)trM25.GetObject(btM25[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in msM25)
+                    {
+                        BlockReference br = trM25.GetObject(oid, OpenMode.ForRead, false) as BlockReference;
+                        if (br == null || br.IsErased) continue;
+                        if (string.Equals(br.Layer, "E-LTG-SW", StringComparison.OrdinalIgnoreCase))
+                        {
+                            r25SwPlaced++;
+                            AssertTrue(br.Position.X >= 20.0 * r25UnitsPerM, "Test 25 switch placed near (0,0) instead of room: X=" + br.Position.X);
+                        }
+                        else if (string.Equals(br.Layer, "E-PANEL", StringComparison.OrdinalIgnoreCase))
+                        {
+                            r25PanelPlaced++;
+                            AssertTrue(br.Position.X >= 20.0 * r25UnitsPerM, "Test 25 DB panel placed near (0,0) instead of room: X=" + br.Position.X);
+                        }
+                    }
+                    trM25.Commit();
+                }
+                AssertTrue(r25SwPlaced >= 1 && r25PanelPlaced >= 1, "Test 25 missing placed switch or DB panel block");
+                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

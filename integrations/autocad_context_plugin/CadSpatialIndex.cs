@@ -871,7 +871,8 @@ namespace AIEngineer.AutoCAD
                     else { Extents3d u = snap.MainDrawingExtents.Value; u.AddExtents(ex); snap.MainDrawingExtents = u; }
                 }
 
-                if (!isVis) continue;
+                bool isHiddenDynRoomRef = !isVis && (ent is Polyline) && string.Equals(ent.Layer ?? "", "A-ROOMS", StringComparison.OrdinalIgnoreCase);
+                if (!isVis && !isHiddenDynRoomRef) continue;
 
                 BlockReference br = ent as BlockReference;
                 if (br != null && !isLegendLyr && hasBounds)

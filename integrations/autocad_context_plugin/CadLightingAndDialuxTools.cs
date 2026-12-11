@@ -3122,7 +3122,7 @@ namespace AIEngineer.AutoCAD
                                 ? ("جدول حسابات وتوزيع الإضاءة (" + standard + ") - اختيار ذكي حسب الفراغ والليجند")
                                 : ("جدول حسابات وتوزيع الإضاءة (" + standard + ") - " + phot.CatalogName)),
                         SheetName = "Lighting_Calculations",
-                        Headers = new List<string> { "م", "الغرفة", "المساحة (m²)", "الكود المستهدف (lx)", "عدد الكشافات", "التوزيع", "متوسط الإضاءة (lx)", "التجانس U0", "القدرة (W)", "الحالة" }
+                        Headers = new List<string> { "م", "الغرفة", "المساحة (m²)", "الكود المستهدف (lx)", "عدد الكشافات", "التوزيع", "متوسط الإضاءة (lx)", "التجانس U0", "القدرة (W)", "الحالة", "العدد × القدرة" }
                     };
 
                     double hm = Math.Max(0.5, mountH - workplaneM);
@@ -3315,7 +3315,8 @@ namespace AIEngineer.AutoCAD
                             avgLux.ToString("0", CultureInfo.InvariantCulture),
                             u0.ToString("0.00", CultureInfo.InvariantCulture),
                             roomWatts.ToString("0.#", CultureInfo.InvariantCulture),
-                            passCode ? "PASS" : "REVIEW"
+                            passCode ? "PASS" : "REVIEW",
+                            placedM.Count.ToString(CultureInfo.InvariantCulture) + " × " + Math.Round(roomPhot.Watts).ToString(CultureInfo.InvariantCulture) + "W = " + roomWatts.ToString("0.#", CultureInfo.InvariantCulture) + "W"
                         });
 
                         roomSummaries.Add(new Dictionary<string, object>
@@ -3407,6 +3408,7 @@ namespace AIEngineer.AutoCAD
                             mergedFixTotal.ToString(CultureInfo.InvariantCulture),
                             "", "", "",
                             mergedWattTotal.ToString("0.#", CultureInfo.InvariantCulture) + " W",
+                            "",
                             ""
                         };
                         calcSheet = merged;
@@ -3420,6 +3422,7 @@ namespace AIEngineer.AutoCAD
                             totalFixturesPlaced.ToString(CultureInfo.InvariantCulture),
                             "", "", "",
                             totalWattsAll.ToString("0.#", CultureInfo.InvariantCulture) + " W",
+                            "",
                             ""
                         };
                     }
