@@ -3568,6 +3568,17 @@ namespace AcCoreRegressionHarness
                 });
                 AssertTrue(GetBoolVal(r25SepAdd, "ok"), "Test 25 separate room add failed");
                 AssertTrue(Convert.ToInt32(r25SepAdd["rooms_count"], CultureInfo.InvariantCulture) == roomsBeforeAdd + 1, "Test 25 adding a room without snap_to_room must add a separate detached room instead of replacing");
+
+                Dictionary<string, object> r25Rot = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "rotate_room" },
+                        { "room_name", "غرفة منفصلة" },
+                        { "angle_deg", 90.0 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25Rot, "ok"), "Test 25 rotate_room 90 failed");
                 ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");

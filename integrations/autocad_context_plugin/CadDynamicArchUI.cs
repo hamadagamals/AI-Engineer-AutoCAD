@@ -1475,6 +1475,7 @@ namespace AIEngineer.AutoCAD
                 Point3d pt = GripPoint;
                 List<Autodesk.AutoCAD.Runtime.IMenuItem> items = new List<Autodesk.AutoCAD.Runtime.IMenuItem>();
                 items.Add(new DynGripMenuItem("🧱 تحريك الغرفة وتسييح الجدران", delegate { SendGripActionCommand(pt, "_AIENGDYNMOVE "); }));
+                items.Add(new DynGripMenuItem("🔄 تدوير الغرفة 90°", delegate { SendGripActionCommand(pt, "_AIENGDYNROTATE "); }));
                 items.Add(new DynGripMenuItem("📏 تغيير سمك الجدار...", delegate { SendGripActionCommand(pt, "_AIENGDYNTHICK "); }));
                 items.Add(new DynGripMenuItem("🪟 إضافة شباك للغرفة", delegate { SendGripActionCommand(pt, "_AIENGDYNWIN "); }));
                 items.Add(new DynGripMenuItem("🚪 إضافة باب للغرفة", delegate { SendGripActionCommand(pt, "_AIENGDYNDOOR "); }));
@@ -2458,6 +2459,53 @@ namespace AIEngineer.AutoCAD
             }
         }
 
+        [CommandMethod("AIENGDYNROTATE", CommandFlags.Modal)]
+        public void RotateRoomInteractiveCommand()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null || doc.Database == null) return;
+            EnsureDynamicArchReactor(doc);
+            CadToolExecutor.DynArchState state = CadToolExecutor.GetOrLoadDynArchStateSnapshot(doc.Database);
+            if (!state.Active || state.Rooms.Count == 0)
+            {
+                doc.Editor.WriteMessage("\n[AI-Engineer] لا توجد غرف ديناميكية لتدويرها.\n");
+                return;
+            }
+
+            double unitsPerM = GetUnitsPerMeterFromDb(doc.Database);
+            Point3d pickedPt;
+            bool fromGrip;
+            if (!ResolvePointFromGripOrPrompt(doc, "\nاضغط على أي حائط في الغرفة المراد تدويرها 90°: ", out pickedPt, out fromGrip))
+                return;
+
+            int roomIdx, edgeIdx;
+            double distM, ratio;
+            Point2d ptM = new Point2d(pickedPt.X / unitsPerM, pickedPt.Y / unitsPerM);
+            if (!CadToolExecutor.FindClosestWallEdgeM(state, ptM, out roomIdx, out edgeIdx, out distM, out ratio) || distM > 2.50)
+            {
+                doc.Editor.WriteMessage("\n[AI-Engineer] لم يتم العثور على غرفة عند نقطة الاختيار.\n");
+                return;
+            }
+
+            BeginInternalSync();
+            try
+            {
+                s_dynSyncInProgress = true;
+                CadToolExecutor.ExecuteTool(doc, "dynamic_architecture", new Dictionary<string, object>
+                {
+                    { "action", "rotate_room" },
+                    { "room_name", state.Rooms[roomIdx].RoomId },
+                    { "angle_deg", 90.0 }
+                });
+                doc.Editor.WriteMessage("\n[AI-Engineer] تم تدوير الغرفة 90° بنجاح مع الحفاظ على أبعادها والأبواب والشبابيك.\n");
+            }
+            finally
+            {
+                s_dynSyncInProgress = false;
+                EndInternalSync();
+            }
+        }
+
         [CommandMethod("AIENGDYNSPLIT", CommandFlags.Modal)]
         public void SplitWallLStepCommand()
         {
@@ -3161,17 +3209,19 @@ namespace AIEngineer.AutoCAD
                 Text = "أدوات المعماري الديناميكي (حوائط كتلة واحدة + سحب X/Y)";
                 FormBorderStyle = FormBorderStyle.FixedToolWindow;
                 StartPosition = FormStartPosition.Manual;
-                Location = new Point(420, 145);
+                Location = new Point(390, 145);
                 ShowInTaskbar = false;
                 BackColor = Color.FromArgb(24, 27, 34);
                 ForeColor = Color.White;
                 AutoSize = true;
                 AutoSizeMode = AutoSizeMode.GrowAndShrink;
+                MaximumSize = new Size(860, 140);
                 Padding = new Padding(4);
 
                 FlowLayoutPanel flow = new FlowLayoutPanel();
                 flow.AutoSize = true;
-                flow.WrapContents = false;
+                flow.MaximumSize = new Size(840, 120);
+                flow.WrapContents = true;
                 flow.FlowDirection = WinFlowDirection.RightToLeft;
 
                 Button btnConvert = MakeBtn("تحويل المخطط", Color.FromArgb(46, 108, 160));
@@ -3179,6 +3229,7 @@ namespace AIEngineer.AutoCAD
                 Button btnAddPt = MakeBtn("+ نقطة", Color.FromArgb(62, 124, 152));
                 Button btnThick = MakeBtn("سمك جدار", Color.FromArgb(74, 112, 146));
                 Button btnMoveRoom = MakeBtn("تحريك غرفة ⚡", Color.FromArgb(42, 142, 106));
+                Button btnRotateRoom = MakeBtn("تدوير 90°", Color.FromArgb(52, 122, 132));
                 Button btnSplitL = MakeBtn("كسر L", Color.FromArgb(136, 98, 36));
                 Button btnNotchU = MakeBtn("كسرة U", Color.FromArgb(148, 86, 40));
                 Button btnCurve = MakeBtn("كيرف حائط", Color.FromArgb(118, 68, 138));
@@ -3195,6 +3246,7 @@ namespace AIEngineer.AutoCAD
                 btnAddPt.Click += delegate { LaunchAcadCommand("_AIENGDYNADDPT "); };
                 btnThick.Click += delegate { LaunchAcadCommand("_AIENGDYNTHICK "); };
                 btnMoveRoom.Click += delegate { LaunchAcadCommand("_AIENGDYNMOVE "); };
+                btnRotateRoom.Click += delegate { LaunchAcadCommand("_AIENGDYNROTATE "); };
                 btnSplitL.Click += delegate { LaunchAcadCommand("_AIENGDYNSPLIT "); };
                 btnNotchU.Click += delegate { LaunchAcadCommand("_AIENGDYNNOTCH "); };
                 btnCurve.Click += delegate { LaunchAcadCommand("_AIENGDYNCURVE "); };
@@ -3216,6 +3268,7 @@ namespace AIEngineer.AutoCAD
                 flow.Controls.Add(btnCurve);
                 flow.Controls.Add(btnNotchU);
                 flow.Controls.Add(btnSplitL);
+                flow.Controls.Add(btnRotateRoom);
                 flow.Controls.Add(btnMoveRoom);
                 flow.Controls.Add(btnThick);
                 flow.Controls.Add(btnAddPt);

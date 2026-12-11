@@ -1600,7 +1600,8 @@ namespace AIEngineer.AutoCAD
             int rIdx,
             double dxM,
             double dyM,
-            double unitsPerM)
+            double unitsPerM,
+            double snapTolM = 0.04)
         {
             if (state == null || rIdx < 0 || rIdx >= state.Rooms.Count) return false;
             if (Math.Sqrt(dxM * dxM + dyM * dyM) < 0.008) return false;
@@ -1609,50 +1610,94 @@ namespace AIEngineer.AutoCAD
 
             HashSet<int> excl = new HashSet<int> { rIdx };
             double snapAdjX = 0.0, snapAdjY = 0.0;
-            bool snappedX = false, snappedY = false;
-            for (int ei = 0; ei < rm.Vertices.Count; ei++)
+            if (snapTolM > 1e-4)
             {
-                DynVertex2d a = rm.Vertices[ei];
-                DynVertex2d b = rm.Vertices[(ei + 1) % rm.Vertices.Count];
-                double ux, uy, nx, ny, segLen;
-                bool isH, isV;
-                ComputeWallEdgeUnitNormalM(rm, ei, out ux, out uy, out nx, out ny, out segLen, out isH, out isV);
-                if (isH && !snappedY)
+                bool snappedX = false, snappedY = false;
+                for (int ei = 0; ei < rm.Vertices.Count; ei++)
                 {
-                    double candY = ((a.Y + b.Y) * 0.5) + dyM;
-                    double sy;
-                    string sName;
-                    if (FindWallMagneticSnapCoordinateM(state, excl, true, candY, Math.Min(a.X, b.X) + dxM, Math.Max(a.X, b.X) + dxM, 0.22, out sy, out sName))
+                    DynVertex2d a = rm.Vertices[ei];
+                    DynVertex2d b = rm.Vertices[(ei + 1) % rm.Vertices.Count];
+                    double ux, uy, nx, ny, segLen;
+                    bool isH, isV;
+                    ComputeWallEdgeUnitNormalM(rm, ei, out ux, out uy, out nx, out ny, out segLen, out isH, out isV);
+                    if (isH && !snappedY)
                     {
-                        snapAdjY = sy - candY;
-                        snappedY = true;
+                        double candY = ((a.Y + b.Y) * 0.5) + dyM;
+                        double sy;
+                        string sName;
+                        if (FindWallMagneticSnapCoordinateM(state, excl, true, candY, Math.Min(a.X, b.X) + dxM, Math.Max(a.X, b.X) + dxM, snapTolM, out sy, out sName))
+                        {
+                            snapAdjY = sy - candY;
+                            snappedY = true;
+                        }
                     }
-                }
-                else if (isV && !snappedX)
-                {
-                    double candX = ((a.X + b.X) * 0.5) + dxM;
-                    double sx;
-                    string sName;
-                    if (FindWallMagneticSnapCoordinateM(state, excl, false, candX, Math.Min(a.Y, b.Y) + dyM, Math.Max(a.Y, b.Y) + dyM, 0.22, out sx, out sName))
+                    else if (isV && !snappedX)
                     {
-                        snapAdjX = sx - candX;
-                        snappedX = true;
+                        double candX = ((a.X + b.X) * 0.5) + dxM;
+                        double sx;
+                        string sName;
+                        if (FindWallMagneticSnapCoordinateM(state, excl, false, candX, Math.Min(a.Y, b.Y) + dyM, Math.Max(a.Y, b.Y) + dyM, snapTolM, out sx, out sName))
+                        {
+                            snapAdjX = sx - candX;
+                            snappedX = true;
+                        }
                     }
                 }
             }
 
             double finalDx = dxM + snapAdjX;
             double finalDy = dyM + snapAdjY;
-            for (int ei = 0; ei < rm.Vertices.Count; ei++)
+            for (int oi = 0; oi < state.Openings.Count; oi++)
             {
-                DynVertex2d a = rm.Vertices[ei];
-                DynVertex2d b = rm.Vertices[(ei + 1) % rm.Vertices.Count];
-                TranslateHostedOpeningsForEdgeM(state, rm.RoomId, a.X, a.Y, b.X, b.Y, finalDx, finalDy);
+                if (string.Equals(state.Openings[oi].RoomId, rm.RoomId, StringComparison.OrdinalIgnoreCase))
+                {
+                    state.Openings[oi].X += finalDx;
+                    state.Openings[oi].Y += finalDy;
+                }
             }
             for (int vi = 0; vi < rm.Vertices.Count; vi++)
             {
                 rm.Vertices[vi].X += finalDx;
                 rm.Vertices[vi].Y += finalDy;
+            }
+            UpdateRoomControlPolyVertices(db, rm, unitsPerM);
+            return true;
+        }
+
+        private static bool RotateRoomAroundOriginM(
+            Database db,
+            DynArchState state,
+            int rIdx,
+            double origCx,
+            double origCy,
+            double dstCx,
+            double dstCy,
+            double dThetaRad,
+            double unitsPerM)
+        {
+            if (state == null || rIdx < 0 || rIdx >= state.Rooms.Count) return false;
+            DynRoomRecord rm = state.Rooms[rIdx];
+            if (rm == null || rm.Vertices.Count < 3) return false;
+            double ca = Math.Cos(dThetaRad);
+            double sa = Math.Sin(dThetaRad);
+            for (int vi = 0; vi < rm.Vertices.Count; vi++)
+            {
+                double dx = rm.Vertices[vi].X - origCx;
+                double dy = rm.Vertices[vi].Y - origCy;
+                rm.Vertices[vi].X = dx * ca - dy * sa + dstCx;
+                rm.Vertices[vi].Y = dx * sa + dy * ca + dstCy;
+            }
+            for (int oi = 0; oi < state.Openings.Count; oi++)
+            {
+                DynOpeningRecord op = state.Openings[oi];
+                if (string.Equals(op.RoomId, rm.RoomId, StringComparison.OrdinalIgnoreCase))
+                {
+                    double dx = op.X - origCx;
+                    double dy = op.Y - origCy;
+                    op.X = dx * ca - dy * sa + dstCx;
+                    op.Y = dx * sa + dy * ca + dstCy;
+                    op.AngleRad = NormalizeAngleRad(op.AngleRad + dThetaRad);
+                }
             }
             UpdateRoomControlPolyVertices(db, rm, unitsPerM);
             return true;
@@ -2041,7 +2086,65 @@ namespace AIEngineer.AutoCAD
             bool anyApplied = false;
             HashSet<int> roomsMovedViaLabel = new HashSet<int>();
 
-            // 0. Check if user dragged any room's center label (MText) to MOVE the entire room + fuse walls!
+            // 0A. Detect whole-room rigid ROTATE (+ translation) performed via native AutoCAD ROTATE on A-WALLS
+            Dictionary<int, List<double[]>> rotSamplesByRoom = new Dictionary<int, List<double[]>>();
+            double maxRotMatchDist = Math.Max(0.35, state.DefaultExtWallThicknessM * 1.5);
+            foreach (ObjectId oid in ms)
+            {
+                if (oid.IsErased) continue;
+                Line ln = tr.GetObject(oid, OpenMode.ForRead, false) as Line;
+                if (ln == null || ln.IsErased) continue;
+                if (!string.Equals(ln.Layer ?? "", DynWallLayer, StringComparison.OrdinalIgnoreCase)) continue;
+                double ox0, oy0, ox1, oy1;
+                if (!TryParseDynWallPayload(ln, out ox0, out oy0, out ox1, out oy1)) continue;
+                double cx0 = ln.StartPoint.X / unitsPerM, cy0 = ln.StartPoint.Y / unitsPerM;
+                double cx1 = ln.EndPoint.X / unitsPerM, cy1 = ln.EndPoint.Y / unitsPerM;
+                double oLen = Math.Sqrt((ox1 - ox0) * (ox1 - ox0) + (oy1 - oy0) * (oy1 - oy0));
+                double cLen = Math.Sqrt((cx1 - cx0) * (cx1 - cx0) + (cy1 - cy0) * (cy1 - cy0));
+                if (oLen < 0.20 || Math.Abs(cLen - oLen) > 0.08) continue;
+                double dAng = NormalizeAngleRad(Math.Atan2(cy1 - cy0, cx1 - cx0) - Math.Atan2(oy1 - oy0, ox1 - ox0));
+                if (Math.Abs(dAng) < 0.03) continue;
+
+                int rIdx, eIdx;
+                double distM, ratio;
+                double omx = (ox0 + ox1) * 0.5, omy = (oy0 + oy1) * 0.5;
+                if (!FindClosestWallEdgeM(state, new Point2d(omx, omy), out rIdx, out eIdx, out distM, out ratio) || distM > maxRotMatchDist)
+                    continue;
+                List<double[]> list;
+                if (!rotSamplesByRoom.TryGetValue(rIdx, out list))
+                {
+                    list = new List<double[]>();
+                    rotSamplesByRoom[rIdx] = list;
+                }
+                list.Add(new double[] { omx, omy, (cx0 + cx1) * 0.5, (cy0 + cy1) * 0.5, dAng });
+            }
+            foreach (KeyValuePair<int, List<double[]>> kvRot in rotSamplesByRoom)
+            {
+                List<double[]> samples = kvRot.Value;
+                if (samples.Count < 2) continue;
+                double refAng = samples[0][4];
+                bool angleConsistent = true;
+                double sumOx = 0.0, sumOy = 0.0, sumCx = 0.0, sumCy = 0.0, sumAng = 0.0;
+                for (int si = 0; si < samples.Count; si++)
+                {
+                    double diff = Math.Abs(NormalizeAngleRad(samples[si][4] - refAng));
+                    if (diff > 0.06) { angleConsistent = false; break; }
+                    sumOx += samples[si][0];
+                    sumOy += samples[si][1];
+                    sumCx += samples[si][2];
+                    sumCy += samples[si][3];
+                    sumAng += samples[si][4];
+                }
+                if (!angleConsistent) continue;
+                int nCnt = samples.Count;
+                if (RotateRoomAroundOriginM(db, state, kvRot.Key, sumOx / nCnt, sumOy / nCnt, sumCx / nCnt, sumCy / nCnt, sumAng / nCnt, unitsPerM))
+                {
+                    roomsMovedViaLabel.Add(kvRot.Key);
+                    anyApplied = true;
+                }
+            }
+
+            // 0B. Check if user dragged any room's center label (MText) to MOVE the entire room!
             foreach (ObjectId oid in ms)
             {
                 if (oid.IsErased) continue;
@@ -2061,9 +2164,10 @@ namespace AIEngineer.AutoCAD
 
                 for (int ri = 0; ri < state.Rooms.Count; ri++)
                 {
+                    if (roomsMovedViaLabel.Contains(ri)) continue;
                     if (string.Equals(state.Rooms[ri].RoomId, parts[1], StringComparison.OrdinalIgnoreCase))
                     {
-                        if (MoveWholeRoomWithMagneticSnapM(db, state, ri, dxM, dyM, unitsPerM))
+                        if (MoveWholeRoomWithMagneticSnapM(db, state, ri, dxM, dyM, unitsPerM, 0.04))
                         {
                             roomsMovedViaLabel.Add(ri);
                             anyApplied = true;
@@ -2184,7 +2288,7 @@ namespace AIEngineer.AutoCAD
                     }
                     if (uniformMove && (hasHorizMoved && hasVertMoved || edgeMap.Count >= Math.Max(3, rm.Vertices.Count - 1)))
                     {
-                        if (MoveWholeRoomWithMagneticSnapM(db, state, rIdx, meanDx, meanDy, unitsPerM))
+                        if (MoveWholeRoomWithMagneticSnapM(db, state, rIdx, meanDx, meanDy, unitsPerM, 0.04))
                         {
                             state.ActiveDimRoomId = rm.RoomId;
                             state.ActiveDimEdgeIdx = -1;
@@ -2990,6 +3094,7 @@ namespace AIEngineer.AutoCAD
                             {
                                 mt.Layer = lText;
                                 mt.TextHeight = textH;
+                                mt.Rotation = 0.0;
                                 mt.Location = new Point3d(cenM.X * unitsPerM, cenM.Y * unitsPerM, 0.0);
                                 mt.Contents = lblTxt;
                                 AttachDynXData(db, tr, mt, DynRoomRegApp, string.Format(CultureInfo.InvariantCulture, "LBL|{0}|{1:F4}|{2:F4}", rm.RoomId, cenM.X, cenM.Y));
@@ -4663,6 +4768,18 @@ namespace AIEngineer.AutoCAD
                         }
                     }
                     UpdateRoomControlPolyVertices(db, rm, unitsPerM);
+                }
+                else if (action == "rotate_room")
+                {
+                    DynRoomRecord rm = FindDynRoom(state, GetStr(args, "room_name"));
+                    if (rm == null || rm.Vertices.Count < 3) return Err("الغرفة المطلوبة غير موجودة.");
+                    int rIdx = state.Rooms.IndexOf(rm);
+                    double angDeg = GetDouble(args, "angle_deg", 90.0);
+                    double rx0, ry0, rx1, ry1;
+                    ComputeRoomBoundsM(rm, out rx0, out ry0, out rx1, out ry1);
+                    double cx = (rx0 + rx1) * 0.5;
+                    double cy = (ry0 + ry1) * 0.5;
+                    RotateRoomAroundOriginM(db, state, rIdx, cx, cy, cx, cy, angDeg * Math.PI / 180.0, unitsPerM);
                 }
                 else if (action == "clear_active_dim")
                 {
