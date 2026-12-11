@@ -1017,7 +1017,8 @@ namespace AIEngineer.AutoCAD
                 double tU = GetRoomEdgeThicknessM(state, rm, i) * unitsPerM;
                 double prevTU = GetRoomEdgeThicknessM(state, rm, (i - 1 + n) % n) * unitsPerM;
                 double nextTU = GetRoomEdgeThicknessM(state, rm, (i + 1) % n) * unitsPerM;
-                double padU = Math.Max(tU, Math.Max(prevTU, nextTU));
+                double extStart = (snapMode == "clear_interior") ? prevTU : (prevTU * 0.5);
+                double extEnd = (snapMode == "clear_interior") ? nextTU : (nextTU * 0.5);
 
                 double ux = dx / len, uy = dy / len;
                 double outNx = ccw ? uy : -uy;
@@ -1064,9 +1065,10 @@ namespace AIEngineer.AutoCAD
                 if (segReg == null)
                 {
                     double ang = Math.Atan2(dy, dx);
-                    double cx = (a.X + b.X) * 0.5 + outNx * shiftOut;
-                    double cy = (a.Y + b.Y) * 0.5 + outNy * shiftOut;
-                    segReg = BuildRectRegion(cx, cy, len + padU, tU, ang);
+                    double alongShift = (extEnd - extStart) * 0.5;
+                    double cx = (a.X + b.X) * 0.5 + ux * alongShift + outNx * shiftOut;
+                    double cy = (a.Y + b.Y) * 0.5 + uy * alongShift + outNy * shiftOut;
+                    segReg = BuildRectRegion(cx, cy, len + extStart + extEnd, tU, ang);
                 }
                 if (segReg == null) continue;
                 if (acc == null) acc = segReg;
@@ -1077,7 +1079,7 @@ namespace AIEngineer.AutoCAD
                     segReg.Dispose();
                 }
             }
-            if (acc != null && snapMode == "clear_interior" && interiorReg != null)
+            if (acc != null && interiorReg != null)
             {
                 using (Region cloneInt = interiorReg.Clone() as Region)
                 {

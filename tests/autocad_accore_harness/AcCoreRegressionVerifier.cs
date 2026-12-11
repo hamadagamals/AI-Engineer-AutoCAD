@@ -3535,11 +3535,38 @@ namespace AcCoreRegressionHarness
                 AssertTrue(syncDynArch != null, "SynchronizeDynamicArchitecture missing");
                 syncDynArch.Invoke(null, new object[] { doc });
 
+                Dictionary<string, object> r25EdgeT = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "set_wall_thickness" },
+                        { "room_name", r25RoomId },
+                        { "edge_index", 1 },
+                        { "wall_thickness_m", 0.40 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25EdgeT, "ok"), "Test 25 single-wall thickness 0.40 failed");
+
                 Dictionary<string, object> r25St = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
                     doc, "dynamic_architecture",
                     new Dictionary<string, object> { { "action", "status" } }
                 });
                 AssertTrue(GetBoolVal(r25St, "ok"), "Test 25 post-drag status failed");
+
+                Dictionary<string, object> r25Dedup = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "create_dynamic_room",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "create" },
+                        { "name", "غرفة بديلة" },
+                        { "width_m", 6.0 },
+                        { "depth_m", 4.0 },
+                        { "origin_m", new List<object> { 30.0, 0.0 } },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25Dedup, "ok"), "Test 25 overlap replace failed");
+                AssertTrue(Convert.ToInt32(r25Dedup["rooms_count"], CultureInfo.InvariantCulture) == 1, "Test 25 overlapping create_dynamic_room should auto-replace duplicate stacked rooms");
                 ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");

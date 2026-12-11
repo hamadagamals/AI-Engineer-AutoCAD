@@ -1750,10 +1750,7 @@ namespace AIEngineer.AutoCAD
             if (db == null) return 1.0;
             try
             {
-                UnitsValue ins = db.Insunits;
-                if (ins == UnitsValue.Millimeters) return 1000.0;
-                if (ins == UnitsValue.Centimeters) return 100.0;
-                if (ins == UnitsValue.Decimeters) return 10.0;
+                return CadToolExecutor.GetDynWallUnitsPerM(db);
             }
             catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.GetUnits", ex); }
             return 1.0;
@@ -2352,7 +2349,7 @@ namespace AIEngineer.AutoCAD
             int roomIdx, edgeIdx;
             double distM, ratio;
             Point2d ptM = new Point2d(pickedPt.X / unitsPerM, pickedPt.Y / unitsPerM);
-            if (!CadToolExecutor.FindClosestWallEdgeM(state, ptM, out roomIdx, out edgeIdx, out distM, out ratio) || distM > 1.50)
+            if (!CadToolExecutor.FindClosestWallEdgeM(state, ptM, out roomIdx, out edgeIdx, out distM, out ratio) || distM > 2.50)
             {
                 doc.Editor.WriteMessage("\n[AI-Engineer] لم يتم العثور على حائط قريب من نقطة الاختيار.\n");
                 return;
@@ -2469,7 +2466,7 @@ namespace AIEngineer.AutoCAD
             int roomIdx, edgeIdx;
             double distM, ratio;
             Point2d ptM = new Point2d(pickedPt.X / unitsPerM, pickedPt.Y / unitsPerM);
-            if (!CadToolExecutor.FindClosestWallEdgeM(state, ptM, out roomIdx, out edgeIdx, out distM, out ratio) || distM > 1.50)
+            if (!CadToolExecutor.FindClosestWallEdgeM(state, ptM, out roomIdx, out edgeIdx, out distM, out ratio) || distM > 2.50)
             {
                 doc.Editor.WriteMessage("\n[AI-Engineer] لم يتم العثور على حائط قريب من النقطة.\n");
                 return;
@@ -2532,7 +2529,7 @@ namespace AIEngineer.AutoCAD
             int roomIdx, edgeIdx;
             double distM, ratio;
             Point2d ptM = new Point2d(pickedPt.X / unitsPerM, pickedPt.Y / unitsPerM);
-            if (!CadToolExecutor.FindClosestWallEdgeM(state, ptM, out roomIdx, out edgeIdx, out distM, out ratio) || distM > 1.50)
+            if (!CadToolExecutor.FindClosestWallEdgeM(state, ptM, out roomIdx, out edgeIdx, out distM, out ratio) || distM > 2.50)
             {
                 doc.Editor.WriteMessage("\n[AI-Engineer] لم يتم العثور على حائط قريب.\n");
                 return;
@@ -2584,7 +2581,7 @@ namespace AIEngineer.AutoCAD
             int roomIdx, edgeIdx;
             double distM, ratio;
             Point2d ptM = new Point2d(pickedPt.X / unitsPerM, pickedPt.Y / unitsPerM);
-            if (!CadToolExecutor.FindClosestWallEdgeM(state, ptM, out roomIdx, out edgeIdx, out distM, out ratio) || distM > 1.50)
+            if (!CadToolExecutor.FindClosestWallEdgeM(state, ptM, out roomIdx, out edgeIdx, out distM, out ratio) || distM > 2.50)
             {
                 doc.Editor.WriteMessage("\n[AI-Engineer] لم يتم العثور على جدار قريب من النقطة.\n");
                 return;
@@ -2685,7 +2682,7 @@ namespace AIEngineer.AutoCAD
             int roomIdx, edgeIdx;
             double distM, ratio;
             Point2d ptM = new Point2d(pickedPt.X / unitsPerM, pickedPt.Y / unitsPerM);
-            if (!CadToolExecutor.FindClosestWallEdgeM(state, ptM, out roomIdx, out edgeIdx, out distM, out ratio) || distM > 1.50)
+            if (!CadToolExecutor.FindClosestWallEdgeM(state, ptM, out roomIdx, out edgeIdx, out distM, out ratio) || distM > 2.50)
             {
                 doc.Editor.WriteMessage("\n[AI-Engineer] لم يتم العثور على جدار قريب.\n");
                 return;
