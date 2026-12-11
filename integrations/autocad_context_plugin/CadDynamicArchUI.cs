@@ -33,6 +33,7 @@ namespace AIEngineer.AutoCAD
         private static readonly HashSet<IntPtr> s_pendingIdleSyncDbs = new HashSet<IntPtr>();
         private static readonly Dictionary<IntPtr, List<GripData>> s_retainedWallGrips = new Dictionary<IntPtr, List<GripData>>();
         private static readonly Dictionary<IntPtr, List<GripData>> s_retainedOpeningGrips = new Dictionary<IntPtr, List<GripData>>();
+        private static readonly Dictionary<IntPtr, List<GripData>> s_retainedLabelGrips = new Dictionary<IntPtr, List<GripData>>();
         private static DynArchQuickBarForm s_quickBarInstance = null;
         private static DynWallGripOverrule s_wallGripOverrule;
         private static DynWallMultiModesGripPE s_wallMultiModePE;
@@ -155,6 +156,7 @@ namespace AIEngineer.AutoCAD
                     s_pendingIdleSyncDbs.Clear();
                     s_retainedWallGrips.Clear();
                     s_retainedOpeningGrips.Clear();
+                    s_retainedLabelGrips.Clear();
                 }
                 if (s_quickBarInstance != null && !s_quickBarInstance.IsDisposed)
                 {
@@ -189,6 +191,7 @@ namespace AIEngineer.AutoCAD
                     s_pendingIdleSyncDbs.Clear();
                     s_retainedWallGrips.Clear();
                     s_retainedOpeningGrips.Clear();
+                    s_retainedLabelGrips.Clear();
                 }
                 if (s_quickBarInstance != null && !s_quickBarInstance.IsDisposed)
                 {
@@ -449,44 +452,6 @@ namespace AIEngineer.AutoCAD
             End = 2
         }
 
-        private static AlignedDimension CreateMinimalDynAlignedDim(Database db, Point3d a, Point3d b, Point2d cenU, double unitsPerM)
-        {
-            if (s_isQuitting || db == null || db.IsDisposed) return null;
-            ObjectId styleId = db.Dimstyle;
-            if (styleId.IsNull) return null;
-
-            double dx = b.X - a.X;
-            double dy = b.Y - a.Y;
-            double len = Math.Sqrt(dx * dx + dy * dy);
-            if (len < 0.08 * unitsPerM) return null;
-            double ux = dx / len, uy = dy / len;
-            double nx = -uy, ny = ux;
-            double midX = (a.X + b.X) * 0.5, midY = (a.Y + b.Y) * 0.5;
-            if ((midX - cenU.X) * nx + (midY - cenU.Y) * ny < 0.0)
-            {
-                nx = -nx;
-                ny = -ny;
-            }
-            Point3d dimPt = new Point3d(midX + nx * 0.42 * unitsPerM, midY + ny * 0.42 * unitsPerM, 0.0);
-            AlignedDimension ad = new AlignedDimension(
-                a,
-                b,
-                dimPt,
-                string.Format(CultureInfo.InvariantCulture, "{0:0.00} م", len / unitsPerM),
-                styleId);
-            ad.SetDatabaseDefaults(db);
-            ad.DimensionStyle = styleId;
-            ad.Dimscale = 1.0;
-            ad.Dimtxt = 0.11 * unitsPerM;
-            ad.Dimasz = 0.035 * unitsPerM;
-            ad.Dimexe = 0.03 * unitsPerM;
-            ad.Dimexo = 0.03 * unitsPerM;
-            ad.Dimgap = 0.04 * unitsPerM;
-            ad.Dimtih = false;
-            ad.Dimtoh = false;
-            return ad;
-        }
-
         private sealed class DynWallGripData : GripData
         {
             public readonly DynGripKind Kind;
@@ -509,9 +474,7 @@ namespace AIEngineer.AutoCAD
 
             public override bool WorldDraw(WorldDraw wd, ObjectId entityId, DrawType type, Point3d? imageGripPoint, double dGripSize)
             {
-                if (s_isQuitting) return false;
-                if (Kind != DynGripKind.Midpoint)
-                    return base.WorldDraw(wd, entityId, type, imageGripPoint, dGripSize);
+                // Always defer to ViewportDraw so native base.WorldDraw cannot fault on IsPerViewport grips
                 return false;
             }
 
@@ -530,7 +493,7 @@ namespace AIEngineer.AutoCAD
 
             public override bool ViewportDraw(ViewportDraw vd, ObjectId entityId, DrawType type, Point3d? imageGripPoint, int gripSizeInPixels)
             {
-                if (s_isQuitting || Kind != DynGripKind.Midpoint || vd == null)
+                if (s_isQuitting || vd == null)
                     return false;
                 try
                 {
@@ -538,6 +501,23 @@ namespace AIEngineer.AutoCAD
                     Point2d pix = vd.Viewport.GetNumPixelsInUnitSquare(center);
                     double pxPerUnit = Math.Max(1e-6, (pix.X + pix.Y) * 0.5);
                     double unitSize = Math.Max(0.01, (gripSizeInPixels > 0 ? gripSizeInPixels : 5) / pxPerUnit);
+
+                    if (Kind != DynGripKind.Midpoint)
+                    {
+                        double halfBox = unitSize * 0.95;
+                        short boxCol = (type == DrawType.HoverGrip || type == DrawType.HotGrip || type == DrawType.DragImageGrip) ? (short)2 : (short)5;
+                        using (Point3dCollection cornerBox = new Point3dCollection())
+                        {
+                            cornerBox.Add(new Point3d(center.X - halfBox, center.Y - halfBox, center.Z));
+                            cornerBox.Add(new Point3d(center.X + halfBox, center.Y - halfBox, center.Z));
+                            cornerBox.Add(new Point3d(center.X + halfBox, center.Y + halfBox, center.Z));
+                            cornerBox.Add(new Point3d(center.X - halfBox, center.Y + halfBox, center.Z));
+                            vd.SubEntityTraits.Color = boxCol;
+                            vd.SubEntityTraits.FillType = FillType.FillAlways;
+                            vd.Geometry.Polygon(cornerBox);
+                        }
+                        return true;
+                    }
 
                     double dx = LineEnd.X - LineStart.X;
                     double dy = LineEnd.Y - LineStart.Y;
@@ -673,95 +653,6 @@ namespace AIEngineer.AutoCAD
                     items.Add(new DynGripMenuItem("📏 تغيير سمك الجدار...", delegate { SendGripActionCommand(pt, "_AIENGDYNTHICK "); }));
                 }
                 return items;
-            }
-
-            public override DynamicDimensionDataCollection GetHoverDimensionData(ObjectId entityId, double dimScale)
-            {
-                if (Kind != DynGripKind.Midpoint) return null;
-                return BuildConnectedWallDimsCollection();
-            }
-
-            public override DynamicDimensionDataCollection GetHotGripDimensionData(ObjectId entityId, double dimScale)
-            {
-                return null;
-            }
-
-            private DynamicDimensionDataCollection BuildConnectedWallDimsCollection()
-            {
-                if (s_isQuitting) return null;
-                try
-                {
-                    Database db = DbRef;
-                    if ((db == null || db.IsDisposed) && AcadApp.DocumentManager != null && AcadApp.DocumentManager.MdiActiveDocument != null)
-                        db = AcadApp.DocumentManager.MdiActiveDocument.Database;
-                    if (db == null || db.IsDisposed) return null;
-
-                    CadToolExecutor.DynArchState st = CadToolExecutor.GetCachedDynArchStateIfPresent(db);
-                    if (st != null && st.Active && st.Rooms.Count > 0)
-                    {
-                        Point2d midM = new Point2d(((LineStart.X + LineEnd.X) * 0.5) / UnitsPerM, ((LineStart.Y + LineEnd.Y) * 0.5) / UnitsPerM);
-                        int rIdx, eIdx;
-                        double distM, ratio;
-                        if (CadToolExecutor.FindClosestWallEdgeM(st, midM, out rIdx, out eIdx, out distM, out ratio) && distM <= 1.0)
-                        {
-                            CadToolExecutor.DynRoomRecord rm = st.Rooms[rIdx];
-                            int n = rm.Vertices.Count;
-                            if (n >= 3)
-                            {
-                                double cx = 0.0, cy = 0.0;
-                                for (int vi = 0; vi < n; vi++)
-                                {
-                                    cx += rm.Vertices[vi].X * UnitsPerM;
-                                    cy += rm.Vertices[vi].Y * UnitsPerM;
-                                }
-                                Point2d cenU = new Point2d(cx / n, cy / n);
-                                DynamicDimensionDataCollection col = new DynamicDimensionDataCollection();
-                                int[] adjEdges = new int[] { (eIdx - 1 + n) % n, (eIdx + 1) % n };
-                                for (int ai = 0; ai < adjEdges.Length; ai++)
-                                {
-                                    if (ai == 1 && adjEdges[1] == adjEdges[0]) continue;
-                                    int ei = adjEdges[ai];
-                                    CadToolExecutor.DynVertex2d va = rm.Vertices[ei];
-                                    CadToolExecutor.DynVertex2d vb = rm.Vertices[(ei + 1) % n];
-                                    AlignedDimension ad = CreateMinimalDynAlignedDim(
-                                        db,
-                                        new Point3d(va.X * UnitsPerM, va.Y * UnitsPerM, 0.0),
-                                        new Point3d(vb.X * UnitsPerM, vb.Y * UnitsPerM, 0.0),
-                                        cenU,
-                                        UnitsPerM);
-                                    if (ad != null)
-                                    {
-                                        DynamicDimensionData dd = new DynamicDimensionData(ad, false, false);
-                                        dd.Visible = true;
-                                        dd.Focal = true;
-                                        col.Add(dd);
-                                    }
-                                }
-                                if (col.Count > 0) return col;
-                            }
-                        }
-                    }
-
-                    // Fallback single-wall dimension if state snapshot unavailable
-                    AlignedDimension fallback = CreateMinimalDynAlignedDim(
-                        db,
-                        LineStart,
-                        LineEnd,
-                        new Point2d((LineStart.X + LineEnd.X) * 0.5, (LineStart.Y + LineEnd.Y) * 0.5),
-                        UnitsPerM);
-                    if (fallback == null) return null;
-                    DynamicDimensionDataCollection fbCol = new DynamicDimensionDataCollection();
-                    DynamicDimensionData fdd = new DynamicDimensionData(fallback, false, false);
-                    fdd.Visible = true;
-                    fdd.Focal = true;
-                    fbCol.Add(fdd);
-                    return fbCol;
-                }
-                catch (System.Exception ex)
-                {
-                    CadDiagnosticLog.Warn("DynArchUI.GripHoverDim", ex);
-                    return null;
-                }
             }
 
             public override void OnGripStatusChanged(ObjectId entityId, Status newStatus)
@@ -972,67 +863,91 @@ namespace AIEngineer.AutoCAD
 
             public override bool GetGripModes(Entity entity, GripData grip, GripModeCollection modes, ref uint curMode)
             {
-                Line ln = entity as Line;
-                if (ln == null || modes == null || !IsDynWallLine(ln))
-                    return false;
+                try
+                {
+                    Line ln = entity as Line;
+                    if (s_isQuitting || ln == null || ln.IsErased || ln.Database == null || modes == null || !IsDynWallLine(ln))
+                        return false;
 
-                modes.Clear();
-                if (IsMidpointGrip(ln, grip))
-                {
-                    modes.Add(MakeMode(1, "تحريك الجدار (X / Y فقط)", "اسحب الجدار باستقامة عمودية X أو Y بدون ميل", GripMode.ActionType.DragOn, "", GripMode.CursorType.CursorNone));
-                    modes.Add(MakeMode(2, "➕ إضافة نقطة هنا (Add Point)", "أضف نقطة تقسيم على الخط مثل Polyline لتشكيله L أو U", GripMode.ActionType.Command, "_AIENGDYNADDPT ", GripMode.CursorType.CursorCrosshairPlus));
-                    modes.Add(MakeMode(3, "📏 تغيير سمك الجدار...", "تحكم في سمك هذا الجدار (0.12 / 0.20 / 0.25 م)", GripMode.ActionType.Command, "_AIENGDYNTHICK ", GripMode.CursorType.CursorCrosshairLine));
-                    modes.Add(MakeMode(4, "🔀 كسر هنا إلى حرف L", "اكسر الحائط عند هذه النقطة لعمل حرف L مباشرة", GripMode.ActionType.Command, "_AIENGDYNSPLIT ", GripMode.CursorType.CursorCrosshairPlus));
-                    modes.Add(MakeMode(5, "🔲 عمل تجويف (حرف U)", "اعمل تجويف حرف U في هذا الحائط", GripMode.ActionType.Command, "_AIENGDYNNOTCH ", GripMode.CursorType.CursorCrosshairPlus));
-                    modes.Add(MakeMode(6, "〰 تحويل إلى كيرف (قوس)", "حوّل هذا الحائط إلى منحنى / قوس", GripMode.ActionType.Command, "_AIENGDYNCURVE ", GripMode.CursorType.CursorCrosshairCurve));
-                    modes.Add(MakeMode(7, "🧱 تحريك الغرفة وتسييح الجدران", "انقل الغرفة مع جذب وتسييح الجدران المشتركة", GripMode.ActionType.Command, "_AIENGDYNMOVE ", GripMode.CursorType.CursorCrosshairLine));
-                    modes.Add(MakeMode(8, "🪟 إضافة شباك هنا", "ضع شباكاً ديناميكياً في هذا الموضع", GripMode.ActionType.Command, "_AIENGDYNWIN ", GripMode.CursorType.CursorCrosshairPlus));
-                    modes.Add(MakeMode(9, "🚪 إضافة باب هنا", "ضع باباً ديناميكياً في هذا الموضع", GripMode.ActionType.Command, "_AIENGDYNDOOR ", GripMode.CursorType.CursorCrosshairPlus));
+                    modes.Clear();
+                    if (IsMidpointGrip(ln, grip))
+                    {
+                        modes.Add(MakeMode(1, "تحريك الجدار (X / Y فقط)", "اسحب الجدار باستقامة عمودية X أو Y بدون ميل", GripMode.ActionType.DragOn, "", GripMode.CursorType.CursorNone));
+                        modes.Add(MakeMode(2, "➕ إضافة نقطة هنا (Add Point)", "أضف نقطة تقسيم على الخط مثل Polyline لتشكيله L أو U", GripMode.ActionType.Command, "_AIENGDYNADDPT ", GripMode.CursorType.CursorCrosshairPlus));
+                        modes.Add(MakeMode(3, "📏 تغيير سمك الجدار...", "تحكم في سمك هذا الجدار (0.12 / 0.20 / 0.25 م)", GripMode.ActionType.Command, "_AIENGDYNTHICK ", GripMode.CursorType.CursorCrosshairLine));
+                        modes.Add(MakeMode(4, "🔀 كسر هنا إلى حرف L", "اكسر الحائط عند هذه النقطة لعمل حرف L مباشرة", GripMode.ActionType.Command, "_AIENGDYNSPLIT ", GripMode.CursorType.CursorCrosshairPlus));
+                        modes.Add(MakeMode(5, "🔲 عمل تجويف (حرف U)", "اعمل تجويف حرف U في هذا الحائط", GripMode.ActionType.Command, "_AIENGDYNNOTCH ", GripMode.CursorType.CursorCrosshairPlus));
+                        modes.Add(MakeMode(6, "〰 تحويل إلى كيرف (قوس)", "حوّل هذا الحائط إلى منحنى / قوس", GripMode.ActionType.Command, "_AIENGDYNCURVE ", GripMode.CursorType.CursorCrosshairCurve));
+                        modes.Add(MakeMode(7, "🧱 تحريك الغرفة وتسييح الجدران", "انقل الغرفة مع جذب وتسييح الجدران المشتركة", GripMode.ActionType.Command, "_AIENGDYNMOVE ", GripMode.CursorType.CursorCrosshairLine));
+                        modes.Add(MakeMode(8, "🪟 إضافة شباك هنا", "ضع شباكاً ديناميكياً في هذا الموضع", GripMode.ActionType.Command, "_AIENGDYNWIN ", GripMode.CursorType.CursorCrosshairPlus));
+                        modes.Add(MakeMode(9, "🚪 إضافة باب هنا", "ضع باباً ديناميكياً في هذا الموضع", GripMode.ActionType.Command, "_AIENGDYNDOOR ", GripMode.CursorType.CursorCrosshairPlus));
+                    }
+                    else
+                    {
+                        modes.Add(MakeMode(1, "تحريك الطرف (X / Y فقط)", "حرّك طرف الحائط باستقامة X أو Y", GripMode.ActionType.DragOn, "", GripMode.CursorType.CursorNone));
+                        modes.Add(MakeMode(2, "➕ إضافة نقطة على الجدار", "أضف نقطة كسر على هذا الجدار", GripMode.ActionType.Command, "_AIENGDYNADDPT ", GripMode.CursorType.CursorCrosshairPlus));
+                        modes.Add(MakeMode(3, "❌ حذف هذه النقطة", "احذف النقطة لدمج الضلعين في خط واحد", GripMode.ActionType.Command, "_AIENGDYNDELPT ", GripMode.CursorType.CursorCrosshairMinus));
+                        modes.Add(MakeMode(4, "🔀 كسر الجدار (حرف L)", "اكسر الحائط عند هذه الزاوية أو الجدار لعمل حرف L", GripMode.ActionType.Command, "_AIENGDYNSPLIT ", GripMode.CursorType.CursorCrosshairPlus));
+                        modes.Add(MakeMode(5, "🔲 عمل تجويف (حرف U)", "اعمل تجويف حرف U في الجدار", GripMode.ActionType.Command, "_AIENGDYNNOTCH ", GripMode.CursorType.CursorCrosshairPlus));
+                        modes.Add(MakeMode(6, "📏 تغيير سمك الجدار...", "غيّر سمك الحوائط", GripMode.ActionType.Command, "_AIENGDYNTHICK ", GripMode.CursorType.CursorCrosshairLine));
+                    }
+                    curMode = 1;
+                    return true;
                 }
-                else
+                catch (System.Exception ex)
                 {
-                    modes.Add(MakeMode(1, "تحريك الطرف (X / Y فقط)", "حرّك طرف الحائط باستقامة X أو Y", GripMode.ActionType.DragOn, "", GripMode.CursorType.CursorNone));
-                    modes.Add(MakeMode(2, "➕ إضافة نقطة على الجدار", "أضف نقطة كسر على هذا الجدار", GripMode.ActionType.Command, "_AIENGDYNADDPT ", GripMode.CursorType.CursorCrosshairPlus));
-                    modes.Add(MakeMode(3, "❌ حذف هذه النقطة", "احذف النقطة لدمج الضلعين في خط واحد", GripMode.ActionType.Command, "_AIENGDYNDELPT ", GripMode.CursorType.CursorCrosshairMinus));
-                    modes.Add(MakeMode(4, "🔀 كسر الجدار (حرف L)", "اكسر الحائط عند هذه الزاوية أو الجدار لعمل حرف L", GripMode.ActionType.Command, "_AIENGDYNSPLIT ", GripMode.CursorType.CursorCrosshairPlus));
-                    modes.Add(MakeMode(5, "🔲 عمل تجويف (حرف U)", "اعمل تجويف حرف U في الجدار", GripMode.ActionType.Command, "_AIENGDYNNOTCH ", GripMode.CursorType.CursorCrosshairPlus));
-                    modes.Add(MakeMode(6, "📏 تغيير سمك الجدار...", "غيّر سمك الحوائط", GripMode.ActionType.Command, "_AIENGDYNTHICK ", GripMode.CursorType.CursorCrosshairLine));
+                    CadDiagnosticLog.Warn("DynArchUI.WallGetModes", ex);
+                    return false;
                 }
-                curMode = s_currentGripModeId;
-                return true;
             }
 
             public override uint CurrentModeId(Entity entity, GripData grip)
             {
-                Line ln = entity as Line;
-                if (ln == null || !IsDynWallLine(ln)) return 0;
-                return s_currentGripModeId;
+                try
+                {
+                    Line ln = entity as Line;
+                    if (s_isQuitting || ln == null || ln.IsErased || !IsDynWallLine(ln)) return 0;
+                    return s_currentGripModeId;
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.WallCurModeId", ex); return 0; }
             }
 
             public override GripMode CurrentMode(Entity entity, GripData grip)
             {
-                Line ln = entity as Line;
-                if (s_isQuitting || ln == null || !IsDynWallLine(ln))
-                    return null;
-                if (IsMidpointGrip(ln, grip))
-                    return MakeMode(1, "تحريك الجدار (X / Y فقط)", "اسحب الجدار باستقامة عمودية X أو Y بدون ميل", GripMode.ActionType.DragOn, "", GripMode.CursorType.CursorNone);
-                return MakeMode(1, "تحريك الطرف (X / Y فقط)", "حرّك طرف الحائط باستقامة X أو Y", GripMode.ActionType.DragOn, "", GripMode.CursorType.CursorNone);
+                try
+                {
+                    Line ln = entity as Line;
+                    if (s_isQuitting || ln == null || ln.IsErased || ln.Database == null || !IsDynWallLine(ln))
+                        return null;
+                    if (IsMidpointGrip(ln, grip))
+                        return MakeMode(1, "تحريك الجدار (X / Y فقط)", "اسحب الجدار باستقامة عمودية X أو Y بدون ميل", GripMode.ActionType.DragOn, "", GripMode.CursorType.CursorNone);
+                    return MakeMode(1, "تحريك الطرف (X / Y فقط)", "حرّك طرف الحائط باستقامة X أو Y", GripMode.ActionType.DragOn, "", GripMode.CursorType.CursorNone);
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.WallCurMode", ex); return null; }
             }
 
             public override bool SetCurrentMode(Entity entity, GripData grip, uint modeId)
             {
-                Line ln = entity as Line;
-                if (ln == null || !IsDynWallLine(ln)) return false;
-                s_currentGripModeId = modeId;
-                if (grip != null && modeId >= 2)
-                    SetPendingGripTarget(grip.GripPoint);
-                return true;
+                try
+                {
+                    Line ln = entity as Line;
+                    if (s_isQuitting || ln == null || ln.IsErased || !IsDynWallLine(ln)) return false;
+                    s_currentGripModeId = modeId;
+                    if (grip != null && modeId >= 2)
+                        SetPendingGripTarget(grip.GripPoint);
+                    return true;
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.WallSetMode", ex); return false; }
             }
 
             public override GripType GetGripType(Entity entity, GripData grip)
             {
-                Line ln = entity as Line;
-                if (ln != null && IsDynWallLine(ln)) return GripType.Primary;
+                try
+                {
+                    Line ln = entity as Line;
+                    if (ln != null && !ln.IsErased && IsDynWallLine(ln)) return GripType.Primary;
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.WallGripType", ex); }
                 return GripType.Secondary;
             }
 
@@ -1077,9 +992,6 @@ namespace AIEngineer.AutoCAD
 
             public override bool WorldDraw(WorldDraw wd, ObjectId entityId, DrawType type, Point3d? imageGripPoint, double dGripSize)
             {
-                if (s_isQuitting) return false;
-                if (Kind == DynOpeningGripKind.Center)
-                    return base.WorldDraw(wd, entityId, type, imageGripPoint, dGripSize);
                 return false;
             }
 
@@ -1101,7 +1013,7 @@ namespace AIEngineer.AutoCAD
 
             public override bool ViewportDraw(ViewportDraw vd, ObjectId entityId, DrawType type, Point3d? imageGripPoint, int gripSizeInPixels)
             {
-                if (s_isQuitting || Kind == DynOpeningGripKind.Center || vd == null)
+                if (s_isQuitting || vd == null)
                     return false;
                 try
                 {
@@ -1109,6 +1021,22 @@ namespace AIEngineer.AutoCAD
                     Point2d pix = vd.Viewport.GetNumPixelsInUnitSquare(p);
                     double pxPerUnit = Math.Max(1e-6, (pix.X + pix.Y) * 0.5);
                     double unitSize = Math.Max(0.01, (gripSizeInPixels > 0 ? gripSizeInPixels : 5) / pxPerUnit);
+
+                    if (Kind == DynOpeningGripKind.Center)
+                    {
+                        double r = unitSize * 1.15;
+                        using (Point3dCollection centerBox = new Point3dCollection())
+                        {
+                            centerBox.Add(new Point3d(p.X - r, p.Y - r, p.Z));
+                            centerBox.Add(new Point3d(p.X + r, p.Y - r, p.Z));
+                            centerBox.Add(new Point3d(p.X + r, p.Y + r, p.Z));
+                            centerBox.Add(new Point3d(p.X - r, p.Y + r, p.Z));
+                            vd.SubEntityTraits.Color = (type == DrawType.HoverGrip || type == DrawType.HotGrip || type == DrawType.DragImageGrip) ? (short)2 : (short)3;
+                            vd.SubEntityTraits.FillType = FillType.FillAlways;
+                            vd.Geometry.Polygon(centerBox);
+                        }
+                        return true;
+                    }
 
                     double dirSign = (Kind == DynOpeningGripKind.RightArrow) ? 1.0 : -1.0;
                     double ux = Math.Cos(AngleRad) * dirSign;
@@ -1164,45 +1092,6 @@ namespace AIEngineer.AutoCAD
                     items.Add(new DynGripMenuItem("🔄 عكس اتجاه الفتح (Flip)", delegate { SendGripActionCommand(pt, "_AIENGDYNFLIPOP ", opId); }));
                 items.Add(new DynGripMenuItem("❌ حذف ال" + (OpeningKind == "window" ? "شباك" : "باب"), delegate { SendGripActionCommand(pt, "_AIENGDYNDELOP ", opId); }));
                 return items;
-            }
-
-            public override DynamicDimensionDataCollection GetHoverDimensionData(ObjectId entityId, double dimScale)
-            {
-                return BuildOpeningWidthDim();
-            }
-
-            public override DynamicDimensionDataCollection GetHotGripDimensionData(ObjectId entityId, double dimScale)
-            {
-                return null;
-            }
-
-            private DynamicDimensionDataCollection BuildOpeningWidthDim()
-            {
-                if (s_isQuitting) return null;
-                try
-                {
-                    Database db = DbRef;
-                    if ((db == null || db.IsDisposed) && AcadApp.DocumentManager != null && AcadApp.DocumentManager.MdiActiveDocument != null)
-                        db = AcadApp.DocumentManager.MdiActiveDocument.Database;
-                    if (db == null || db.IsDisposed) return null;
-
-                    Vector3d u = new Vector3d(Math.Cos(AngleRad), Math.Sin(AngleRad), 0.0);
-                    Point3d a = CenterPt - u * (WidthM * 0.5 * UnitsPerM);
-                    Point3d b = CenterPt + u * (WidthM * 0.5 * UnitsPerM);
-                    AlignedDimension ad = CreateMinimalDynAlignedDim(db, a, b, new Point2d(CenterPt.X, CenterPt.Y), UnitsPerM);
-                    if (ad == null) return null;
-                    DynamicDimensionDataCollection col = new DynamicDimensionDataCollection();
-                    DynamicDimensionData dd = new DynamicDimensionData(ad, false, false);
-                    dd.Visible = true;
-                    dd.Focal = true;
-                    col.Add(dd);
-                    return col;
-                }
-                catch (System.Exception ex)
-                {
-                    CadDiagnosticLog.Warn("DynArchUI.OpHoverDim", ex);
-                    return null;
-                }
             }
 
             public override void OnGripStatusChanged(ObjectId entityId, Status newStatus)
@@ -1329,59 +1218,85 @@ namespace AIEngineer.AutoCAD
 
             public override bool GetGripModes(Entity entity, GripData grip, GripModeCollection modes, ref uint curMode)
             {
-                BlockReference br = entity as BlockReference;
-                string opId, opKind;
-                double widthM;
-                if (br == null || modes == null || !TryParseDynOpeningPayload(br, out opId, out opKind, out widthM))
-                    return false;
+                try
+                {
+                    BlockReference br = entity as BlockReference;
+                    string opId, opKind;
+                    double widthM;
+                    if (s_isQuitting || br == null || br.IsErased || br.Database == null || modes == null || !TryParseDynOpeningPayload(br, out opId, out opKind, out widthM))
+                        return false;
 
-                modes.Clear();
-                modes.Add(MakeMode(1, "تحريك / شد العرض بالماوس", "اسحب المركز للتحريك على الحائط أو السهم لضبط العرض", GripMode.ActionType.DragOn, ""));
-                modes.Add(MakeMode(2, "📏 إدخال العرض بالمتر...", "غيّر عرض الباب أو الشباك بقيمة دقيقة", GripMode.ActionType.Command, "_AIENGDYNOPWIDTH "));
-                modes.Add(MakeMode(3, "📐 إدخال السماكة/العمق بالمتر...", "غيّر سماكة/عمق إطار الباب أو الشباك", GripMode.ActionType.Command, "_AIENGDYNOPTHICK "));
-                if (opKind != "window")
-                    modes.Add(MakeMode(4, "🔄 عكس اتجاه الفتح (Flip)", "اقلب اتجاه فتح ضلفة الباب", GripMode.ActionType.Command, "_AIENGDYNFLIPOP "));
-                modes.Add(MakeMode(5, "❌ حذف من الحائط", "احذف الباب أو الشباك وأغلق الجدار تلقائياً", GripMode.ActionType.Command, "_AIENGDYNDELOP "));
-                curMode = s_currentOpeningModeId;
-                return true;
+                    modes.Clear();
+                    modes.Add(MakeMode(1, "تحريك / شد العرض بالماوس", "اسحب المركز للتحريك على الحائط أو السهم لضبط العرض", GripMode.ActionType.DragOn, ""));
+                    modes.Add(MakeMode(2, "📏 إدخال العرض بالمتر...", "غيّر عرض الباب أو الشباك بقيمة دقيقة", GripMode.ActionType.Command, "_AIENGDYNOPWIDTH "));
+                    modes.Add(MakeMode(3, "📐 إدخال السماكة/العمق بالمتر...", "غيّر سماكة/عمق إطار الباب أو الشباك", GripMode.ActionType.Command, "_AIENGDYNOPTHICK "));
+                    if (opKind != "window")
+                        modes.Add(MakeMode(4, "🔄 عكس اتجاه الفتح (Flip)", "اقلب اتجاه فتح ضلفة الباب", GripMode.ActionType.Command, "_AIENGDYNFLIPOP "));
+                    modes.Add(MakeMode(5, "❌ حذف من الحائط", "احذف الباب أو الشباك وأغلق الجدار تلقائياً", GripMode.ActionType.Command, "_AIENGDYNDELOP "));
+                    curMode = 1;
+                    return true;
+                }
+                catch (System.Exception ex)
+                {
+                    CadDiagnosticLog.Warn("DynArchUI.OpGetModes", ex);
+                    return false;
+                }
             }
 
             public override uint CurrentModeId(Entity entity, GripData grip)
             {
-                string id, kind;
-                double w;
-                if (s_isQuitting || !TryParseDynOpeningPayload(entity as BlockReference, out id, out kind, out w)) return 0;
-                return s_currentOpeningModeId;
+                try
+                {
+                    string id, kind;
+                    double w;
+                    BlockReference br = entity as BlockReference;
+                    if (s_isQuitting || br == null || br.IsErased || !TryParseDynOpeningPayload(br, out id, out kind, out w)) return 0;
+                    return s_currentOpeningModeId;
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.OpCurModeId", ex); return 0; }
             }
 
             public override GripMode CurrentMode(Entity entity, GripData grip)
             {
-                BlockReference br = entity as BlockReference;
-                string opId, opKind;
-                double w;
-                if (s_isQuitting || br == null || !TryParseDynOpeningPayload(br, out opId, out opKind, out w))
-                    return null;
-                return MakeMode(1, "تحريك / شد العرض بالماوس", "اسحب المركز للتحريك على الحائط أو السهم لضبط العرض", GripMode.ActionType.DragOn, "");
+                try
+                {
+                    BlockReference br = entity as BlockReference;
+                    string opId, opKind;
+                    double w;
+                    if (s_isQuitting || br == null || br.IsErased || br.Database == null || !TryParseDynOpeningPayload(br, out opId, out opKind, out w))
+                        return null;
+                    return MakeMode(1, "تحريك / شد العرض بالماوس", "اسحب المركز للتحريك على الحائط أو السهم لضبط العرض", GripMode.ActionType.DragOn, "");
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.OpCurMode", ex); return null; }
             }
 
             public override bool SetCurrentMode(Entity entity, GripData grip, uint modeId)
             {
-                BlockReference br = entity as BlockReference;
-                string opId, opKind;
-                double w;
-                if (br == null || !TryParseDynOpeningPayload(br, out opId, out opKind, out w)) return false;
-                s_currentOpeningModeId = modeId;
-                if (modeId >= 2)
-                    SetPendingGripTarget(br.Position, opId);
-                return true;
+                try
+                {
+                    BlockReference br = entity as BlockReference;
+                    string opId, opKind;
+                    double w;
+                    if (s_isQuitting || br == null || br.IsErased || !TryParseDynOpeningPayload(br, out opId, out opKind, out w)) return false;
+                    s_currentOpeningModeId = modeId;
+                    if (modeId >= 2)
+                        SetPendingGripTarget(br.Position, opId);
+                    return true;
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.OpSetMode", ex); return false; }
             }
 
             public override GripType GetGripType(Entity entity, GripData grip)
             {
-                string id, kind;
-                double w;
-                if (TryParseDynOpeningPayload(entity as BlockReference, out id, out kind, out w))
-                    return GripType.Primary;
+                try
+                {
+                    string id, kind;
+                    double w;
+                    BlockReference br = entity as BlockReference;
+                    if (br != null && !br.IsErased && TryParseDynOpeningPayload(br, out id, out kind, out w))
+                        return GripType.Primary;
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.OpGripType", ex); }
                 return GripType.Secondary;
             }
 
@@ -1442,6 +1357,12 @@ namespace AIEngineer.AutoCAD
                 UnitsPerM = unitsPerM > 1e-6 ? unitsPerM : 1.0;
                 DbRef = dbRef;
                 GizmosEnabled = false;
+                IsPerViewport = true;
+            }
+
+            public override bool WorldDraw(WorldDraw wd, ObjectId entityId, DrawType type, Point3d? imageGripPoint, double dGripSize)
+            {
+                return false;
             }
 
             public override string GetTooltip()
@@ -1535,7 +1456,7 @@ namespace AIEngineer.AutoCAD
                                 }
                                 if (snapped)
                                 {
-                                    vd.Geometry.Text(center + new Vector3d(0.2 * UnitsPerM, 0.2 * UnitsPerM, 0.0), Vector3d.ZAxis, Vector3d.XAxis, 0.14 * UnitsPerM, 1.0, 0.0, "⚡ تسييح الجدارين ✓");
+                                    vd.Geometry.Text(center + new Vector3d(0.2 * UnitsPerM, 0.2 * UnitsPerM, 0.0), Vector3d.ZAxis, Vector3d.XAxis, 0.14 * UnitsPerM, 1.0, 0.0, "ALIGNED SNAP OK");
                                 }
                             }
                         }
@@ -1580,7 +1501,12 @@ namespace AIEngineer.AutoCAD
                     return;
                 }
                 double unitsPerM = ResolveUnitsPerM(mt.Database);
-                grips.Add(new DynRoomLabelGripData(mt.Location, roomId, unitsPerM, mt.Database));
+                DynRoomLabelGripData lg = new DynRoomLabelGripData(mt.Location, roomId, unitsPerM, mt.Database);
+                grips.Add(lg);
+                lock (s_dynLock)
+                {
+                    s_retainedLabelGrips[mt.UnmanagedObject] = new List<GripData>(1) { lg };
+                }
             }
 
             public override void MoveGripPointsAt(
@@ -1598,6 +1524,15 @@ namespace AIEngineer.AutoCAD
                     return;
                 }
                 mt.Location = mt.Location + offset;
+            }
+
+            public override void OnGripStatusChanged(Entity entity, GripStatus newStatus)
+            {
+                if (newStatus == GripStatus.GripsToBeDeleted && entity != null)
+                {
+                    lock (s_dynLock) { s_retainedLabelGrips.Remove(entity.UnmanagedObject); }
+                }
+                base.OnGripStatusChanged(entity, newStatus);
             }
         }
 
@@ -3215,7 +3150,7 @@ namespace AIEngineer.AutoCAD
                 Text = "أدوات المعماري الديناميكي (حوائط كتلة واحدة + سحب X/Y)";
                 FormBorderStyle = FormBorderStyle.FixedToolWindow;
                 StartPosition = FormStartPosition.Manual;
-                Location = new Point(40, 140);
+                Location = new Point(420, 145);
                 ShowInTaskbar = false;
                 BackColor = Color.FromArgb(24, 27, 34);
                 ForeColor = Color.White;

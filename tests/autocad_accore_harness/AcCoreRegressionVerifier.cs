@@ -3520,7 +3520,7 @@ namespace AcCoreRegressionHarness
                     {
                         BlockReference br = trOp25.GetObject(oid, OpenMode.ForRead, false) as BlockReference;
                         if (br == null || br.IsErased || br.Position.X < 25.0) continue;
-                        ResultBuffer rbOp = br.GetXDataForApplication("AIENG_DYN_OP");
+                        ResultBuffer rbOp = br.GetXDataForApplication("AIENG_DYN_OPENING");
                         if (rbOp == null) continue;
                         rbOp.Dispose();
                         br.UpgradeOpen();
