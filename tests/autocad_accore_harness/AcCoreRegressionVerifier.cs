@@ -3499,7 +3499,48 @@ namespace AcCoreRegressionHarness
                     }
                 });
                 AssertTrue(GetBoolVal(r25Win2, "ok"), "Test 25 add 2nd window with thickness failed");
-                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK\n");
+
+                Dictionary<string, object> r25AddPt = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_vertex" },
+                        { "room_name", r25RoomId },
+                        { "side", "west" },
+                        { "ratio", 0.5 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25AddPt, "ok"), "Test 25 add_vertex (+ point) failed");
+
+                using (Transaction trOp25 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt25 = (BlockTable)trOp25.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms25 = (BlockTableRecord)trOp25.GetObject(bt25[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in ms25)
+                    {
+                        BlockReference br = trOp25.GetObject(oid, OpenMode.ForRead, false) as BlockReference;
+                        if (br == null || br.IsErased || br.Position.X < 25.0) continue;
+                        ResultBuffer rbOp = br.GetXDataForApplication("AIENG_DYN_OP");
+                        if (rbOp == null) continue;
+                        rbOp.Dispose();
+                        br.UpgradeOpen();
+                        br.Position = new Point3d(br.Position.X + 0.4, br.Position.Y + 0.5, br.Position.Z);
+                        br.ScaleFactors = new Scale3d(1.2, 1.0, 1.0);
+                        break;
+                    }
+                    trOp25.Commit();
+                }
+
+                MethodInfo syncDynArch = execTool.DeclaringType.GetMethod("SynchronizeDynamicArchitecture", flags);
+                AssertTrue(syncDynArch != null, "SynchronizeDynamicArchitecture missing");
+                syncDynArch.Invoke(null, new object[] { doc });
+
+                Dictionary<string, object> r25St = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "dynamic_architecture",
+                    new Dictionary<string, object> { { "action", "status" } }
+                });
+                AssertTrue(GetBoolVal(r25St, "ok"), "Test 25 post-drag status failed");
+                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

@@ -29,6 +29,11 @@ namespace AIEngineer.AutoCAD
         private static int s_dynSuppressDepth = 0;
         private static bool s_gripSystemRegistered = false;
         private static bool s_docMgrEventsHooked = false;
+        private static bool s_idleSyncHooked = false;
+        private static readonly HashSet<IntPtr> s_pendingIdleSyncDbs = new HashSet<IntPtr>();
+        private static readonly Dictionary<IntPtr, List<GripData>> s_retainedWallGrips = new Dictionary<IntPtr, List<GripData>>();
+        private static readonly Dictionary<IntPtr, List<GripData>> s_retainedOpeningGrips = new Dictionary<IntPtr, List<GripData>>();
+        private static DynArchQuickBarForm s_quickBarInstance = null;
         private static DynWallGripOverrule s_wallGripOverrule;
         private static DynWallMultiModesGripPE s_wallMultiModePE;
         private static DynOpeningGripOverrule s_openingGripOverrule;
@@ -138,6 +143,26 @@ namespace AIEngineer.AutoCAD
         {
             s_isQuitting = true;
             ClearWallDragTransients();
+            try
+            {
+                lock (s_dynLock)
+                {
+                    if (s_idleSyncHooked)
+                    {
+                        AcadApp.Idle -= OnDynArchIdleSync;
+                        s_idleSyncHooked = false;
+                    }
+                    s_pendingIdleSyncDbs.Clear();
+                    s_retainedWallGrips.Clear();
+                    s_retainedOpeningGrips.Clear();
+                }
+                if (s_quickBarInstance != null && !s_quickBarInstance.IsDisposed)
+                {
+                    s_quickBarInstance.Close();
+                    s_quickBarInstance = null;
+                }
+            }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.QuitCleanup", ex); }
             try { Overrule.Overruling = false; }
             catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.QuitOverruleOff", ex); }
         }
@@ -152,6 +177,26 @@ namespace AIEngineer.AutoCAD
         internal static void UnregisterDynWallGripSystem()
         {
             ClearWallDragTransients();
+            try
+            {
+                lock (s_dynLock)
+                {
+                    if (s_idleSyncHooked)
+                    {
+                        AcadApp.Idle -= OnDynArchIdleSync;
+                        s_idleSyncHooked = false;
+                    }
+                    s_pendingIdleSyncDbs.Clear();
+                    s_retainedWallGrips.Clear();
+                    s_retainedOpeningGrips.Clear();
+                }
+                if (s_quickBarInstance != null && !s_quickBarInstance.IsDisposed)
+                {
+                    s_quickBarInstance.Close();
+                    s_quickBarInstance = null;
+                }
+            }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.UnregCleanup", ex); }
             try
             {
                 if (s_quitEventsHooked)
@@ -459,6 +504,15 @@ namespace AIEngineer.AutoCAD
                 UnitsPerM = unitsPerM > 1e-6 ? unitsPerM : 1.0;
                 DbRef = dbRef;
                 GizmosEnabled = false;
+                IsPerViewport = true;
+            }
+
+            public override bool WorldDraw(WorldDraw wd, ObjectId entityId, DrawType type, Point3d? imageGripPoint, double dGripSize)
+            {
+                if (s_isQuitting) return false;
+                if (Kind != DynGripKind.Midpoint)
+                    return base.WorldDraw(wd, entityId, type, imageGripPoint, dGripSize);
+                return false;
             }
 
             public override string GetTooltip()
@@ -739,12 +793,24 @@ namespace AIEngineer.AutoCAD
                 Point3d s = ln.StartPoint;
                 Point3d e = ln.EndPoint;
                 Point3d mid = new Point3d((s.X + e.X) * 0.5, (s.Y + e.Y) * 0.5, 0.0);
-                grips.Add(new DynWallGripData(DynGripKind.Midpoint, mid, s, e, unitsPerM, ln.Database));
+                List<GripData> retained = new List<GripData>(3);
+                DynWallGripData midGrip = new DynWallGripData(DynGripKind.Midpoint, mid, s, e, unitsPerM, ln.Database);
+                grips.Add(midGrip);
+                retained.Add(midGrip);
 
                 if (s.DistanceTo(e) >= 0.25 * unitsPerM)
                 {
-                    grips.Add(new DynWallGripData(DynGripKind.Start, s, s, e, unitsPerM, ln.Database));
-                    grips.Add(new DynWallGripData(DynGripKind.End, e, s, e, unitsPerM, ln.Database));
+                    DynWallGripData startGrip = new DynWallGripData(DynGripKind.Start, s, s, e, unitsPerM, ln.Database);
+                    DynWallGripData endGrip = new DynWallGripData(DynGripKind.End, e, s, e, unitsPerM, ln.Database);
+                    grips.Add(startGrip);
+                    grips.Add(endGrip);
+                    retained.Add(startGrip);
+                    retained.Add(endGrip);
+                }
+
+                lock (s_dynLock)
+                {
+                    s_retainedWallGrips[ln.UnmanagedObject] = retained;
                 }
             }
 
@@ -869,7 +935,13 @@ namespace AIEngineer.AutoCAD
             public override void OnGripStatusChanged(Entity entity, GripStatus newStatus)
             {
                 if (newStatus == GripStatus.GripsDone || newStatus == GripStatus.GripsToBeDeleted)
+                {
                     ClearWallDragTransients();
+                    if (newStatus == GripStatus.GripsToBeDeleted && entity != null)
+                    {
+                        lock (s_dynLock) { s_retainedWallGrips.Remove(entity.UnmanagedObject); }
+                    }
+                }
                 base.OnGripStatusChanged(entity, newStatus);
             }
         }
@@ -1000,6 +1072,15 @@ namespace AIEngineer.AutoCAD
                 OpeningKind = openingKind ?? "door";
                 DbRef = dbRef;
                 GizmosEnabled = false;
+                IsPerViewport = true;
+            }
+
+            public override bool WorldDraw(WorldDraw wd, ObjectId entityId, DrawType type, Point3d? imageGripPoint, double dGripSize)
+            {
+                if (s_isQuitting) return false;
+                if (Kind == DynOpeningGripKind.Center)
+                    return base.WorldDraw(wd, entityId, type, imageGripPoint, dGripSize);
+                return false;
             }
 
             public override string GetTooltip()
@@ -1061,7 +1142,7 @@ namespace AIEngineer.AutoCAD
                             0.14 * UnitsPerM,
                             1.0,
                             0.0,
-                            string.Format(CultureInfo.InvariantCulture, "العرض: {0:0.00} m", newW));
+                            string.Format(CultureInfo.InvariantCulture, "W: {0:0.00} m", newW));
                     }
                     return true;
                 }
@@ -1157,9 +1238,20 @@ namespace AIEngineer.AutoCAD
                 Vector3d u = new Vector3d(Math.Cos(br.Rotation), Math.Sin(br.Rotation), 0.0);
                 Point3d center = br.Position;
 
-                grips.Add(new DynOpeningGripData(DynOpeningGripKind.Center, center, center, br.Rotation, effW, unitsPerM, opId, opKind, br.Database));
-                grips.Add(new DynOpeningGripData(DynOpeningGripKind.LeftArrow, center - u * halfU, center, br.Rotation, effW, unitsPerM, opId, opKind, br.Database));
-                grips.Add(new DynOpeningGripData(DynOpeningGripKind.RightArrow, center + u * halfU, center, br.Rotation, effW, unitsPerM, opId, opKind, br.Database));
+                List<GripData> retained = new List<GripData>(3);
+                DynOpeningGripData gCenter = new DynOpeningGripData(DynOpeningGripKind.Center, center, center, br.Rotation, effW, unitsPerM, opId, opKind, br.Database);
+                DynOpeningGripData gLeft = new DynOpeningGripData(DynOpeningGripKind.LeftArrow, center - u * halfU, center, br.Rotation, effW, unitsPerM, opId, opKind, br.Database);
+                DynOpeningGripData gRight = new DynOpeningGripData(DynOpeningGripKind.RightArrow, center + u * halfU, center, br.Rotation, effW, unitsPerM, opId, opKind, br.Database);
+                grips.Add(gCenter);
+                grips.Add(gLeft);
+                grips.Add(gRight);
+                retained.Add(gCenter);
+                retained.Add(gLeft);
+                retained.Add(gRight);
+                lock (s_dynLock)
+                {
+                    s_retainedOpeningGrips[br.UnmanagedObject] = retained;
+                }
             }
 
             public override void MoveGripPointsAt(
@@ -1196,7 +1288,7 @@ namespace AIEngineer.AutoCAD
 
                 if (kind == DynOpeningGripKind.Center)
                 {
-                    br.Position = br.Position + u * alongProj;
+                    br.Position = br.Position + offset;
                     return;
                 }
 
@@ -1210,7 +1302,13 @@ namespace AIEngineer.AutoCAD
             public override void OnGripStatusChanged(Entity entity, GripStatus newStatus)
             {
                 if (newStatus == GripStatus.GripsDone || newStatus == GripStatus.GripsToBeDeleted)
+                {
                     ClearWallDragTransients();
+                    if (newStatus == GripStatus.GripsToBeDeleted && entity != null)
+                    {
+                        lock (s_dynLock) { s_retainedOpeningGrips.Remove(entity.UnmanagedObject); }
+                    }
+                }
                 base.OnGripStatusChanged(entity, newStatus);
             }
         }
@@ -1611,11 +1709,10 @@ namespace AIEngineer.AutoCAD
 
         private static void OnDynCommandEnded(object sender, CommandEventArgs e)
         {
-            if (s_dynSyncInProgress) return;
+            if (s_dynSyncInProgress || s_isQuitting) return;
             Document doc = sender as Document ?? AcadApp.DocumentManager.MdiActiveDocument;
-            if (doc == null || doc.Database == null) return;
+            if (doc == null || doc.Database == null || doc.Database.IsDisposed) return;
             IntPtr key = doc.Database.UnmanagedObject;
-            bool shouldSync = false;
             lock (s_dynLock)
             {
                 if (s_dynSuppressDepth > 0)
@@ -1623,30 +1720,93 @@ namespace AIEngineer.AutoCAD
                     s_dynDirtyDbs.Remove(key);
                     return;
                 }
-                if (s_dynDirtyDbs.Contains(key))
+                if (!s_dynDirtyDbs.Contains(key))
+                    return;
+                s_dynDirtyDbs.Remove(key);
+                s_lastSyncTicksByDb[key] = DateTime.UtcNow.Ticks;
+                s_pendingIdleSyncDbs.Add(key);
+                if (!s_idleSyncHooked)
                 {
-                    s_dynDirtyDbs.Remove(key);
-                    s_lastSyncTicksByDb[key] = DateTime.UtcNow.Ticks;
-                    shouldSync = true;
+                    AcadApp.Idle += OnDynArchIdleSync;
+                    s_idleSyncHooked = true;
                 }
             }
-            if (!shouldSync) return;
+        }
 
-            try
+        private static void OnDynArchIdleSync(object sender, EventArgs e)
+        {
+            List<IntPtr> keys;
+            lock (s_dynLock)
             {
-                s_dynSyncInProgress = true;
-                using (doc.LockDocument())
+                if (s_idleSyncHooked)
                 {
-                    CadToolExecutor.SynchronizeDynamicArchitecture(doc);
+                    AcadApp.Idle -= OnDynArchIdleSync;
+                    s_idleSyncHooked = false;
+                }
+                if (s_pendingIdleSyncDbs.Count == 0) return;
+                keys = new List<IntPtr>(s_pendingIdleSyncDbs);
+                s_pendingIdleSyncDbs.Clear();
+            }
+
+            if (s_isQuitting || s_dynSyncInProgress) return;
+            DocumentCollection dm = AcadApp.DocumentManager;
+            if (dm == null) return;
+
+            List<IntPtr> deferAgain = new List<IntPtr>();
+            for (int ki = 0; ki < keys.Count; ki++)
+            {
+                IntPtr dbPtr = keys[ki];
+                Document target = null;
+                foreach (Document d in dm)
+                {
+                    try
+                    {
+                        if (d != null && !d.IsDisposed && d.Database != null && !d.Database.IsDisposed && d.Database.UnmanagedObject == dbPtr)
+                        {
+                            target = d;
+                            break;
+                        }
+                    }
+                    catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.IdleFindDoc", ex); }
+                }
+                if (target == null) continue;
+                try
+                {
+                    if (!string.IsNullOrEmpty(target.CommandInProgress))
+                    {
+                        deferAgain.Add(dbPtr);
+                        continue;
+                    }
+                    try { target.Editor.SetImpliedSelection(new ObjectId[0]); }
+                    catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.IdleClrSel", ex); }
+
+                    s_dynSyncInProgress = true;
+                    using (target.LockDocument())
+                    {
+                        CadToolExecutor.SynchronizeDynamicArchitecture(target);
+                    }
+                }
+                catch (System.Exception ex)
+                {
+                    CadDiagnosticLog.Warn("DynArchUI.IdleSync", ex);
+                }
+                finally
+                {
+                    s_dynSyncInProgress = false;
                 }
             }
-            catch (System.Exception ex)
+
+            if (deferAgain.Count > 0 && !s_isQuitting)
             {
-                CadDiagnosticLog.Warn("DynArchUI.CommandEndedSync", ex);
-            }
-            finally
-            {
-                s_dynSyncInProgress = false;
+                lock (s_dynLock)
+                {
+                    for (int di = 0; di < deferAgain.Count; di++) s_pendingIdleSyncDbs.Add(deferAgain[di]);
+                    if (!s_idleSyncHooked)
+                    {
+                        AcadApp.Idle += OnDynArchIdleSync;
+                        s_idleSyncHooked = true;
+                    }
+                }
             }
         }
 
@@ -2188,14 +2348,33 @@ namespace AIEngineer.AutoCAD
 
         // ==================== Interactive AutoCAD Commands ====================
 
+        internal static void ShowQuickBarIfInteractive(Document doc)
+        {
+            if (s_isQuitting || !Environment.UserInteractive || doc == null || doc.IsDisposed) return;
+            try
+            {
+                if (AcadApp.MainWindow == null || AcadApp.MainWindow.Handle == IntPtr.Zero) return;
+                if (s_quickBarInstance != null && !s_quickBarInstance.IsDisposed) return;
+                DynArchQuickBarForm bar = new DynArchQuickBarForm(doc);
+                bar.FormClosed += delegate { s_quickBarInstance = null; };
+                s_quickBarInstance = bar;
+                bar.Show(new AcadWindowOwner());
+            }
+            catch (System.Exception ex)
+            {
+                CadDiagnosticLog.Warn("DynArchUI.ShowQuickBar", ex);
+            }
+        }
+
         [CommandMethod("AIENGDYNARCH", CommandFlags.Session)]
         public void RunDynamicArchCommand()
         {
             Document doc = AcadApp.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
             EnsureDynamicArchReactor(doc);
-            DynArchQuickBarForm bar = new DynArchQuickBarForm(doc);
-            bar.Show(new AcadWindowOwner());
+            ShowQuickBarIfInteractive(doc);
+            if (s_quickBarInstance != null && !s_quickBarInstance.IsDisposed)
+                s_quickBarInstance.BringToFront();
         }
 
         private static bool ResolvePointFromGripOrPrompt(
@@ -3059,7 +3238,9 @@ namespace AIEngineer.AutoCAD
                 Button btnCurve = MakeBtn("كيرف حائط", Color.FromArgb(118, 68, 138));
                 Button btnDoor = MakeBtn("+ باب", Color.FromArgb(38, 128, 118));
                 Button btnWin = MakeBtn("+ شباك", Color.FromArgb(42, 110, 142));
+                Button btnFlipOp = MakeBtn("عكس باب", Color.FromArgb(56, 118, 124));
                 Button btnOpThick = MakeBtn("سمك باب/شباك", Color.FromArgb(72, 100, 134));
+                Button btnDelOp = MakeBtn("حذف فتحة", Color.FromArgb(140, 74, 74));
                 Button btnSync = MakeBtn("تسييح وتحديث", Color.FromArgb(52, 130, 72));
                 Button btnBake = MakeBtn("✓ تثبيت (Bake)", Color.FromArgb(156, 62, 58));
 
@@ -3073,13 +3254,17 @@ namespace AIEngineer.AutoCAD
                 btnCurve.Click += delegate { LaunchAcadCommand("_AIENGDYNCURVE "); };
                 btnDoor.Click += delegate { LaunchAcadCommand("_AIENGDYNDOOR "); };
                 btnWin.Click += delegate { LaunchAcadCommand("_AIENGDYNWIN "); };
+                btnFlipOp.Click += delegate { LaunchAcadCommand("_AIENGDYNFLIPOP "); };
                 btnOpThick.Click += delegate { LaunchAcadCommand("_AIENGDYNOPTHICK "); };
+                btnDelOp.Click += delegate { LaunchAcadCommand("_AIENGDYNDELOP "); };
                 btnSync.Click += delegate { RunAction("sync_dynamic", new Dictionary<string, object>()); };
                 btnBake.Click += delegate { RunAction("bake_and_freeze", new Dictionary<string, object>()); Close(); };
 
                 flow.Controls.Add(btnBake);
                 flow.Controls.Add(btnSync);
+                flow.Controls.Add(btnDelOp);
                 flow.Controls.Add(btnOpThick);
+                flow.Controls.Add(btnFlipOp);
                 flow.Controls.Add(btnWin);
                 flow.Controls.Add(btnDoor);
                 flow.Controls.Add(btnCurve);

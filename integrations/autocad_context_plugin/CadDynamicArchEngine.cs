@@ -2531,6 +2531,8 @@ namespace AIEngineer.AutoCAD
 #endif
             try
             {
+            try { doc.Editor.SetImpliedSelection(new ObjectId[0]); }
+            catch (Exception ex) { CadDiagnosticLog.Warn("DynArch.ClrImpliedSel", ex); }
             using (DocumentLock docLock = doc.LockDocument())
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
@@ -3088,8 +3090,6 @@ namespace AIEngineer.AutoCAD
 #if !PANEL_MFG_STANDALONE
             DynamicArchCommands.EnsureDynamicArchReactor(doc);
             DynamicArchCommands.EnsureMultiFunctionalGripsEnabled();
-            try { Autodesk.AutoCAD.ApplicationServices.Application.UpdateScreen(); }
-            catch (Exception ex) { CadDiagnosticLog.Warn("DynArch.AppUpdateScreen", ex); }
 #endif
             }
             finally
@@ -3773,6 +3773,8 @@ namespace AIEngineer.AutoCAD
             RebuildFusedDynamicArchitecture(doc, state, createdIds, erasedIds, false);
 #if !PANEL_MFG_STANDALONE
             DynamicArchCommands.EnsureDynamicArchReactor(doc);
+            DynamicArchCommands.EnsureMultiFunctionalGripsEnabled();
+            DynamicArchCommands.ShowQuickBarIfInteractive(doc);
 #endif
 
             if (createdIds.Count > 0 || erasedIds.Count > 0)
@@ -4673,6 +4675,8 @@ namespace AIEngineer.AutoCAD
 #if !PANEL_MFG_STANDALONE
                 DynamicArchCommands.EnsureDynamicArchReactor(doc);
                 DynamicArchCommands.EnsureMultiFunctionalGripsEnabled();
+                if (action == "add_room" || action == "convert_in_place")
+                    DynamicArchCommands.ShowQuickBarIfInteractive(doc);
                 if (action == "add_room" || GetBool(args, "select_room", false))
                 {
                     try
