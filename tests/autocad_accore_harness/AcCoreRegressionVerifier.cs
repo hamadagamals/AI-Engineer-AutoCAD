@@ -3699,7 +3699,50 @@ namespace AcCoreRegressionHarness
                 }
                 AssertTrue(r25LeftoverSockOrWire == 0, "Test 25 switches_only must clear stale sockets/wires, found=" + r25LeftoverSockOrWire);
                 AssertTrue(r25SwPlaced >= 1 && r25PanelPlaced >= 1, "Test 25 missing placed switch or DB panel block");
-                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY\n");
+
+                Dictionary<string, object> r25SwBoxes = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_electrical_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "scope", "switches_only" },
+                        { "symbol_scale", 1.6 },
+                        { "include_back_boxes", true },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25SwBoxes, "ok") && GetIntVal(r25SwBoxes, "switches_placed") >= 1, "Test 25 scaled switches + back boxes failed");
+
+                int r25BackBoxCount = 0;
+                using (Transaction trB25 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable btB25 = (BlockTable)trB25.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord msB25 = (BlockTableRecord)trB25.GetObject(btB25[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in msB25)
+                    {
+                        Entity ent = trB25.GetObject(oid, OpenMode.ForRead, false) as Entity;
+                        if (ent != null && !ent.IsErased && string.Equals(ent.Layer, "E-LTG-SW-BOX", StringComparison.OrdinalIgnoreCase))
+                            r25BackBoxCount++;
+                    }
+                    trB25.Commit();
+                }
+                AssertTrue(r25BackBoxCount >= 1, "Test 25 include_back_boxes=true must create E-LTG-SW-BOX back boxes");
+
+                Dictionary<string, object> r25ShopAuto = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_path" },
+                        { "room_name", "غرفة أطفال" },
+                        { "panel_name", "DB-1" },
+                        { "circuit_name", "L1" },
+                        { "conduit_type", "PVC" },
+                        { "conduit_diameter_mm", 20.0 },
+                        { "wire_preset", "P+R+N+E" },
+                        { "wire_size_mm2", 1.5 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25ShopAuto, "ok"), "Test 25 auto room shop route_path failed: " + jss.Serialize(r25ShopAuto));
+                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

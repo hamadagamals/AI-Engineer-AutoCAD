@@ -611,6 +611,7 @@ namespace AIEngineer.AutoCAD
                 bar.Show(new AcadMainWindowOwner());
                 bar.Location = new Point(Cursor.Position.X + 24, Math.Max(40, Cursor.Position.Y - 90));
 
+                ed.WriteMessage("\n[AI-Engineer Shop] اضغط النقطة الأولى (اللوحة أو المفتاح أو أول لمبة) ثم تابع النقاط، واضغط كليك يمين أو (M) للقائمة أو (F)/Enter للإنهاء.\n");
                 // Step 1: Pop cascading Panel/Conduit selector right at mouse cursor on launch
                 ShowCascadingShopMenu(Cursor.Position, cfg, panels, null, null, null);
                 bar.RefreshLabels();
@@ -844,6 +845,8 @@ namespace AIEngineer.AutoCAD
             protected override bool WorldDraw(WorldDraw draw)
             {
                 if (draw == null) return true;
+                try
+                {
                 List<Point2d> previewVerts = new List<Point2d>(_fixedVertices);
                 Point2d cur2d = new Point2d(CurrentPoint.X, CurrentPoint.Y);
                 if (previewVerts.Count == 0 || previewVerts[previewVerts.Count - 1].GetDistanceTo(cur2d) > 1e-4)
@@ -863,7 +866,7 @@ namespace AIEngineer.AutoCAD
                 List<Point2d> ec;
                 List<double> ea;
                 using (AcadPolyline pl = CadToolExecutor.BuildFilletedRoutePolyline(
-                    previewVerts, bendU, "_AI_SHOP_PREVIEW", isTray ? 5 : 30,
+                    previewVerts, bendU, "0", isTray ? 5 : 30,
                     out e90, out e45, out eOth, out ec, out ea))
                 {
                     if (pl.NumberOfVertices < 2) return true;
@@ -911,6 +914,8 @@ namespace AIEngineer.AutoCAD
                     Point3d txtPos = new Point3d(CurrentPoint.X + 0.18 * _unitsPerM, CurrentPoint.Y + 0.18 * _unitsPerM, 0.0);
                     draw.Geometry.Text(txtPos, Vector3d.ZAxis, Vector3d.XAxis, 0.14 * _unitsPerM, 1.0, 0.0, hud);
                 }
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.WorldDraw", ex); }
                 return true;
             }
         }

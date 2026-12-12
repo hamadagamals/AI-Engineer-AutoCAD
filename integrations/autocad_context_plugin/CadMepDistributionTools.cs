@@ -255,6 +255,8 @@ namespace AIEngineer.AutoCAD
             bool drawPanel = GetBool(args, "draw_panel", isSwitchesOnly || scope == "all" || scope == "power_only" || scope == "lighting_only");
             bool routeCircuits = GetBool(args, "route_circuits", !isSwitchesOnly && scope != "switches_and_sockets");
             bool drawSchedule = GetBool(args, "draw_schedule", !isSwitchesOnly && routeCircuits);
+            double symbolScale = Math.Max(0.6, Math.Min(4.0, GetDouble(args, "symbol_scale", 1.0)));
+            bool includeBackBoxes = GetBool(args, "include_back_boxes", false);
             bool exportExcel = GetBool(args, "export_excel", false);
             bool zoom = GetBool(args, "zoom", true);
 
@@ -445,6 +447,7 @@ namespace AIEngineer.AutoCAD
                     }
 
                     string lSw = EnsureLayerSafe(db, tr, "E-LTG-SW", 3, "Continuous");
+                    string lSwBox = EnsureLayerSafe(db, tr, "E-LTG-SW-BOX", 1, "Continuous");
                     string lLtgWire = EnsureLayerSafe(db, tr, "E-LTG-WIRE", 1, "Continuous");
                     string lSock = EnsureLayerSafe(db, tr, "E-PWR-SOCK", 6, "Continuous");
                     string lPwrWire = EnsureLayerSafe(db, tr, "E-PWR-WIRE", 4, "Continuous");
@@ -454,7 +457,11 @@ namespace AIEngineer.AutoCAD
                     if (replaceExisting && reqRoomNames.Count == 0)
                     {
                         HashSet<string> clrLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { lMepText };
-                        if (drawSwitches) clrLayers.Add(lSw);
+                        if (drawSwitches)
+                        {
+                            clrLayers.Add(lSw);
+                            clrLayers.Add(lSwBox);
+                        }
                         if (drawSockets || isSwitchesOnly || scope == "lighting_only" || (args.ContainsKey("draw_sockets") && !drawSockets))
                             clrLayers.Add(lSock);
                         if (drawPanel) clrLayers.Add(lPanel);
@@ -658,9 +665,35 @@ namespace AIEngineer.AutoCAD
                             swBr.Layer = lSw;
                             swBr.ColorIndex = 3;
                             swBr.Rotation = swRot;
+                            swBr.ScaleFactors = new Scale3d(symbolScale, symbolScale, 1.0);
                             ms.AppendEntity(swBr);
                             tr.AddNewlyCreatedDBObject(swBr, true);
                             createdIds.Add(swBr.ObjectId);
+
+                            if (includeBackBoxes)
+                            {
+                                double boxAng = swRot + Math.PI * 0.25; // inward wall normal direction
+                                double wallTangentAng = boxAng - Math.PI * 0.5;
+                                double halfBw = 0.08 * symbolScale * unitsPerM;
+                                double halfBd = 0.055 * symbolScale * unitsPerM;
+                                double bxC = swPt.X * unitsPerM - Math.Cos(boxAng) * halfBd;
+                                double byC = swPt.Y * unitsPerM - Math.Sin(boxAng) * halfBd;
+                                double uxB = Math.Cos(wallTangentAng);
+                                double uyB = Math.Sin(wallTangentAng);
+                                double nxB = Math.Cos(boxAng);
+                                double nyB = Math.Sin(boxAng);
+                                Polyline bxPl = new Polyline();
+                                bxPl.Layer = lSwBox;
+                                bxPl.ColorIndex = 1;
+                                bxPl.AddVertexAt(0, new Point2d(bxC - uxB * halfBw - nxB * halfBd, byC - uyB * halfBw - nyB * halfBd), 0, 0, 0);
+                                bxPl.AddVertexAt(1, new Point2d(bxC + uxB * halfBw - nxB * halfBd, byC + uyB * halfBw - nyB * halfBd), 0, 0, 0);
+                                bxPl.AddVertexAt(2, new Point2d(bxC + uxB * halfBw + nxB * halfBd, byC + uyB * halfBw + nyB * halfBd), 0, 0, 0);
+                                bxPl.AddVertexAt(3, new Point2d(bxC - uxB * halfBw + nxB * halfBd, byC - uyB * halfBw + nyB * halfBd), 0, 0, 0);
+                                bxPl.Closed = true;
+                                ms.AppendEntity(bxPl);
+                                tr.AddNewlyCreatedDBObject(bxPl, true);
+                                createdIds.Add(bxPl.ObjectId);
+                            }
 
                             MepPointPlacement mp = new MepPointPlacement
                             {

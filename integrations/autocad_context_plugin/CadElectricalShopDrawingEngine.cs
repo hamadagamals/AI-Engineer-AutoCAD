@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.Colors;
 using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
 
 namespace AIEngineer.AutoCAD
@@ -1149,7 +1150,13 @@ namespace AIEngineer.AutoCAD
             }
 
             pl.AddVertexAt(vIdx++, clean[clean.Count - 1], 0.0, 0.0, 0.0);
-            pl.Layer = layerName;
+            if (!string.IsNullOrEmpty(layerName) &&
+                !string.Equals(layerName, "0", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(layerName, "_AI_SHOP_PREVIEW", StringComparison.OrdinalIgnoreCase))
+            {
+                try { pl.Layer = layerName; }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.BuildPlLayer:" + layerName, ex); }
+            }
             pl.ColorIndex = ClampColor(colorIndex);
             return pl;
         }
@@ -1769,12 +1776,33 @@ namespace AIEngineer.AutoCAD
 
         internal static double GetShopUnitsPerMeters(Database db)
         {
+            if (db == null) return 1.0;
+            lock (s_lastCoordLock)
+            {
+                ArchPlanState arch;
+                if (s_archPlanByDb.TryGetValue(db.UnmanagedObject, out arch) && arch != null && arch.UnitsPerM > 1e-6)
+                    return arch.UnitsPerM;
+            }
             double unitsPerM = 1.0;
             try
             {
-                unitsPerM = Convert.ToDouble(GetUnitsInfo(db)["units_per_m"], CultureInfo.InvariantCulture);
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    Dictionary<string, bool> hidden = BuildLayerHiddenMap(db, tr);
+                    bool scInf;
+                    string scWarn;
+                    unitsPerM = ResolveLightingUnitsPerMeter(db, ms, tr, hidden, out scInf, out scWarn);
+                    tr.Commit();
+                }
             }
-            catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.Units", ex); unitsPerM = 1.0; }
+            catch (Exception ex)
+            {
+                CadDiagnosticLog.Warn("ShopDrawing.Units", ex);
+                try { unitsPerM = Convert.ToDouble(GetUnitsInfo(db)["units_per_m"], CultureInfo.InvariantCulture); }
+                catch (Exception ex2) { CadDiagnosticLog.Warn("ShopDrawing.UnitsFallback", ex2); unitsPerM = 1.0; }
+            }
             return unitsPerM > 1e-6 ? unitsPerM : 1.0;
         }
 
@@ -1826,8 +1854,7 @@ namespace AIEngineer.AutoCAD
             bool resolveCrossings)
         {
             Database db = doc.Database;
-            double unitsPerM = Convert.ToDouble(GetUnitsInfo(db)["units_per_m"], CultureInfo.InvariantCulture);
-            if (unitsPerM <= 1e-6) unitsPerM = 1.0;
+            double unitsPerM = GetShopUnitsPerMeters(db);
 
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
@@ -2238,8 +2265,7 @@ namespace AIEngineer.AutoCAD
         {
             statusMsg = "";
             Database db = doc.Database;
-            double unitsPerM = Convert.ToDouble(GetUnitsInfo(db)["units_per_m"], CultureInfo.InvariantCulture);
-            if (unitsPerM <= 1e-6) unitsPerM = 1.0;
+            double unitsPerM = GetShopUnitsPerMeters(db);
 
             ShopDynamicNetworkState state = GetOrLoadShopState(db);
             if (state.Routes.Count == 0)
@@ -2260,7 +2286,7 @@ namespace AIEngineer.AutoCAD
                     ShopRouteRecord r = state.Routes[ri];
                     double bendU = Math.Max(0.12, r.Config.ElbowRadiusM) * unitsPerM;
                     int e90, e45, eO; List<Point2d> ec; List<double> ea;
-                    using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, ShopRouteLayer, 30, out e90, out e45, out eO, out ec, out ea))
+                    using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, out e90, out e45, out eO, out ec, out ea))
                     {
                         if (tempPl.NumberOfVertices < 2) continue;
                         Point3d p3 = tempPl.GetClosestPointTo(new Point3d(clickPt.X, clickPt.Y, 0.0), false);
@@ -2890,7 +2916,7 @@ namespace AIEngineer.AutoCAD
                         ShopRouteRecord r = state.Routes[ri];
                         double bendU = Math.Max(0.12, r.Config.ElbowRadiusM) * unitsPerM;
                         int e90, e45, eO; List<Point2d> ec; List<double> ea;
-                        using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, ShopRouteLayer, 30, out e90, out e45, out eO, out ec, out ea))
+                        using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, out e90, out e45, out eO, out ec, out ea))
                         {
                             if (tempPl.NumberOfVertices < 2) continue;
                             Point3d p3 = tempPl.GetClosestPointTo(new Point3d(nearPt.Value.X, nearPt.Value.Y, 0.0), false);
@@ -3215,11 +3241,219 @@ namespace AIEngineer.AutoCAD
             return br;
         }
 
+        private static void PopulateAutoShopRouteFromSelectionOrRoom(
+            Document doc,
+            Dictionary<string, object> args,
+            ShopRouteConfig cfg,
+            List<Point2d> verts,
+            List<ShopBoxNodeRecord> boxes,
+            double unitsPerM)
+        {
+            if (doc == null || doc.Database == null) return;
+            Database db = doc.Database;
+            List<Point2d> panelPts = new List<Point2d>();
+            List<Point2d> switchPts = new List<Point2d>();
+            List<Point2d> lumPts = new List<Point2d>();
+            string targetRoom = (GetStr(args, "room_name") ?? "").Trim();
+
+            try
+            {
+                PromptSelectionResult selRes = doc.Editor.SelectImplied();
+                if (selRes != null && selRes.Status == PromptStatus.OK && selRes.Value != null && selRes.Value.Count > 0)
+                {
+                    using (Transaction tr = db.TransactionManager.StartTransaction())
+                    {
+                        foreach (SelectedObject so in selRes.Value)
+                        {
+                            if (so == null) continue;
+                            Entity ent = tr.GetObject(so.ObjectId, OpenMode.ForRead, false) as Entity;
+                            if (ent == null || ent.IsErased) continue;
+                            string lyr = (ent.Layer ?? "").ToUpperInvariant();
+                            Point2d? ptOpt = null;
+                            if (ent is BlockReference)
+                            {
+                                Point3d p = ((BlockReference)ent).Position;
+                                ptOpt = new Point2d(p.X, p.Y);
+                            }
+                            else if (ent is Circle)
+                            {
+                                Point3d p = ((Circle)ent).Center;
+                                ptOpt = new Point2d(p.X, p.Y);
+                            }
+                            if (!ptOpt.HasValue) continue;
+                            if (lyr == "E-PANEL") panelPts.Add(ptOpt.Value);
+                            else if (lyr == "E-LTG-SW" || lyr == "E-LTG-SW-BOX") switchPts.Add(ptOpt.Value);
+                            else if (lyr == "E-LTG-FIXT" || lyr.Contains("LTG") || lyr.Contains("FIXT")) lumPts.Add(ptOpt.Value);
+                            else if (ent is BlockReference) lumPts.Add(ptOpt.Value);
+                        }
+                        tr.Commit();
+                    }
+                }
+            }
+            catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.ReadSelection", ex); }
+
+            bool includePanel = GetBool(args, "include_panel", true);
+            bool includeSwitch = GetBool(args, "include_switch", true);
+            if (panelPts.Count == 0 && includePanel)
+            {
+                try
+                {
+                    using (Transaction tr = db.TransactionManager.StartTransaction())
+                    {
+                        BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                        BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                        foreach (ObjectId oid in ms)
+                        {
+                            BlockReference br = tr.GetObject(oid, OpenMode.ForRead, false) as BlockReference;
+                            if (br != null && !br.IsErased && string.Equals(br.Layer, "E-PANEL", StringComparison.OrdinalIgnoreCase))
+                            {
+                                panelPts.Add(new Point2d(br.Position.X, br.Position.Y));
+                                break;
+                            }
+                        }
+                        tr.Commit();
+                    }
+                }
+                catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.FindPanel", ex); }
+            }
+
+            if ((lumPts.Count > 0 || !string.IsNullOrEmpty(targetRoom)) && switchPts.Count == 0 && includeSwitch)
+            {
+                try
+                {
+                    using (Transaction tr = db.TransactionManager.StartTransaction())
+                    {
+                        BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                        BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                        List<Point2d> allSw = new List<Point2d>();
+                        List<Point2d> roomLums = new List<Point2d>();
+                        foreach (ObjectId oid in ms)
+                        {
+                            BlockReference br = tr.GetObject(oid, OpenMode.ForRead, false) as BlockReference;
+                            if (br == null || br.IsErased) continue;
+                            if (string.Equals(br.Layer, "E-LTG-SW", StringComparison.OrdinalIgnoreCase))
+                                allSw.Add(new Point2d(br.Position.X, br.Position.Y));
+                            else if (lumPts.Count == 0 && !string.IsNullOrEmpty(targetRoom) && string.Equals(br.Layer, "E-LTG-FIXT", StringComparison.OrdinalIgnoreCase))
+                                roomLums.Add(new Point2d(br.Position.X, br.Position.Y));
+                        }
+
+                        if (lumPts.Count == 0 && roomLums.Count > 0)
+                        {
+                            ArchPlanState arch = null;
+                            lock (s_lastCoordLock) { s_archPlanByDb.TryGetValue(db.UnmanagedObject, out arch); }
+                            if (arch != null)
+                            {
+                                for (int ri = 0; ri < arch.Rooms.Count; ri++)
+                                {
+                                    ArchRoomSpec rm = arch.Rooms[ri];
+                                    if (!string.IsNullOrEmpty(rm.Name) && rm.Name.IndexOf(targetRoom, StringComparison.OrdinalIgnoreCase) >= 0)
+                                    {
+                                        for (int li = 0; li < roomLums.Count; li++)
+                                        {
+                                            double lx = roomLums[li].X / unitsPerM;
+                                            double ly = roomLums[li].Y / unitsPerM;
+                                            if (rm.PolygonVertsM != null && rm.PolygonVertsM.Count >= 3
+                                                ? IsPointInPolygon2D(rm.PolygonVertsM, lx, ly)
+                                                : (lx >= rm.X0 && lx <= rm.X1 && ly >= rm.Y0 && ly <= rm.Y1))
+                                                lumPts.Add(roomLums[li]);
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (lumPts.Count > 0 && allSw.Count > 0)
+                        {
+                            Point2d refLum = lumPts[0];
+                            Point2d bestSw = allSw[0];
+                            double bestD2 = double.MaxValue;
+                            for (int si = 0; si < allSw.Count; si++)
+                            {
+                                double d2 = (allSw[si].X - refLum.X) * (allSw[si].X - refLum.X) + (allSw[si].Y - refLum.Y) * (allSw[si].Y - refLum.Y);
+                                if (d2 < bestD2) { bestD2 = d2; bestSw = allSw[si]; }
+                            }
+                            switchPts.Add(bestSw);
+                        }
+                        tr.Commit();
+                    }
+                }
+                catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.FindRoomNodes", ex); }
+            }
+
+            List<Point2d> orderedAnchors = new List<Point2d>();
+            if (panelPts.Count > 0) orderedAnchors.Add(panelPts[0]);
+            for (int si = 0; si < switchPts.Count; si++)
+            {
+                Point2d sp = switchPts[si];
+                orderedAnchors.Add(sp);
+                boxes.Add(new ShopBoxNodeRecord
+                {
+                    BoxId = Guid.NewGuid().ToString("N").Substring(0, 6),
+                    BoxKind = "switch_box",
+                    BoxLabelAr = DefaultBoxLabelAr("switch_box"),
+                    X = sp.X,
+                    Y = sp.Y,
+                    VerticalDropM = ComputeVerticalDropForNodeM(cfg, "switch_box")
+                });
+            }
+
+            List<Point2d> remaining = new List<Point2d>(lumPts);
+            Point2d curAnchor = orderedAnchors.Count > 0 ? orderedAnchors[orderedAnchors.Count - 1] : (remaining.Count > 0 ? remaining[0] : new Point2d(0, 0));
+            while (remaining.Count > 0)
+            {
+                int bestIdx = 0;
+                double bestD2 = double.MaxValue;
+                for (int i = 0; i < remaining.Count; i++)
+                {
+                    double d2 = (remaining[i].X - curAnchor.X) * (remaining[i].X - curAnchor.X) + (remaining[i].Y - curAnchor.Y) * (remaining[i].Y - curAnchor.Y);
+                    if (d2 < bestD2) { bestD2 = d2; bestIdx = i; }
+                }
+                Point2d chosen = remaining[bestIdx];
+                remaining.RemoveAt(bestIdx);
+                orderedAnchors.Add(chosen);
+                curAnchor = chosen;
+                boxes.Add(new ShopBoxNodeRecord
+                {
+                    BoxId = Guid.NewGuid().ToString("N").Substring(0, 6),
+                    BoxKind = "lamp_box",
+                    BoxLabelAr = DefaultBoxLabelAr("lamp_box"),
+                    X = chosen.X,
+                    Y = chosen.Y,
+                    VerticalDropM = ComputeVerticalDropForNodeM(cfg, "lamp_box")
+                });
+            }
+
+            double orthoTol = 0.14 * unitsPerM;
+            for (int i = 0; i < orderedAnchors.Count; i++)
+            {
+                Point2d p = orderedAnchors[i];
+                if (verts.Count == 0)
+                {
+                    verts.Add(p);
+                }
+                else
+                {
+                    Point2d prev = verts[verts.Count - 1];
+                    if (Math.Abs(p.X - prev.X) > orthoTol && Math.Abs(p.Y - prev.Y) > orthoTol)
+                        verts.Add(new Point2d(p.X, prev.Y));
+                    if (verts[verts.Count - 1].GetDistanceTo(p) > 1e-4)
+                        verts.Add(p);
+                }
+            }
+        }
+
         // Dispatcher entry point exposed to CadToolExecutor & AI Agent
         internal static Dictionary<string, object> ExecuteElectricalShopDrawing(Document doc, Dictionary<string, object> args)
         {
+            if (doc == null || doc.Database == null)
+                return new Dictionary<string, object> { { "ok", false }, { "error", "لا يوجد مستند أوتوكاد نشط." } };
+
             string action = (GetStr(args, "action") ?? "status").Trim().ToLowerInvariant();
             Database db = doc.Database;
+
+            using (DocumentLock docLock = doc.LockDocument())
+            {
 
             if (action == "list_catalog")
             {
@@ -3255,15 +3489,15 @@ namespace AIEngineer.AutoCAD
                 };
             }
 
-            if (action == "route_path")
+            if (action == "route_path" || action == "route_selected")
             {
                 ShopRouteConfig cfg = DictToShopConfig(args.ContainsKey("config") ? args["config"] as Dictionary<string, object> : args);
                 if (string.IsNullOrWhiteSpace(cfg.RouteId))
                     cfg.RouteId = Guid.NewGuid().ToString("N").Substring(0, 8);
                 string wirePreset = GetStr(args, "wire_preset");
                 if (!string.Equals(cfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase) &&
-                    !string.IsNullOrWhiteSpace(wirePreset) && !args.ContainsKey("wires"))
-                    ApplyWirePreset(cfg, wirePreset, GetDouble(args, "wire_size_mm2", 2.5));
+                    (!string.IsNullOrWhiteSpace(wirePreset) || args.ContainsKey("wire_size_mm2")) && !args.ContainsKey("wires"))
+                    ApplyWirePreset(cfg, string.IsNullOrWhiteSpace(wirePreset) ? "P+R+N+E" : wirePreset, GetDouble(args, "wire_size_mm2", 1.5));
 
                 List<Point2d> verts = new List<Point2d>();
                 foreach (object pObj in AsListObj(args.ContainsKey("points") ? args["points"] : null))
@@ -3272,8 +3506,15 @@ namespace AIEngineer.AutoCAD
                     if (xy.Count >= 2)
                         verts.Add(new Point2d(Convert.ToDouble(xy[0], CultureInfo.InvariantCulture), Convert.ToDouble(xy[1], CultureInfo.InvariantCulture)));
                 }
+
+                List<ShopBoxNodeRecord> autoBoxes = new List<ShopBoxNodeRecord>();
+                if (verts.Count < 2 || GetBool(args, "use_selection", false) || action == "route_selected")
+                {
+                    double uPerM = GetShopUnitsPerMeters(db);
+                    PopulateAutoShopRouteFromSelectionOrRoom(doc, args, cfg, verts, autoBoxes, uPerM);
+                }
                 if (verts.Count < 2)
-                    return new Dictionary<string, object> { { "ok", false }, { "error", "route_path requires at least 2 [x,y] points." } };
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "route_path requires at least 2 [x,y] points or selected fixtures/switches/panel in AutoCAD." } };
 
                 ShopRouteRecord route = new ShopRouteRecord();
                 route.RouteId = cfg.RouteId;
@@ -3294,12 +3535,15 @@ namespace AIEngineer.AutoCAD
                     bn.VerticalDropM = ComputeVerticalDropForNodeM(cfg, bn.BoxKind);
                     route.Boxes.Add(bn);
                 }
+                if (route.Boxes.Count == 0 && autoBoxes.Count > 0)
+                    route.Boxes.AddRange(autoBoxes);
 
                 List<ObjectId> created = new List<ObjectId>();
                 List<ObjectId> erased = new List<ObjectId>();
                 bool autoTag = GetBool(args, "auto_tag", true);
                 bool updateBoq = GetBool(args, "update_boq", true);
                 MaterializeShopRouteInDwg(doc, route, autoTag, updateBoq, created, erased);
+                try { doc.Editor.Regen(); doc.Editor.UpdateScreen(); } catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.Regen", ex); }
 
                 PushUndoEntry(doc, new CadUndoEntry
                 {
@@ -3513,6 +3757,7 @@ namespace AIEngineer.AutoCAD
             stOut["devices_count"] = st.Devices.Count;
             stOut["tray_fittings_count"] = st.TrayFittings.Count;
             return stOut;
+            }
         }
     }
 }
