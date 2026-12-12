@@ -2621,6 +2621,342 @@ namespace AIEngineer.AutoCAD
 
         // ==================== Master Rebuild & Sync ====================
 
+        internal static void TryRefreshArchPlanStateForMep(Document doc)
+        {
+            if (doc == null || doc.Database == null) return;
+            DynArchState state = GetOrLoadDynArchState(doc.Database);
+            if (!state.Active || state.Rooms.Count == 0) return;
+            List<ObjectId> created = new List<ObjectId>();
+            List<ObjectId> erased = new List<ObjectId>();
+            RebuildFusedDynamicArchitecture(doc, state, created, erased, true);
+        }
+
+        private static double MinDistToPolygonEdge2D(List<Point2d> poly, Point2d pt)
+        {
+            if (poly == null || poly.Count < 3) return double.MaxValue;
+            double bestSq = double.MaxValue;
+            for (int i = 0; i < poly.Count; i++)
+            {
+                Point2d a = poly[i];
+                Point2d b = poly[(i + 1) % poly.Count];
+                double dx = b.X - a.X;
+                double dy = b.Y - a.Y;
+                double lenSq = dx * dx + dy * dy;
+                double t = 0.0;
+                if (lenSq > 1e-12)
+                {
+                    t = ((pt.X - a.X) * dx + (pt.Y - a.Y) * dy) / lenSq;
+                    if (t < 0.0) t = 0.0;
+                    else if (t > 1.0) t = 1.0;
+                }
+                double px = a.X + t * dx;
+                double py = a.Y + t * dy;
+                double sq = (pt.X - px) * (pt.X - px) + (pt.Y - py) * (pt.Y - py);
+                if (sq < bestSq) bestSq = sq;
+            }
+            return Math.Sqrt(bestSq);
+        }
+
+        private static bool IsSwitchPointBlockedByDynArch(
+            Point2d pt,
+            List<Point2d> targetPoly,
+            List<DynOpeningRecord> allOpenings,
+            double edgeClearMarginM)
+        {
+            if (targetPoly != null && targetPoly.Count >= 3)
+            {
+                if (!IsPointInPolygon2D(targetPoly, pt.X, pt.Y))
+                    return true;
+                if (MinDistToPolygonEdge2D(targetPoly, pt) < edgeClearMarginM)
+                    return true;
+            }
+
+            if (allOpenings == null) return false;
+            for (int i = 0; i < allOpenings.Count; i++)
+            {
+                DynOpeningRecord op = allOpenings[i];
+                double ux = Math.Cos(op.AngleRad);
+                double uy = Math.Sin(op.AngleRad);
+                double vx = -uy;
+                double vy = ux;
+                double dx = pt.X - op.X;
+                double dy = pt.Y - op.Y;
+                double along = dx * ux + dy * uy;
+                double perp = dx * vx + dy * vy;
+                double halfW = op.WidthM * 0.5;
+                double halfT = Math.Max(0.08, op.WallThicknessM * 0.5);
+
+                // Never land inside any window opening or doorway frame/thickness band
+                if (Math.Abs(along) <= halfW + 0.14 && Math.Abs(perp) <= halfT + 0.24)
+                    return true;
+
+                if (!string.Equals(op.Kind, "window", StringComparison.OrdinalIgnoreCase))
+                {
+                    double swingDir = op.FlipSwing ? -1.0 : 1.0;
+                    double swDist = perp * swingDir;
+                    double jambW = Math.Min(0.055, op.WidthM * 0.09);
+                    double leafLen = Math.Max(0.30, op.WidthM - 2.0 * jambW);
+                    double hingeSign = op.FlipHinge ? 1.0 : -1.0;
+
+                    if (swDist > -0.04 && swDist <= leafLen + 0.28)
+                    {
+                        // Zone 1: Behind open door leaf on hinge side or corner wall next to hinge
+                        double hingeSideDist = along * hingeSign;
+                        if (hingeSideDist >= -0.14 && hingeSideDist <= halfW + 0.55)
+                            return true;
+
+                        // Zone 2: Inside swept 90-degree door swing arc between hinge and latch
+                        double hingeX = op.X + ux * hingeSign * (halfW - jambW) + (vx * swingDir) * halfT;
+                        double hingeY = op.Y + uy * hingeSign * (halfW - jambW) + (vy * swingDir) * halfT;
+                        double distHinge = Math.Sqrt((pt.X - hingeX) * (pt.X - hingeX) + (pt.Y - hingeY) * (pt.Y - hingeY));
+                        if (swDist >= 0.0 && Math.Abs(along) <= halfW + 0.14 && distHinge <= leafLen + 0.12)
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        internal static Point2d FindBestSwitchOnRoomSide(
+            DynOpeningRecord doorOp,
+            DynArchState state,
+            List<Point2d> sidePoly,
+            double faceNx,
+            double faceNy,
+            out Point2d dirInRoom)
+        {
+            dirInRoom = new Point2d(faceNx, faceNy);
+            double ux = Math.Cos(doorOp.AngleRad);
+            double uy = Math.Sin(doorOp.AngleRad);
+            double vx = -uy;
+            double vy = ux;
+            double halfW = doorOp.WidthM * 0.5;
+            double halfT = Math.Max(0.08, doorOp.WallThicknessM * 0.5);
+            double hingeSign = doorOp.FlipHinge ? 1.0 : -1.0;
+            double latchSign = -hingeSign;
+            bool isClearInterior = string.Equals(state.SnapMode, "clear_interior", StringComparison.OrdinalIgnoreCase);
+            double clearMargin = (isClearInterior ? 0.0 : halfT) + 0.06;
+            double wallInset = (isClearInterior ? 0.12 : (halfT + 0.12));
+
+            double swingDir = doorOp.FlipSwing ? -1.0 : 1.0;
+            double leafVx = vx * swingDir;
+            double leafVy = vy * swingDir;
+            bool doorSwingsIntoSide = (leafVx * faceNx + leafVy * faceNy) > 0.0;
+
+            double[] sameWallExtras = new double[] { 0.18, 0.25, 0.34, 0.15, 0.45, 0.60 };
+            for (int i = 0; i < sameWallExtras.Length; i++)
+            {
+                double alongDist = halfW + sameWallExtras[i];
+                Point2d cand = new Point2d(
+                    doorOp.X + ux * latchSign * alongDist + faceNx * wallInset,
+                    doorOp.Y + uy * latchSign * alongDist + faceNy * wallInset);
+                if (!IsSwitchPointBlockedByDynArch(cand, sidePoly, state.Openings, clearMargin))
+                {
+                    dirInRoom = new Point2d(faceNx, faceNy);
+                    return cand;
+                }
+            }
+
+            // Priority 2: Latch-side perpendicular corner wall inside target side (when door latch is right at corner)
+            if (sidePoly != null && sidePoly.Count >= 3)
+            {
+                double[] intoRoomSteps = new double[] { wallInset + 0.18, wallInset + 0.30, wallInset + 0.48, wallInset + 0.68, halfW + 0.25, doorOp.WidthM + 0.18 };
+                double cornerBackMax = halfW + 0.55;
+                for (double backStep = 0.0; backStep <= 0.42; backStep += 0.07)
+                {
+                    double wallAlong = cornerBackMax - backStep;
+                    double cWallX = doorOp.X + ux * latchSign * wallAlong;
+                    double cWallY = doorOp.Y + uy * latchSign * wallAlong;
+                    for (int si = 0; si < intoRoomSteps.Length; si++)
+                    {
+                        Point2d cand = new Point2d(
+                            cWallX + faceNx * intoRoomSteps[si],
+                            cWallY + faceNy * intoRoomSteps[si]);
+                        if (!IsSwitchPointBlockedByDynArch(cand, sidePoly, state.Openings, clearMargin) &&
+                            MinDistToPolygonEdge2D(sidePoly, cand) <= clearMargin + 0.22)
+                        {
+                            dirInRoom = new Point2d(-ux * latchSign, -uy * latchSign);
+                            return cand;
+                        }
+                    }
+                }
+            }
+
+            // Priority 3: Hinge side ONLY when door does NOT swing into this side (no door leaf behind switch!)
+            if (!doorSwingsIntoSide)
+            {
+                for (int i = 0; i < sameWallExtras.Length; i++)
+                {
+                    double alongDist = halfW + sameWallExtras[i];
+                    Point2d cand = new Point2d(
+                        doorOp.X + ux * hingeSign * alongDist + faceNx * wallInset,
+                        doorOp.Y + uy * hingeSign * alongDist + faceNy * wallInset);
+                    if (!IsSwitchPointBlockedByDynArch(cand, sidePoly, state.Openings, clearMargin))
+                    {
+                        dirInRoom = new Point2d(faceNx, faceNy);
+                        return cand;
+                    }
+                }
+            }
+
+            // Priority 4: Fallback anywhere along unobstructed perimeter inside sidePoly closest to doorway
+            if (sidePoly != null && sidePoly.Count >= 3)
+            {
+                Point2d bestPt = new Point2d(doorOp.X + faceNx * wallInset, doorOp.Y + faceNy * wallInset);
+                double bestD2 = double.MaxValue;
+                for (int ei = 0; ei < sidePoly.Count; ei++)
+                {
+                    Point2d a = sidePoly[ei];
+                    Point2d b = sidePoly[(ei + 1) % sidePoly.Count];
+                    double ex = b.X - a.X;
+                    double ey = b.Y - a.Y;
+                    double eLen = Math.Sqrt(ex * ex + ey * ey);
+                    if (eLen < 0.25) continue;
+                    double eUx = ex / eLen;
+                    double eUy = ey / eLen;
+                    double eNx = -eUy;
+                    double eNy = eUx;
+                    Point2d midTest = new Point2d((a.X + b.X) * 0.5 + eNx * 0.05, (a.Y + b.Y) * 0.5 + eNy * 0.05);
+                    if (!IsPointInPolygon2D(sidePoly, midTest.X, midTest.Y))
+                    {
+                        eNx = -eNx;
+                        eNy = -eNy;
+                    }
+                    int steps = Math.Max(2, (int)Math.Ceiling(eLen / 0.25));
+                    for (int k = 1; k < steps; k++)
+                    {
+                        double t = (double)k / steps;
+                        Point2d cand = new Point2d(a.X + ex * t + eNx * wallInset, a.Y + ey * t + eNy * wallInset);
+                        if (!IsSwitchPointBlockedByDynArch(cand, sidePoly, state.Openings, clearMargin))
+                        {
+                            double d2 = (cand.X - doorOp.X) * (cand.X - doorOp.X) + (cand.Y - doorOp.Y) * (cand.Y - doorOp.Y);
+                            if (d2 < bestD2)
+                            {
+                                bestD2 = d2;
+                                bestPt = cand;
+                                dirInRoom = new Point2d(eNx, eNy);
+                            }
+                        }
+                    }
+                }
+                if (bestD2 < double.MaxValue)
+                    return bestPt;
+            }
+
+            dirInRoom = new Point2d(faceNx, faceNy);
+            return new Point2d(
+                doorOp.X + ux * latchSign * (halfW + 0.18) + faceNx * wallInset,
+                doorOp.Y + uy * latchSign * (halfW + 0.18) + faceNy * wallInset);
+        }
+
+        private static ArchDoorOpening BuildSyncedArchDoorSpec(
+            DynOpeningRecord op,
+            DynArchState state,
+            List<ArchRoomSpec> archRooms)
+        {
+            bool isHoriz = Math.Abs(Math.Sin(op.AngleRad)) < 0.707;
+            double halfW = op.WidthM * 0.5;
+            double halfT = Math.Max(0.08, op.WallThicknessM * 0.5);
+            double ux = Math.Cos(op.AngleRad);
+            double uy = Math.Sin(op.AngleRad);
+            double vx = -uy;
+            double vy = ux;
+
+            ArchRoomSpec hostSpec = null;
+            for (int sri = 0; sri < archRooms.Count; sri++)
+            {
+                if (string.Equals(archRooms[sri].Id, op.RoomId, StringComparison.OrdinalIgnoreCase))
+                {
+                    hostSpec = archRooms[sri];
+                    break;
+                }
+            }
+
+            // Determine true inward normal into hostSpec via interior polygon probing (robust even for L/U-shaped rooms)
+            double inNx = vx;
+            double inNy = vy;
+            if (hostSpec != null && hostSpec.PolygonVertsM != null && hostSpec.PolygonVertsM.Count >= 3)
+            {
+                double probeD = halfT + 0.14;
+                bool posIn = IsPointInPolygon2D(hostSpec.PolygonVertsM, op.X + vx * probeD, op.Y + vy * probeD);
+                bool negIn = IsPointInPolygon2D(hostSpec.PolygonVertsM, op.X - vx * probeD, op.Y - vy * probeD);
+                if (negIn && !posIn)
+                {
+                    inNx = -vx;
+                    inNy = -vy;
+                }
+                else if (posIn == negIn)
+                {
+                    double toInX = (hostSpec.LabelXm ?? hostSpec.Cx) - op.X;
+                    double toInY = (hostSpec.LabelYm ?? hostSpec.Cy) - op.Y;
+                    if (toInX * inNx + toInY * inNy < 0.0) { inNx = -inNx; inNy = -inNy; }
+                }
+            }
+            else if (hostSpec != null)
+            {
+                double toInX = (hostSpec.LabelXm ?? hostSpec.Cx) - op.X;
+                double toInY = (hostSpec.LabelYm ?? hostSpec.Cy) - op.Y;
+                if (toInX * inNx + toInY * inNy < 0.0) { inNx = -inNx; inNy = -inNy; }
+            }
+
+            double swingDir = op.FlipSwing ? -1.0 : 1.0;
+            double leafVx = vx * swingDir;
+            double leafVy = vy * swingDir;
+            bool swingIntoB = (leafVx * inNx + leafVy * inNy) > 0.0;
+
+            double jambW = Math.Min(0.055, op.WidthM * 0.09);
+            double hingeSign = op.FlipHinge ? 1.0 : -1.0;
+            double latchSign = -hingeSign;
+
+            ArchDoorOpening dSpec = new ArchDoorOpening();
+            dSpec.RoomB = op.RoomId;
+            dSpec.IsHorizontalWall = isHoriz;
+            dSpec.WallCenterCoord = isHoriz ? op.Y : op.X;
+            dSpec.StartCoord = (isHoriz ? op.X : op.Y) - halfW;
+            dSpec.EndCoord = (isHoriz ? op.X : op.Y) + halfW;
+            dSpec.SwingIntoB = swingIntoB;
+            dSpec.HingeM = new Point2d(op.X + ux * hingeSign * (halfW - jambW), op.Y + uy * hingeSign * (halfW - jambW));
+            dSpec.LatchM = new Point2d(op.X + ux * latchSign * (halfW - jambW), op.Y + uy * latchSign * (halfW - jambW));
+
+            if (Math.Abs(inNy) >= Math.Abs(inNx))
+                dSpec.WallSideInB = inNy >= 0.0 ? "S" : "N";
+            else
+                dSpec.WallSideInB = inNx >= 0.0 ? "W" : "E";
+
+            dSpec.RoomA = "EXTERIOR";
+            ArchRoomSpec roomASpec = null;
+            double outProbeX = op.X - inNx * (op.WallThicknessM + 0.35);
+            double outProbeY = op.Y - inNy * (op.WallThicknessM + 0.35);
+            for (int sri = 0; sri < archRooms.Count; sri++)
+            {
+                ArchRoomSpec candRm = archRooms[sri];
+                if (string.Equals(candRm.Id, op.RoomId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (candRm.PolygonVertsM != null && IsPointInPolygon2D(candRm.PolygonVertsM, outProbeX, outProbeY))
+                {
+                    dSpec.RoomA = candRm.Id;
+                    roomASpec = candRm;
+                    break;
+                }
+            }
+
+            string hostCat = hostSpec != null ? (hostSpec.Category ?? "") : "";
+            bool isBathHost = (hostCat == "bathroom" || hostCat == "guest_wc" || hostCat == "ensuite");
+            Point2d swDir;
+            if (isBathHost && roomASpec != null)
+            {
+                dSpec.SwitchSuggestM = FindBestSwitchOnRoomSide(op, state, roomASpec.PolygonVertsM, -inNx, -inNy, out swDir);
+                dSpec.SwitchDirInRoomM = swDir;
+                dSpec.SwitchIsExteriorToB = true;
+            }
+            else
+            {
+                dSpec.SwitchSuggestM = FindBestSwitchOnRoomSide(op, state, hostSpec != null ? hostSpec.PolygonVertsM : null, inNx, inNy, out swDir);
+                dSpec.SwitchDirInRoomM = swDir;
+                dSpec.SwitchIsExteriorToB = false;
+            }
+            return dSpec;
+        }
+
         internal static void SynchronizeDynamicArchitecture(Document doc)
         {
             if (doc == null || doc.Database == null) return;
@@ -3192,65 +3528,7 @@ namespace AIEngineer.AutoCAD
                         }
                         else
                         {
-                            ArchDoorOpening dSpec = new ArchDoorOpening();
-                            dSpec.RoomB = op.RoomId;
-                            dSpec.IsHorizontalWall = isHoriz;
-                            dSpec.WallCenterCoord = isHoriz ? op.Y : op.X;
-                            dSpec.StartCoord = (isHoriz ? op.X : op.Y) - halfW;
-                            dSpec.EndCoord = (isHoriz ? op.X : op.Y) + halfW;
-                            dSpec.SwingIntoB = !op.FlipSwing;
-
-                            // Populate exact SwitchSuggestM, WallSideInB, and adjacent RoomA for MEP switch placement
-                            double ux = Math.Cos(op.AngleRad);
-                            double uy = Math.Sin(op.AngleRad);
-                            double inNx = -uy;
-                            double inNy = ux;
-                            ArchRoomSpec hostSpec = null;
-                            for (int sri = 0; sri < archSync.Rooms.Count; sri++)
-                            {
-                                if (string.Equals(archSync.Rooms[sri].Id, op.RoomId, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    hostSpec = archSync.Rooms[sri];
-                                    break;
-                                }
-                            }
-                            if (hostSpec != null)
-                            {
-                                double toInX = (hostSpec.LabelXm ?? hostSpec.Cx) - op.X;
-                                double toInY = (hostSpec.LabelYm ?? hostSpec.Cy) - op.Y;
-                                if (toInX * inNx + toInY * inNy < 0.0)
-                                {
-                                    inNx = -inNx;
-                                    inNy = -inNy;
-                                }
-                            }
-                            if (Math.Abs(inNy) >= Math.Abs(inNx))
-                                dSpec.WallSideInB = inNy >= 0.0 ? "S" : "N";
-                            else
-                                dSpec.WallSideInB = inNx >= 0.0 ? "W" : "E";
-
-                            double hingeSign = op.FlipHinge ? 1.0 : -1.0;
-                            double latchSign = -hingeSign;
-                            double latchAlong = halfW + 0.22;
-                            double inOffset = Math.Max(0.18, op.WallThicknessM * 0.5 + 0.10);
-                            dSpec.SwitchSuggestM = new Point2d(
-                                op.X + ux * latchSign * latchAlong + inNx * inOffset,
-                                op.Y + uy * latchSign * latchAlong + inNy * inOffset);
-
-                            dSpec.RoomA = "EXTERIOR";
-                            double outProbeX = op.X - inNx * (op.WallThicknessM + 0.35);
-                            double outProbeY = op.Y - inNy * (op.WallThicknessM + 0.35);
-                            for (int sri = 0; sri < archSync.Rooms.Count; sri++)
-                            {
-                                ArchRoomSpec candRm = archSync.Rooms[sri];
-                                if (string.Equals(candRm.Id, op.RoomId, StringComparison.OrdinalIgnoreCase)) continue;
-                                if (candRm.PolygonVertsM != null && IsPointInPolygon2D(candRm.PolygonVertsM, outProbeX, outProbeY))
-                                {
-                                    dSpec.RoomA = candRm.Id;
-                                    break;
-                                }
-                            }
-
+                            ArchDoorOpening dSpec = BuildSyncedArchDoorSpec(op, state, archSync.Rooms);
                             archSync.Doors.Add(dSpec);
                         }
                     }

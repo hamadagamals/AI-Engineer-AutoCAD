@@ -51,6 +51,8 @@ namespace AIEngineer.AutoCAD
             public Point2d HingeM;
             public Point2d LatchM;
             public Point2d SwitchSuggestM;
+            public Point2d SwitchDirInRoomM;
+            public bool SwitchIsExteriorToB;
             public string WallSideInB = ""; // "S","N","W","E"
         }
 

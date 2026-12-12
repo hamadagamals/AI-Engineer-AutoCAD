@@ -3640,39 +3640,56 @@ namespace AcCoreRegressionHarness
                     "Test 25 stamp_labels=false must not create new _AI_LIGHTING_LABELS entities, created=" + r25NewLabelCount);
                 AssertTrue(r25TableCount >= 1, "Test 25 draw_table=true must create _AI_LIGHTING_TABLE");
 
+                Dictionary<string, object> r25MepFull = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_electrical_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "scope", "all" },
+                        { "auto_place_lighting", false },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25MepFull, "ok") && GetIntVal(r25MepFull, "sockets_placed") >= 1,
+                    "Test 25 design_electrical_floorplan(all) failed: " + jss.Serialize(r25MepFull));
+
                 Dictionary<string, object> r25Mep = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
                     doc, "design_electrical_floorplan",
                     new Dictionary<string, object>
                     {
-                        { "room_name", "غرفة أطفال" },
-                        { "draw_switches", true },
-                        { "draw_sockets", false },
-                        { "draw_panel", true },
-                        { "route_circuits", false },
-                        { "draw_schedule", false },
+                        { "scope", "switches_only" },
                         { "zoom", false }
                     }
                 });
-                AssertTrue(GetBoolVal(r25Mep, "ok") && GetIntVal(r25Mep, "switches_placed") >= 1 && GetIntVal(r25Mep, "sockets_placed") == 0,
-                    "Test 25 design_electrical_floorplan failed: " + jss.Serialize(r25Mep));
+                AssertTrue(GetBoolVal(r25Mep, "ok") && GetIntVal(r25Mep, "switches_placed") >= 1 && GetIntVal(r25Mep, "sockets_placed") == 0 && GetIntVal(r25Mep, "circuits_routed") == 0,
+                    "Test 25 design_electrical_floorplan(switches_only) failed: " + jss.Serialize(r25Mep));
                 double r25UnitsPerM = GetDblVal(r25Mep, "units_per_m");
                 AssertTrue(r25UnitsPerM > 0.0, "Test 25 invalid units_per_m");
                 int r25SwPlaced = 0;
                 int r25PanelPlaced = 0;
+                int r25LeftoverSockOrWire = 0;
                 using (Transaction trM25 = db.TransactionManager.StartTransaction())
                 {
                     BlockTable btM25 = (BlockTable)trM25.GetObject(db.BlockTableId, OpenMode.ForRead);
                     BlockTableRecord msM25 = (BlockTableRecord)trM25.GetObject(btM25[BlockTableRecord.ModelSpace], OpenMode.ForRead);
                     foreach (ObjectId oid in msM25)
                     {
-                        BlockReference br = trM25.GetObject(oid, OpenMode.ForRead, false) as BlockReference;
-                        if (br == null || br.IsErased) continue;
-                        if (string.Equals(br.Layer, "E-LTG-SW", StringComparison.OrdinalIgnoreCase))
+                        Entity ent = trM25.GetObject(oid, OpenMode.ForRead, false) as Entity;
+                        if (ent == null || ent.IsErased) continue;
+                        string lyr = ent.Layer ?? "";
+                        if (string.Equals(lyr, "E-PWR-SOCK", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(lyr, "E-LTG-WIRE", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(lyr, "E-PWR-WIRE", StringComparison.OrdinalIgnoreCase))
+                        {
+                            r25LeftoverSockOrWire++;
+                        }
+                        BlockReference br = ent as BlockReference;
+                        if (br == null) continue;
+                        if (string.Equals(lyr, "E-LTG-SW", StringComparison.OrdinalIgnoreCase))
                         {
                             r25SwPlaced++;
                             AssertTrue(br.Position.X >= 20.0 * r25UnitsPerM, "Test 25 switch placed near (0,0) instead of room: X=" + br.Position.X);
                         }
-                        else if (string.Equals(br.Layer, "E-PANEL", StringComparison.OrdinalIgnoreCase))
+                        else if (string.Equals(lyr, "E-PANEL", StringComparison.OrdinalIgnoreCase))
                         {
                             r25PanelPlaced++;
                             AssertTrue(br.Position.X >= 20.0 * r25UnitsPerM, "Test 25 DB panel placed near (0,0) instead of room: X=" + br.Position.X);
@@ -3680,8 +3697,9 @@ namespace AcCoreRegressionHarness
                     }
                     trM25.Commit();
                 }
+                AssertTrue(r25LeftoverSockOrWire == 0, "Test 25 switches_only must clear stale sockets/wires, found=" + r25LeftoverSockOrWire);
                 AssertTrue(r25SwPlaced >= 1 && r25PanelPlaced >= 1, "Test 25 missing placed switch or DB panel block");
-                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP\n");
+                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

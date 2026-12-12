@@ -246,14 +246,15 @@ namespace AIEngineer.AutoCAD
         {
             Database db = doc.Database;
             string scope = (GetStr(args, "scope") ?? "all").Trim().ToLowerInvariant();
+            bool isSwitchesOnly = (scope == "switches_only" || scope == "switches");
             string panelName = GetStr(args, "panel_name") ?? "DB-1";
             string standard = (GetStr(args, "standard") ?? "ECP").Trim().ToUpperInvariant();
             bool replaceExisting = GetBool(args, "replace_existing", true);
-            bool drawSwitches = GetBool(args, "draw_switches", scope != "lighting_only");
-            bool drawSockets = GetBool(args, "draw_sockets", scope == "all" || scope == "power_only" || scope == "switches_and_sockets");
-            bool drawPanel = GetBool(args, "draw_panel", scope == "all" || scope == "power_only" || scope == "lighting_only");
-            bool routeCircuits = GetBool(args, "route_circuits", scope != "switches_and_sockets");
-            bool drawSchedule = GetBool(args, "draw_schedule", true);
+            bool drawSwitches = GetBool(args, "draw_switches", scope != "lighting_only" && scope != "power_only");
+            bool drawSockets = GetBool(args, "draw_sockets", !isSwitchesOnly && (scope == "all" || scope == "power_only" || scope == "switches_and_sockets"));
+            bool drawPanel = GetBool(args, "draw_panel", isSwitchesOnly || scope == "all" || scope == "power_only" || scope == "lighting_only");
+            bool routeCircuits = GetBool(args, "route_circuits", !isSwitchesOnly && scope != "switches_and_sockets");
+            bool drawSchedule = GetBool(args, "draw_schedule", !isSwitchesOnly && routeCircuits);
             bool exportExcel = GetBool(args, "export_excel", false);
             bool zoom = GetBool(args, "zoom", true);
 
@@ -261,8 +262,13 @@ namespace AIEngineer.AutoCAD
             string singleRoomFilter = GetStr(args, "room_name");
             if (!string.IsNullOrWhiteSpace(singleRoomFilter)) reqRoomNames.Add(singleRoomFilter.Trim());
 
+            // Ensure live Dynamic Architecture openings, hinge/swing flips, and L-shape room polygons are synced before placing switches/panel
+            try { TryRefreshArchPlanStateForMep(doc); }
+            catch (System.Exception __swallowedDyn) { CadDiagnosticLog.Warn("CadMepDistributionTools:DynSync", __swallowedDyn); }
+
             // Step 1: If lighting fixtures are missing and lighting is part of scope, run lighting_design_engine first without tangled loops
-            if ((scope == "all" || scope == "lighting_only") && GetBool(args, "auto_place_lighting", true))
+            bool defaultAutoLighting = !isSwitchesOnly && (scope == "all" || scope == "lighting_only");
+            if (GetBool(args, "auto_place_lighting", defaultAutoLighting))
             {
                 bool hasLightingAlready = false;
                 using (Transaction chkTr = db.TransactionManager.StartTransaction())
@@ -449,10 +455,18 @@ namespace AIEngineer.AutoCAD
                     {
                         HashSet<string> clrLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { lMepText };
                         if (drawSwitches) clrLayers.Add(lSw);
-                        if (drawSockets) clrLayers.Add(lSock);
+                        if (drawSockets || isSwitchesOnly || scope == "lighting_only" || (args.ContainsKey("draw_sockets") && !drawSockets))
+                            clrLayers.Add(lSock);
                         if (drawPanel) clrLayers.Add(lPanel);
                         if (routeCircuits && (scope == "all" || scope == "lighting_only")) clrLayers.Add(lLtgWire);
                         if (routeCircuits && (scope == "all" || scope == "power_only")) clrLayers.Add(lPwrWire);
+                        if (!routeCircuits && (isSwitchesOnly || scope == "switches_and_sockets" || args.ContainsKey("route_circuits")))
+                        {
+                            clrLayers.Add(lLtgWire);
+                            clrLayers.Add(lPwrWire);
+                        }
+                        if (!drawSchedule && (isSwitchesOnly || args.ContainsKey("draw_schedule")))
+                            clrLayers.Add("_AI_MEP_SCHEDULE");
 
                         foreach (ObjectId oid in ms)
                         {
@@ -566,33 +580,77 @@ namespace AIEngineer.AutoCAD
                             if (rm.PolygonVertsM != null && rm.PolygonVertsM.Count >= 3 && !IsPointInPolygon2D(rm.PolygonVertsM, swPt.X, swPt.Y))
                                 swPt = new Point2d(rm.LabelXm ?? rm.Cx, rm.LabelYm ?? rm.Cy);
                             double swRot = 0.0;
+                            bool isBath = (rm.Category == "bathroom" || rm.Category == "guest_wc" || rm.Category == "ensuite");
+
                             if (rmDoor != null)
                             {
-                                bool hasSuggested = Math.Abs(rmDoor.SwitchSuggestM.X) > 1e-4 || Math.Abs(rmDoor.SwitchSuggestM.Y) > 1e-4;
+                                bool rmIsRoomB = string.Equals(rmDoor.RoomB, rm.Id, StringComparison.OrdinalIgnoreCase);
+                                bool hasSuggested = rmIsRoomB && (Math.Abs(rmDoor.SwitchSuggestM.X) > 1e-4 || Math.Abs(rmDoor.SwitchSuggestM.Y) > 1e-4);
                                 if (hasSuggested)
                                 {
                                     swPt = rmDoor.SwitchSuggestM;
+                                    if (Math.Abs(rmDoor.SwitchDirInRoomM.X) > 1e-4 || Math.Abs(rmDoor.SwitchDirInRoomM.Y) > 1e-4)
+                                        swRot = Math.Atan2(rmDoor.SwitchDirInRoomM.Y, rmDoor.SwitchDirInRoomM.X) - Math.PI * 0.25;
                                 }
                                 else
                                 {
+                                    // Compute door-side placement strictly inside rm (whether rm is RoomB without precomputed SwitchSuggestM, or rm is RoomA e.g. corridor)
                                     double cxD = (rmDoor.StartCoord + rmDoor.EndCoord) * 0.5;
-                                    swPt = rmDoor.IsHorizontalWall
-                                        ? new Point2d(rmDoor.EndCoord + 0.18, rmDoor.WallCenterCoord + (rmDoor.WallSideInB == "N" ? -0.18 : 0.18))
-                                        : new Point2d(rmDoor.WallCenterCoord + (rmDoor.WallSideInB == "E" ? -0.18 : 0.18), cxD + (rmDoor.EndCoord - rmDoor.StartCoord) * 0.5 + 0.18);
+                                    double latchAlongCoord = rmDoor.IsHorizontalWall
+                                        ? ((Math.Abs(rmDoor.LatchM.X - rmDoor.StartCoord) < Math.Abs(rmDoor.LatchM.X - rmDoor.EndCoord)) ? (rmDoor.StartCoord - 0.18) : (rmDoor.EndCoord + 0.18))
+                                        : ((Math.Abs(rmDoor.LatchM.Y - rmDoor.StartCoord) < Math.Abs(rmDoor.LatchM.Y - rmDoor.EndCoord)) ? (rmDoor.StartCoord - 0.18) : (rmDoor.EndCoord + 0.18));
+                                    double sideSign = 1.0;
+                                    if (rm.PolygonVertsM != null && rm.PolygonVertsM.Count >= 3)
+                                    {
+                                        Point2d posProbe = rmDoor.IsHorizontalWall
+                                            ? new Point2d(cxD, rmDoor.WallCenterCoord + tWall * 0.5 + 0.15)
+                                            : new Point2d(rmDoor.WallCenterCoord + tWall * 0.5 + 0.15, cxD);
+                                        Point2d negProbe = rmDoor.IsHorizontalWall
+                                            ? new Point2d(cxD, rmDoor.WallCenterCoord - (tWall * 0.5 + 0.15))
+                                            : new Point2d(rmDoor.WallCenterCoord - (tWall * 0.5 + 0.15), cxD);
+                                        if (IsPointInPolygon2D(rm.PolygonVertsM, negProbe.X, negProbe.Y) && !IsPointInPolygon2D(rm.PolygonVertsM, posProbe.X, posProbe.Y))
+                                            sideSign = -1.0;
+                                    }
+                                    else if (rmIsRoomB)
+                                    {
+                                        sideSign = (rmDoor.WallSideInB == "N" || rmDoor.WallSideInB == "E") ? -1.0 : 1.0;
+                                    }
+                                    double offsetFromWall = tWall * 0.5 + 0.12;
+                                    Point2d candSw = rmDoor.IsHorizontalWall
+                                        ? new Point2d(latchAlongCoord, rmDoor.WallCenterCoord + sideSign * offsetFromWall)
+                                        : new Point2d(rmDoor.WallCenterCoord + sideSign * offsetFromWall, latchAlongCoord);
+                                    if (rm.PolygonVertsM == null || rm.PolygonVertsM.Count < 3 || IsPointInPolygon2D(rm.PolygonVertsM, candSw.X, candSw.Y))
+                                    {
+                                        if (!IsCoordinateBlockedByOpening(rmDoor.IsHorizontalWall, rmDoor.WallCenterCoord, latchAlongCoord, 0.08, new List<ArchDoorOpening>(), allWindows))
+                                            swPt = candSw;
+                                    }
+                                    Point2d inDir = rmDoor.IsHorizontalWall ? new Point2d(0.0, sideSign) : new Point2d(sideSign, 0.0);
+                                    swRot = Math.Atan2(inDir.Y, inDir.X) - Math.PI * 0.25;
                                 }
-                                // ECP Safety: bathroom/WC switch goes cleanly just outside the bath door on corridor/lobby side if RoomA is interior
-                                if ((rm.Category == "bathroom" || rm.Category == "guest_wc" || rm.Category == "ensuite") &&
-                                    rmDoor.RoomA != "EXTERIOR")
+
+                                // ECP Safety: bathroom/WC switch goes outside on RoomA only if not already placed outside by Synced DynArch
+                                if (isBath && !rmDoor.SwitchIsExteriorToB && rmDoor.RoomA != "EXTERIOR")
                                 {
-                                    double outOffset = (rmDoor.WallSideInB == "S" || rmDoor.WallSideInB == "W") ? -(tWall + 0.16) : (tWall + 0.16);
+                                    double outOffset = (rmDoor.WallSideInB == "S" || rmDoor.WallSideInB == "W") ? -(tWall + 0.18) : (tWall + 0.18);
                                     swPt = rmDoor.IsHorizontalWall
                                         ? new Point2d(swPt.X, swPt.Y + outOffset)
                                         : new Point2d(swPt.X + outOffset, swPt.Y);
                                 }
                             }
 
+                            // Avoid stacking two switches on exact same spot (e.g., bathroom exterior switch + corridor switch)
+                            for (int si = 0; si < switches.Count; si++)
+                            {
+                                double ddx = swPt.X - switches[si].PosM.X;
+                                double ddy = swPt.Y - switches[si].PosM.Y;
+                                if (ddx * ddx + ddy * ddy < 0.06)
+                                {
+                                    swPt = new Point2d(swPt.X + 0.22 * Math.Cos(swRot + Math.PI * 0.75), swPt.Y + 0.22 * Math.Sin(swRot + Math.PI * 0.75));
+                                    break;
+                                }
+                            }
+
                             int fixCount = fixturesByRoom.ContainsKey(rm.Id) ? fixturesByRoom[rm.Id].Count : 0;
-                            bool isBath = (rm.Category == "bathroom" || rm.Category == "guest_wc" || rm.Category == "ensuite");
                             ObjectId symId = isBath ? swWpDef : (fixCount >= 4 ? sw2Def : sw1Def);
                             string symName = isBath ? "EL_SW_WP" : (fixCount >= 4 ? "EL_SW_2G" : "EL_SW_1G");
 
@@ -1144,15 +1202,23 @@ namespace AIEngineer.AutoCAD
             double laneOffset = ((laneIndex % 5) - 2) * 0.14;
             Point2d first = anchorPtsM[0];
             List<Point2d> trunk = new List<Point2d>();
-            for (int i = 0; i < anchorPtsM.Count; i++)
-                trunk.Add(anchorPtsM[i]);
+            trunk.Add(first);
+            for (int i = 1; i < anchorPtsM.Count; i++)
+            {
+                Point2d prev = anchorPtsM[i - 1];
+                Point2d cur = anchorPtsM[i];
+                if (Math.Abs(cur.X - prev.X) > 0.12 && Math.Abs(cur.Y - prev.Y) > 0.12)
+                    trunk.Add(new Point2d(cur.X, prev.Y));
+                trunk.Add(cur);
+            }
 
-            Point2d midElbow = new Point2d(first.X + laneOffset, dbPosM.Y + laneOffset);
+            Point2d lastAnchor = anchorPtsM[anchorPtsM.Count - 1];
+            Point2d midElbow = new Point2d(lastAnchor.X + laneOffset, dbPosM.Y + laneOffset);
             if (Math.Abs(midElbow.X - dbPosM.X) > 0.15 || Math.Abs(midElbow.Y - dbPosM.Y) > 0.15)
                 trunk.Add(midElbow);
             trunk.Add(dbPosM);
 
-            double trunkLen = DrawNeatArcWirePolyline(db, ms, tr, wireLayer, circ.ColorIndex, 0.08, unitsPerM, trunk, circ.CircuitTag, circ.PanelName, circ.Discipline, circ.WireHandles, createdIds);
+            double trunkLen = DrawNeatArcWirePolyline(db, ms, tr, wireLayer, circ.ColorIndex, 0.0, unitsPerM, trunk, circ.CircuitTag, circ.PanelName, circ.Discipline, circ.WireHandles, createdIds);
             circ.RouteLengthM += trunkLen;
 
             // Tag circuit name cleanly near the last hop into DB
