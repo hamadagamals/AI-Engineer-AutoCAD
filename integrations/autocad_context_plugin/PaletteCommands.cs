@@ -1012,12 +1012,17 @@ namespace AIEngineer.AutoCAD
             {
                 try
                 {
-                    await Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.ExecuteInCommandContextAsync(
-                        delegate(object _)
-                        {
-                            new ShopDrawingCommands().RunShopDrawingCommand();
-                            return Task.FromResult(0);
-                        }, null);
+                    Autodesk.AutoCAD.ApplicationServices.Document activeDoc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
+                    if (activeDoc != null)
+                    {
+                        Autodesk.AutoCAD.ApplicationServices.Application.MainWindow.Focus();
+                        await Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.ExecuteInCommandContextAsync(
+                            delegate(object state)
+                            {
+                                new ShopDrawingCommands().ShowShopBarCommand();
+                                return Task.FromResult(0);
+                            }, null);
+                    }
                 }
                 catch (System.Exception ex) { CadDiagnosticLog.Warn("PaletteCommands.ShopDrawingBtn", ex); }
             };

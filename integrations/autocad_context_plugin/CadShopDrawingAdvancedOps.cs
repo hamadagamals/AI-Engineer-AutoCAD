@@ -155,10 +155,17 @@ namespace AIEngineer.AutoCAD
             List<ObjectId> createdIds)
         {
             List<double[]> gapsU = MergeBreakIntervalsU(route.VisualBreakIntervalsM, spanD0U, spanD1U, unitsPerM);
+            double singleWidthU = isTray ? 0.0 : GetConduitVisualWidthUnits(route.Config, unitsPerM);
+            LineWeight singleLw = isTray ? LineWeight.LineWeight030 : GetConduitLineWeight(route.Config.ConduitDiameterMm);
             if (gapsU.Count == 0)
             {
                 fullSpanPl.Layer = carrierLayer;
                 fullSpanPl.ColorIndex = ClampColor(carrierColor);
+                if (!isTray)
+                {
+                    fullSpanPl.ConstantWidth = singleWidthU;
+                    fullSpanPl.LineWeight = singleLw;
+                }
                 ms.AppendEntity(fullSpanPl);
                 tr.AddNewlyCreatedDBObject(fullSpanPl, true);
                 if (createdIds != null) createdIds.Add(fullSpanPl.ObjectId);
@@ -200,6 +207,11 @@ namespace AIEngineer.AutoCAD
 
                 subPl.Layer = carrierLayer;
                 subPl.ColorIndex = ClampColor(carrierColor);
+                if (!isTray)
+                {
+                    subPl.ConstantWidth = singleWidthU;
+                    subPl.LineWeight = singleLw;
+                }
                 ms.AppendEntity(subPl);
                 tr.AddNewlyCreatedDBObject(subPl, true);
                 if (createdIds != null) createdIds.Add(subPl.ObjectId);
@@ -269,6 +281,76 @@ namespace AIEngineer.AutoCAD
             return true;
         }
 
+        private static int EstimateParallelBundleCountAtPoint(
+            ShopDynamicNetworkState state,
+            ShopRouteRecord route,
+            Point2d hitPtU,
+            double unitsPerM)
+        {
+            if (route == null) return 1;
+            int cnt = Math.Max(1, route.BankTotalLanes);
+            if (cnt > 1 || state == null || state.Routes == null) return cnt;
+
+            double routeUx = 1.0, routeUy = 0.0;
+            double bestRD2 = double.MaxValue;
+            if (route.Vertices != null)
+            {
+                for (int si = 0; si < route.Vertices.Count - 1; si++)
+                {
+                    Point2d a = route.Vertices[si];
+                    Point2d b = route.Vertices[si + 1];
+                    double dx = b.X - a.X;
+                    double dy = b.Y - a.Y;
+                    double lenSq = dx * dx + dy * dy;
+                    if (lenSq < 1e-12) continue;
+                    double t = Math.Max(0.0, Math.Min(1.0, ((hitPtU.X - a.X) * dx + (hitPtU.Y - a.Y) * dy) / lenSq));
+                    double d2 = Math.Pow(hitPtU.X - (a.X + t * dx), 2) + Math.Pow(hitPtU.Y - (a.Y + t * dy), 2);
+                    if (d2 < bestRD2)
+                    {
+                        bestRD2 = d2;
+                        double len = Math.Sqrt(lenSq);
+                        routeUx = dx / len;
+                        routeUy = dy / len;
+                    }
+                }
+            }
+
+            double nearU = 0.50 * Math.Max(1e-6, unitsPerM);
+            for (int i = 0; i < state.Routes.Count; i++)
+            {
+                ShopRouteRecord cand = state.Routes[i];
+                if (cand == null || string.Equals(cand.RouteId, route.RouteId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (cand.Vertices == null || cand.Vertices.Count < 2) continue;
+                if (!string.IsNullOrEmpty(route.BankId) && string.Equals(route.BankId, cand.BankId, StringComparison.OrdinalIgnoreCase))
+                {
+                    cnt++;
+                    continue;
+                }
+                for (int si = 0; si < cand.Vertices.Count - 1; si++)
+                {
+                    Point2d a = cand.Vertices[si];
+                    Point2d b = cand.Vertices[si + 1];
+                    double dx = b.X - a.X;
+                    double dy = b.Y - a.Y;
+                    double lenSq = dx * dx + dy * dy;
+                    if (lenSq < 1e-12) continue;
+                    double t = Math.Max(0.0, Math.Min(1.0, ((hitPtU.X - a.X) * dx + (hitPtU.Y - a.Y) * dy) / lenSq));
+                    double d2 = Math.Pow(hitPtU.X - (a.X + t * dx), 2) + Math.Pow(hitPtU.Y - (a.Y + t * dy), 2);
+                    if (d2 <= nearU * nearU)
+                    {
+                        double len = Math.Sqrt(lenSq);
+                        double dot = Math.Abs((dx / len) * routeUx + (dy / len) * routeUy);
+                        if (dot >= 0.85)
+                        {
+                            cnt++;
+                            break;
+                        }
+                    }
+                }
+            }
+            return cnt;
+        }
+
         private static void ResolveRouteCrossingsAndTrayJunctions(
             Document doc,
             ShopRouteRecord activeRoute,
@@ -281,7 +363,7 @@ namespace AIEngineer.AutoCAD
             double unitsPerM = GetShopUnitsPerMeters(db);
             ShopDynamicNetworkState state = GetOrLoadShopState(db);
 
-            string cMode = (activeRoute.Config.CrossingMode ?? "active_cuts_existing").Trim().ToLowerInvariant();
+            string cMode = (activeRoute.Config.CrossingMode ?? "larger_group_cuts").Trim().ToLowerInvariant();
             double halfGap = Math.Max(0.04, activeRoute.Config.CrossingGapM * 0.5);
             bool activeIsTray = IsCarrierTrayOrLadder(activeRoute.Config.CarrierKind);
 
@@ -317,7 +399,26 @@ namespace AIEngineer.AutoCAD
                 for (int hi = 0; hi < hits.Count; hi++)
                 {
                     RouteCrossingHit hit = hits[hi];
-                    if (cMode == "active_cuts_existing")
+                    bool cutActive = false;
+                    if (cMode == "larger_group_cuts")
+                    {
+                        int countActive = EstimateParallelBundleCountAtPoint(state, activeRoute, hit.Point, unitsPerM);
+                        int countOther = EstimateParallelBundleCountAtPoint(state, other, hit.Point, unitsPerM);
+                        // Larger group gets cut cleanly; smaller count (or first route on 1-vs-1 tie) runs continuous straight
+                        if (countActive > countOther) cutActive = true;
+                        else if (countOther > countActive) cutActive = false;
+                        else cutActive = true;
+                    }
+                    else if (cMode == "existing_cuts_active" || cMode == "jumper_arc")
+                    {
+                        cutActive = true;
+                    }
+                    else
+                    {
+                        cutActive = false; // active_cuts_existing
+                    }
+
+                    if (!cutActive)
                     {
                         if (AddUniqueBreakIntervalM(other.VisualBreakIntervalsM, hit.DistAlongBM - halfGap, hit.DistAlongBM + halfGap))
                         {
@@ -326,7 +427,7 @@ namespace AIEngineer.AutoCAD
                             stateDirty = true;
                         }
                     }
-                    else if (cMode == "existing_cuts_active" || cMode == "jumper_arc")
+                    else
                     {
                         if (AddUniqueBreakIntervalM(activeRoute.VisualBreakIntervalsM, hit.DistAlongAM - halfGap, hit.DistAlongAM + halfGap))
                         {
@@ -549,6 +650,7 @@ namespace AIEngineer.AutoCAD
                 ShopRouteConfig laneCfg = baseCfg.Clone();
                 laneCfg.RouteId = bankId + "_L" + (k + 1);
                 laneCfg.ElbowRadiusM = Math.Round(baseBendM + k * spacingM * 0.5, 3);
+                laneCfg.CustomColorIndex = s_shopDistinctColors[k % s_shopDistinctColors.Length];
                 if (k < circuitNames.Count && !string.IsNullOrWhiteSpace(circuitNames[k]))
                     laneCfg.CircuitName = circuitNames[k].Trim().ToUpperInvariant();
                 else

@@ -11,6 +11,8 @@ using Autodesk.AutoCAD.GraphicsInterface;
 using Autodesk.AutoCAD.Runtime;
 using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
 using AcadPolyline = Autodesk.AutoCAD.DatabaseServices.Polyline;
+using AcadContextMenuExtension = Autodesk.AutoCAD.Windows.ContextMenuExtension;
+using AcadMenuItem = Autodesk.AutoCAD.Windows.MenuItem;
 using WinFont = System.Drawing.Font;
 using WinFlowDirection = System.Windows.Forms.FlowDirection;
 
@@ -27,6 +29,10 @@ namespace AIEngineer.AutoCAD
         private static readonly HashSet<IntPtr> s_hookedDbs = new HashSet<IntPtr>();
         private static readonly HashSet<IntPtr> s_dirtyBoxDbs = new HashSet<IntPtr>();
         private static bool s_syncInProgress = false;
+        private static bool s_isInteractiveShopActive = false;
+        private static bool s_contextMenuRegistered = false;
+        private static ShopQuickBarForm s_shopQuickBar = null;
+        private static CadToolExecutor.ShopRouteConfig s_sharedShopCfg = CadToolExecutor.ShopRouteConfig.CreateDefault();
 
         internal static void EnsureDynamicBoxReactor(Document doc)
         {
@@ -169,6 +175,16 @@ namespace AIEngineer.AutoCAD
             RunInteractiveShopSession();
         }
 
+        [CommandMethod("AIENGSHOPBAR", CommandFlags.Session)]
+        public void ShowShopBarCommand()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            EnsureDynamicBoxReactor(doc);
+            EnsureShopContextMenu();
+            OpenOrRefreshShopQuickBar(doc);
+        }
+
         [CommandMethod("ESHOP", CommandFlags.Session)]
         public void RunShopDrawingAlias()
         {
@@ -178,19 +194,42 @@ namespace AIEngineer.AutoCAD
         [CommandMethod("AIENGSHOPBOX", CommandFlags.Session)]
         public void PlaceBoxOnRouteCommand()
         {
+            string boxKind = PromptBoxKindMenuAtCursor();
+            if (!string.IsNullOrEmpty(boxKind))
+                RunSpecificBoxPlacementCommand(boxKind);
+        }
+
+        [CommandMethod("_AIENGSHOPBOX_LAMP", CommandFlags.Session)]
+        public void PlaceLampBoxQuick() { RunSpecificBoxPlacementCommand("lamp_box"); }
+
+        [CommandMethod("_AIENGSHOPBOX_AC", CommandFlags.Session)]
+        public void PlaceAcBoxQuick() { RunSpecificBoxPlacementCommand("ac_box"); }
+
+        [CommandMethod("_AIENGSHOPBOX_SOCK", CommandFlags.Session)]
+        public void PlaceSocketBoxQuick() { RunSpecificBoxPlacementCommand("socket_box"); }
+
+        [CommandMethod("_AIENGSHOPBOX_SW", CommandFlags.Session)]
+        public void PlaceSwitchBoxQuick() { RunSpecificBoxPlacementCommand("switch_box"); }
+
+        [CommandMethod("_AIENGSHOPBOX_JUNC", CommandFlags.Session)]
+        public void PlaceJunctionBoxQuick() { RunSpecificBoxPlacementCommand("junction_box"); }
+
+        [CommandMethod("_AIENGSHOPBOX_PULL", CommandFlags.Session)]
+        public void PlacePullBoxQuick() { RunSpecificBoxPlacementCommand("pull_box"); }
+
+        private void RunSpecificBoxPlacementCommand(string initialBoxKind)
+        {
             Document doc = AcadApp.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
             EnsureDynamicBoxReactor(doc);
+            EnsureShopContextMenu();
             Editor ed = doc.Editor;
+            double unitsPerM = CadToolExecutor.GetShopUnitsPerMeters(doc.Database);
 
-            string boxKind = PromptBoxKindMenuAtCursor() ?? "junction_box";
-            PromptPointOptions ppo = new PromptPointOptions("\n[شوب دروينج] اضغط على مسار الماسورة/التراي لوضع " +
-                CadToolExecutor.DefaultBoxLabelAr(boxKind) + " [Electric/Pullbox/Switch/Lamp/Socket]: ");
-            ppo.Keywords.Add("Electric");
-            ppo.Keywords.Add("Pullbox");
-            ppo.Keywords.Add("Switch");
-            ppo.Keywords.Add("Lamp");
-            ppo.Keywords.Add("Socket");
+            string boxKind = string.IsNullOrWhiteSpace(initialBoxKind) ? "junction_box" : initialBoxKind.Trim().ToLowerInvariant();
+            PromptPointOptions ppo = new PromptPointOptions("\n[شوب دروينج] اضغط على المسار أو الجهاز لوضع " +
+                CadToolExecutor.DefaultBoxLabelAr(boxKind) + " (أو [Menu] لاختيار نوع آخر): ");
+            ppo.Keywords.Add("Menu", "M", "تغيير نوع العلبة (M)");
             ppo.AllowNone = true;
 
             while (true)
@@ -199,27 +238,27 @@ namespace AIEngineer.AutoCAD
                 if (ppr.Status == PromptStatus.Cancel || ppr.Status == PromptStatus.None) break;
                 if (ppr.Status == PromptStatus.Keyword)
                 {
-                    string kw = (ppr.StringResult ?? "").Trim().ToLowerInvariant();
-                    if (kw == "pullbox") boxKind = "pull_box";
-                    else if (kw == "switch") boxKind = "switch_box";
-                    else if (kw == "lamp") boxKind = "lamp_box";
-                    else if (kw == "socket") boxKind = "socket_box";
-                    else boxKind = "junction_box";
-                    ppo.Message = "\n[شوب دروينج] اضغط على المسار لوضع " + CadToolExecutor.DefaultBoxLabelAr(boxKind) + ": ";
+                    string pickedKind = PromptBoxKindMenuAtCursor();
+                    if (!string.IsNullOrEmpty(pickedKind))
+                    {
+                        boxKind = pickedKind;
+                        ppo.Message = "\n[شوب دروينج] اضغط لوضع " + CadToolExecutor.DefaultBoxLabelAr(boxKind) + ": ";
+                    }
                     continue;
                 }
                 if (ppr.Status == PromptStatus.OK)
                 {
+                    Point2d snapped;
+                    string dummyKind;
+                    SnapAndDetectDeviceNearPoint(doc.Database, new Point2d(ppr.Value.X, ppr.Value.Y), unitsPerM, out snapped, out dummyKind);
                     using (doc.LockDocument())
                     {
                         List<ObjectId> c = new List<ObjectId>();
                         List<ObjectId> er = new List<ObjectId>();
                         string msg;
-                        CadToolExecutor.TryInsertBoxOnExistingRoute(
-                            doc, new Point2d(ppr.Value.X, ppr.Value.Y), boxKind, c, er, out msg);
+                        CadToolExecutor.TryInsertOrPlaceStandaloneShopBox(doc, snapped, boxKind, c, er, out msg);
                         ed.WriteMessage("\n[AI-Engineer] " + msg + "\n");
                     }
-                    break;
                 }
             }
         }
@@ -581,40 +620,216 @@ namespace AIEngineer.AutoCAD
             finally { s_syncInProgress = false; }
         }
 
+        private static void EnsureShopContextMenu()
+        {
+            if (s_contextMenuRegistered) return;
+            s_contextMenuRegistered = true;
+            try
+            {
+                AcadContextMenuExtension rootExt = new AcadContextMenuExtension();
+                rootExt.Title = "🔌 شوب دروينج الكهرباء (AI-Engineer)";
+
+                AcadMenuItem miBar = new AcadMenuItem("إظهار الشريط العائم للشوب دروينج");
+                miBar.Click += delegate { SendShopCmd("_AIENGSHOPBAR "); };
+                AcadMenuItem miRoute = new AcadMenuItem("رسم مسار ماسورة بالماوس");
+                miRoute.Click += delegate { SendShopCmd("_AIENGSHOP "); };
+                AcadMenuItem miLamp = new AcadMenuItem("+ إضافة بوكس لمبة (Lamp Box)");
+                miLamp.Click += delegate { SendShopCmd("_AIENGSHOPBOX_LAMP "); };
+                AcadMenuItem miAc = new AcadMenuItem("+ إضافة بوكس تكييف (AC Box)");
+                miAc.Click += delegate { SendShopCmd("_AIENGSHOPBOX_AC "); };
+                AcadMenuItem miSock = new AcadMenuItem("+ إضافة علبة فيش/بريزة (Socket Box)");
+                miSock.Click += delegate { SendShopCmd("_AIENGSHOPBOX_SOCK "); };
+                AcadMenuItem miSw = new AcadMenuItem("+ إضافة علبة مفتاح (Switch Box)");
+                miSw.Click += delegate { SendShopCmd("_AIENGSHOPBOX_SW "); };
+                AcadMenuItem miPull = new AcadMenuItem("+ إضافة علبة ترييح (Pull Box)");
+                miPull.Click += delegate { SendShopCmd("_AIENGSHOPBOX_PULL "); };
+                AcadMenuItem miWire = new AcadMenuItem("⚡ سحب أسلاك داخل ماسورة مرسومة");
+                miWire.Click += delegate { SendShopCmd("_AIENGSHOPWIRE "); };
+                AcadMenuItem miBoq = new AcadMenuItem("📊 تحديث جدول الحصر (BOQ)");
+                miBoq.Click += delegate { SendShopCmd("_AIENGSHOPBOQ "); };
+
+                rootExt.MenuItems.Add(miBar);
+                rootExt.MenuItems.Add(miRoute);
+                rootExt.MenuItems.Add(new AcadMenuItem("-"));
+                rootExt.MenuItems.Add(miLamp);
+                rootExt.MenuItems.Add(miAc);
+                rootExt.MenuItems.Add(miSock);
+                rootExt.MenuItems.Add(miSw);
+                rootExt.MenuItems.Add(miPull);
+                rootExt.MenuItems.Add(new AcadMenuItem("-"));
+                rootExt.MenuItems.Add(miWire);
+                rootExt.MenuItems.Add(miBoq);
+                AcadApp.AddDefaultContextMenuExtension(rootExt);
+            }
+            catch (System.Exception ex)
+            {
+                CadDiagnosticLog.Warn("ShopDrawingUI.ContextMenu", ex);
+            }
+        }
+
+        private static void SendShopCmd(string cmdText)
+        {
+            try
+            {
+                Document active = AcadApp.DocumentManager.MdiActiveDocument;
+                if (active == null) return;
+                AcadApp.MainWindow.Focus();
+                active.SendStringToExecute(cmdText, true, false, false);
+            }
+            catch (System.Exception ex)
+            {
+                CadDiagnosticLog.Warn("ShopDrawingUI.SendCmd", ex);
+            }
+        }
+
+        private static ShopQuickBarForm OpenOrRefreshShopQuickBar(Document doc)
+        {
+            if (doc == null || doc.Database == null) return null;
+            Database db = doc.Database;
+            Dictionary<string, List<string>> panels = CadToolExecutor.DiscoverPanelsAndCircuitsFromDrawing(db);
+            if (string.IsNullOrEmpty(s_sharedShopCfg.PanelName))
+            {
+                foreach (KeyValuePair<string, List<string>> kv in panels)
+                {
+                    s_sharedShopCfg.PanelName = kv.Key;
+                    if (kv.Value.Count > 0) s_sharedShopCfg.CircuitName = kv.Value[0];
+                    break;
+                }
+            }
+
+            if (s_shopQuickBar == null || s_shopQuickBar.IsDisposed)
+            {
+                s_shopQuickBar = new ShopQuickBarForm(s_sharedShopCfg, panels, db);
+                s_shopQuickBar.Show(new AcadMainWindowOwner());
+                s_shopQuickBar.Location = new Point(390, 145);
+            }
+            else
+            {
+                s_shopQuickBar.UpdatePanels(panels);
+                s_shopQuickBar.RefreshLabels();
+                if (!s_shopQuickBar.Visible) s_shopQuickBar.Show(new AcadMainWindowOwner());
+                s_shopQuickBar.BringToFront();
+            }
+            return s_shopQuickBar;
+        }
+
+        private static void SnapAndDetectDeviceNearPoint(
+            Database db,
+            Point2d rawPt,
+            double unitsPerM,
+            out Point2d snappedPt,
+            out string detectedBoxKind)
+        {
+            snappedPt = rawPt;
+            detectedBoxKind = null;
+            if (db == null) return;
+            double tol = 0.42 * Math.Max(1e-6, unitsPerM);
+            double bestD2 = tol * tol;
+            try
+            {
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in ms)
+                    {
+                        BlockReference br = tr.GetObject(oid, OpenMode.ForRead, false) as BlockReference;
+                        if (br == null || br.IsErased) continue;
+                        string lyr = (br.Layer ?? "").ToUpperInvariant();
+                        string bName = (br.Name ?? "").ToUpperInvariant();
+                        string kind = null;
+                        if (lyr == "E-LTG-FIXT") kind = "lamp_box";
+                        else if (lyr == "E-LTG-SW" || lyr == "E-LTG-SW-BOX") kind = "switch_box";
+                        else if (lyr == "E-PWR-SOCK") kind = bName.Contains("AC") ? "ac_box" : "socket_box";
+                        else if (lyr == "E-PANEL") kind = "panel";
+                        else continue;
+
+                        double dx = br.Position.X - rawPt.X;
+                        double dy = br.Position.Y - rawPt.Y;
+                        double d2 = dx * dx + dy * dy;
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2;
+                            snappedPt = new Point2d(br.Position.X, br.Position.Y);
+                            detectedBoxKind = kind;
+                        }
+                    }
+                    tr.Commit();
+                }
+            }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.DeviceSnap", ex); }
+        }
+
+        private static string PromptBoxChoiceAtDeviceCursor(string suggestedKind)
+        {
+            string picked = suggestedKind;
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.RightToLeft = RightToLeft.Yes;
+
+            string sugLabel = CadToolExecutor.DefaultBoxLabelAr(suggestedKind);
+            ToolStripMenuItem primary = new ToolStripMenuItem("✓ وضع " + sugLabel);
+            primary.Font = new WinFont(menu.Font, FontStyle.Bold);
+            primary.Click += delegate { picked = suggestedKind; };
+            menu.Items.Add(primary);
+            menu.Items.Add(new ToolStripSeparator());
+
+            string[,] others = new string[,]
+            {
+                { "lamp_box", "بوكس لمبة (Lamp Box)" },
+                { "ac_box", "بوكس تكييف (AC Box)" },
+                { "socket_box", "علبة فيش/بريزة (Socket Box)" },
+                { "switch_box", "علبة مفتاح إنارة (Switch Box)" },
+                { "junction_box", "علبة تجميع (Junction Box)" },
+                { "pull_box", "علبة ترييح (Pull Box)" }
+            };
+            for (int i = 0; i < others.GetLength(0); i++)
+            {
+                string k = others[i, 0];
+                if (string.Equals(k, suggestedKind, StringComparison.OrdinalIgnoreCase)) continue;
+                ToolStripMenuItem it = new ToolStripMenuItem("+ " + others[i, 1]);
+                it.Click += delegate { picked = k; };
+                menu.Items.Add(it);
+            }
+            menu.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem skip = new ToolStripMenuItem("نقطة مسار فقط (بدون علبة هنا)");
+            skip.Click += delegate { picked = ""; };
+            menu.Items.Add(skip);
+
+            ShowMenuSync(menu, Cursor.Position);
+            return picked;
+        }
+
         private void RunInteractiveShopSession()
         {
             Document doc = AcadApp.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
             EnsureDynamicBoxReactor(doc);
+            EnsureShopContextMenu();
             Editor ed = doc.Editor;
             Database db = doc.Database;
 
             double unitsPerM = CadToolExecutor.GetShopUnitsPerMeters(db);
-
-            CadToolExecutor.ShopRouteConfig cfg = CadToolExecutor.ShopRouteConfig.CreateDefault();
+            CadToolExecutor.ShopRouteConfig cfg = s_sharedShopCfg;
             Dictionary<string, List<string>> panels = CadToolExecutor.DiscoverPanelsAndCircuitsFromDrawing(db);
-            foreach (KeyValuePair<string, List<string>> kv in panels)
+            if (string.IsNullOrEmpty(cfg.PanelName))
             {
-                cfg.PanelName = kv.Key;
-                if (kv.Value.Count > 0) cfg.CircuitName = kv.Value[0];
-                break;
+                foreach (KeyValuePair<string, List<string>> kv in panels)
+                {
+                    cfg.PanelName = kv.Key;
+                    if (kv.Value.Count > 0) cfg.CircuitName = kv.Value[0];
+                    break;
+                }
             }
 
-            // Show floating Shop Drawing tab bar cleanly & pop initial selector right at cursor
             object prevShortcut = null;
             try { prevShortcut = AcadApp.GetSystemVariable("SHORTCUTMENU"); } catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.GetShortcut", ex); }
             try { AcadApp.SetSystemVariable("SHORTCUTMENU", 11); } catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.SetShortcut", ex); }
 
-            ShopQuickBarForm bar = new ShopQuickBarForm(cfg, panels, db);
+            ShopQuickBarForm bar = OpenOrRefreshShopQuickBar(doc);
+            s_isInteractiveShopActive = true;
             try
             {
-                bar.Show(new AcadMainWindowOwner());
-                bar.Location = new Point(Cursor.Position.X + 24, Math.Max(40, Cursor.Position.Y - 90));
-
-                ed.WriteMessage("\n[AI-Engineer Shop] اضغط النقطة الأولى (اللوحة أو المفتاح أو أول لمبة) ثم تابع النقاط، واضغط كليك يمين أو (M) للقائمة أو (F)/Enter للإنهاء.\n");
-                // Step 1: Pop cascading Panel/Conduit selector right at mouse cursor on launch
-                ShowCascadingShopMenu(Cursor.Position, cfg, panels, null, null, null);
-                bar.RefreshLabels();
+                ed.WriteMessage("\n[AI-Engineer Shop] اختر الإعدادات من الشريط العلوي ثم اضغط النقاط بالماوس (كليك على أي لمبة/تكييف/فيش يفتح اختيار العلبة تلقائياً | F أو Enter للإنهاء).\n");
 
                 List<Point2d> verts = new List<Point2d>();
                 List<CadToolExecutor.ShopBoxNodeRecord> pendingBoxes = new List<CadToolExecutor.ShopBoxNodeRecord>();
@@ -648,7 +863,7 @@ namespace AIEngineer.AutoCAD
                         {
                             string boxChoice = ShowCascadingShopMenu(Cursor.Position, cfg, panels, verts, pendingBoxes,
                                 delegate { sessionDone = true; });
-                            bar.RefreshLabels();
+                            if (bar != null && !bar.IsDisposed) bar.RefreshLabels();
                             if (!string.IsNullOrEmpty(boxChoice))
                                 pendingBoxInsertKind = boxChoice;
                             continue;
@@ -656,25 +871,27 @@ namespace AIEngineer.AutoCAD
                         if (kw == "panel")
                         {
                             ShowPanelMenuAt(Cursor.Position, cfg, panels);
-                            bar.RefreshLabels();
+                            if (bar != null && !bar.IsDisposed) bar.RefreshLabels();
                             continue;
                         }
                         if (kw == "conduit")
                         {
                             ShowCarrierMenuAt(Cursor.Position, cfg);
-                            bar.RefreshLabels();
+                            if (bar != null && !bar.IsDisposed) bar.RefreshLabels();
                             continue;
                         }
                         if (kw == "wire")
                         {
                             ShowConductorMenuAt(Cursor.Position, cfg);
-                            bar.RefreshLabels();
+                            if (bar != null && !bar.IsDisposed) bar.RefreshLabels();
                             continue;
                         }
                         if (kw == "box") { pendingBoxInsertKind = "junction_box"; continue; }
                         if (kw == "pullbox") { pendingBoxInsertKind = "pull_box"; continue; }
                         if (kw == "switch") { pendingBoxInsertKind = "switch_box"; continue; }
                         if (kw == "lamp") { pendingBoxInsertKind = "lamp_box"; continue; }
+                        if (kw == "socket") { pendingBoxInsertKind = "socket_box"; continue; }
+                        if (kw == "ac") { pendingBoxInsertKind = "ac_box"; continue; }
                         if (kw == "undo")
                         {
                             if (verts.Count > 0) verts.RemoveAt(verts.Count - 1);
@@ -699,7 +916,20 @@ namespace AIEngineer.AutoCAD
                         if (!string.IsNullOrEmpty(barBox) && string.IsNullOrEmpty(pendingBoxInsertKind))
                             pendingBoxInsertKind = barBox;
 
-                        Point2d picked = new Point2d(jig.CurrentPoint.X, jig.CurrentPoint.Y);
+                        Point2d rawPicked = new Point2d(jig.CurrentPoint.X, jig.CurrentPoint.Y);
+                        Point2d picked;
+                        string detectedKind;
+                        SnapAndDetectDeviceNearPoint(db, rawPicked, unitsPerM, out picked, out detectedKind);
+
+                        if (string.IsNullOrEmpty(pendingBoxInsertKind) &&
+                            !string.IsNullOrEmpty(detectedKind) &&
+                            detectedKind != "panel")
+                        {
+                            string userBoxPick = PromptBoxChoiceAtDeviceCursor(detectedKind);
+                            if (!string.IsNullOrEmpty(userBoxPick))
+                                pendingBoxInsertKind = userBoxPick;
+                        }
+
                         if (verts.Count == 0 || verts[verts.Count - 1].GetDistanceTo(picked) > 1e-4)
                             verts.Add(picked);
 
@@ -720,7 +950,7 @@ namespace AIEngineer.AutoCAD
                                 box.AngleRad = Math.Atan2(dir.Y, dir.X);
                             }
 
-                            ed.WriteMessage("\n[شوب دروينج] تمت إضافة " + box.BoxLabelAr + " على المسار. اضغط كليك يمين أو (W) لتغيير الأسلاك بعدها إن أردت.\n");
+                            ed.WriteMessage("\n[شوب دروينج] تمت إضافة " + box.BoxLabelAr + " على المسار.\n");
                             pendingBoxInsertKind = null;
                         }
                     }
@@ -728,12 +958,7 @@ namespace AIEngineer.AutoCAD
 
                 if (verts.Count >= 2)
                 {
-                    // Only ask final wire confirmation when not in conduit-first empty mode
-                    if (!string.Equals(cfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase))
-                    {
-                        ConfirmConductorsBeforeCommit(cfg);
-                    }
-                    bar.RefreshLabels();
+                    if (bar != null && !bar.IsDisposed) bar.RefreshLabels();
 
                     using (doc.LockDocument())
                     {
@@ -760,7 +985,8 @@ namespace AIEngineer.AutoCAD
             }
             finally
             {
-                try { bar.Close(); bar.Dispose(); } catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.CloseBar", ex); }
+                s_isInteractiveShopActive = false;
+                if (bar != null && !bar.IsDisposed) bar.RefreshLabels();
                 try { if (prevShortcut != null) AcadApp.SetSystemVariable("SHORTCUTMENU", prevShortcut); } catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.RestoreShortcut", ex); }
             }
         }
@@ -809,15 +1035,17 @@ namespace AIEngineer.AutoCAD
                     : "\n[وضع " + CadToolExecutor.DefaultBoxLabelAr(_pendingBoxKind) + "] حدد الموضع على المسار";
 
                 JigPromptPointOptions opts = new JigPromptPointOptions(prefix +
-                    " [Menu/Panel/Conduit/Wire/Box/Pullbox/Switch/Lamp/Undo/Finish]: ");
+                    " [Menu/Panel/Conduit/Wire/Lamp/AC/Socket/Switch/Box/Pullbox/Undo/Finish]: ");
                 opts.Keywords.Add("Menu", "M", "قائمة الماوس (M)");
                 opts.Keywords.Add("Panel", "P", "اللوحة واللينيا (P)");
-                opts.Keywords.Add("Conduit", "C", "ماسورة/تراي (C)");
+                opts.Keywords.Add("Conduit", "C", "ماسورة/مقاس (C)");
                 opts.Keywords.Add("Wire", "W", "سلك/كيبل (W)");
-                opts.Keywords.Add("Box", "B", "علبة كهرباء (B)");
+                opts.Keywords.Add("Lamp", "L", "بوكس لمبة (L)");
+                opts.Keywords.Add("AC", "A", "بوكس تكييف (A)");
+                opts.Keywords.Add("Socket", "K", "علبة فيش (K)");
+                opts.Keywords.Add("Switch", "S", "علبة مفتاح (S)");
+                opts.Keywords.Add("Box", "B", "علبة تجميع (B)");
                 opts.Keywords.Add("Pullbox", "T", "علبة ترييح (T)");
-                opts.Keywords.Add("Switch", "S", "مفتاح (S)");
-                opts.Keywords.Add("Lamp", "L", "لمبة (L)");
                 opts.Keywords.Add("Undo", "U", "تراجع نقطة (U)");
                 opts.Keywords.Add("Finish", "F", "إنهاء وحصر (F)");
                 opts.UserInputControls = UserInputControls.NullResponseAccepted | UserInputControls.Accept3dCoordinates;
@@ -920,11 +1148,11 @@ namespace AIEngineer.AutoCAD
             }
         }
 
-        // Compact floating bar with Work-Mode Switcher + 5 Shop-Drawing Tabs; clicking any tab pops its context menu
+        // Dynamic-Arch-style persistent 2-row floating Shop Drawing ribbon with 1-click dropdowns & box tools
         private sealed class ShopQuickBarForm : Form
         {
             private readonly CadToolExecutor.ShopRouteConfig _cfg;
-            private readonly Dictionary<string, List<string>> _panels;
+            private Dictionary<string, List<string>> _panels;
             private readonly Database _db;
             private readonly Button _btnModeConduit;
             private readonly Button _btnModeWires;
@@ -932,8 +1160,18 @@ namespace AIEngineer.AutoCAD
             private readonly Button _btnPanel;
             private readonly Button _btnCarrier;
             private readonly Button _btnConductor;
-            private readonly Button _btnBox;
-            private readonly Button _btnFinish;
+            private readonly Button _btnColor;
+            private readonly Button _btnCrossing;
+            private readonly Button _btnDrawRoute;
+            private readonly Button _btnBoxLamp;
+            private readonly Button _btnBoxAc;
+            private readonly Button _btnBoxSock;
+            private readonly Button _btnBoxSw;
+            private readonly Button _btnBoxJunc;
+            private readonly Button _btnBoxPull;
+            private readonly Button _btnAssignWire;
+            private readonly Button _btnBoq;
+            private readonly Button _btnClose;
 
             public ShopQuickBarForm(
                 CadToolExecutor.ShopRouteConfig cfg,
@@ -944,14 +1182,16 @@ namespace AIEngineer.AutoCAD
                 _panels = panels;
                 _db = db;
 
-                Text = "أدوات شوب دروينج الكهرباء (مواسير / أسلاك / كابلات)";
+                Text = "أدوات شوب دروينج الكهرباء (مواسير خط واحد + ألوان + علب + تقاطعات ذكية)";
                 FormBorderStyle = FormBorderStyle.FixedToolWindow;
                 StartPosition = FormStartPosition.Manual;
+                Location = new Point(390, 145);
                 ShowInTaskbar = false;
-                BackColor = Color.FromArgb(30, 34, 42);
+                BackColor = Color.FromArgb(24, 27, 34);
                 ForeColor = Color.White;
                 AutoSize = true;
                 AutoSizeMode = AutoSizeMode.GrowAndShrink;
+                MaximumSize = new Size(1180, 145);
                 Padding = new Padding(4);
 
                 FlowLayoutPanel outer = new FlowLayoutPanel();
@@ -959,83 +1199,115 @@ namespace AIEngineer.AutoCAD
                 outer.FlowDirection = WinFlowDirection.TopDown;
                 outer.WrapContents = false;
 
-                FlowLayoutPanel modeRow = new FlowLayoutPanel();
-                modeRow.AutoSize = true;
-                modeRow.WrapContents = false;
-                modeRow.FlowDirection = WinFlowDirection.RightToLeft;
+                // Row 1: Dropdown configuration pickers
+                FlowLayoutPanel row1 = new FlowLayoutPanel();
+                row1.AutoSize = true;
+                row1.WrapContents = false;
+                row1.FlowDirection = WinFlowDirection.RightToLeft;
 
-                _btnModeConduit = MakeTabBtn("وضع: مواسير وفليكسبل", Color.FromArgb(46, 134, 193));
-                _btnModeWires = MakeTabBtn("وضع: أسلاك", Color.FromArgb(62, 68, 82));
-                _btnModeCable = MakeTabBtn("وضع: كابلات وتراي", Color.FromArgb(62, 68, 82));
+                _btnModeConduit = MakeTabBtn("وضع مواسير", Color.FromArgb(46, 125, 92));
+                _btnModeWires = MakeTabBtn("وضع أسلاك", Color.FromArgb(60, 70, 90));
+                _btnModeCable = MakeTabBtn("وضع كابلات", Color.FromArgb(60, 70, 90));
+                _btnPanel = MakeTabBtn("لوحة ▾", Color.FromArgb(46, 86, 138));
+                _btnCarrier = MakeTabBtn("ماسورة/مقاس ▾", Color.FromArgb(36, 114, 96));
+                _btnConductor = MakeTabBtn("سلك/مقاس ▾", Color.FromArgb(142, 92, 38));
+                _btnColor = MakeTabBtn("لون: تلقائي ▾", Color.FromArgb(92, 74, 140));
+                _btnCrossing = MakeTabBtn("تقاطع: الأكبر يتقطع ▾", Color.FromArgb(62, 78, 102));
 
                 _btnModeConduit.Click += delegate { _cfg.WorkMode = "conduit"; RefreshLabels(); };
-                _btnModeWires.Click += delegate
-                {
-                    _cfg.WorkMode = "wires";
-                    if (string.Equals(_cfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase))
-                        _cfg.ConductorMode = "wires";
-                    RefreshLabels();
-                };
-                _btnModeCable.Click += delegate
-                {
-                    _cfg.WorkMode = "cable";
-                    _cfg.ConductorMode = "cable";
-                    RefreshLabels();
-                };
-
-                modeRow.Controls.Add(_btnModeCable);
-                modeRow.Controls.Add(_btnModeWires);
-                modeRow.Controls.Add(_btnModeConduit);
-
-                FlowLayoutPanel flow = new FlowLayoutPanel();
-                flow.AutoSize = true;
-                flow.WrapContents = false;
-                flow.FlowDirection = WinFlowDirection.RightToLeft;
-
-                _btnPanel = MakeTabBtn("لوحة/لينيا", Color.FromArgb(52, 84, 130));
-                _btnCarrier = MakeTabBtn("ماسورة/تراي", Color.FromArgb(46, 108, 92));
-                _btnConductor = MakeTabBtn("سلك/كيبل", Color.FromArgb(128, 86, 40));
-                _btnBox = MakeTabBtn("+ علبة/ترييح/لمبة", Color.FromArgb(108, 62, 128));
-                _btnFinish = MakeTabBtn("✓ كليك يمين ذكي (M)", Color.FromArgb(45, 125, 65));
-
+                _btnModeWires.Click += delegate { _cfg.WorkMode = "wires"; _cfg.ConductorMode = "individual_wires"; RefreshLabels(); };
+                _btnModeCable.Click += delegate { _cfg.WorkMode = "cable"; _cfg.ConductorMode = "cable"; RefreshLabels(); };
                 _btnPanel.Click += delegate { ShowPanelMenuAt(Cursor.Position, _cfg, _panels); RefreshLabels(); };
                 _btnCarrier.Click += delegate { _cfg.WorkMode = "conduit"; ShowCarrierMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
                 _btnConductor.Click += delegate { _cfg.WorkMode = _cfg.ConductorMode == "cable" ? "cable" : "wires"; ShowConductorMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
-                _btnBox.Click += delegate
-                {
-                    string bk = PromptBoxKindMenuAtCursor();
-                    if (!string.IsNullOrEmpty(bk))
-                    {
-                        _pendingBoxKindFromBar = bk;
-                    }
-                };
-                _btnFinish.Click += delegate
-                {
-                    ShowCascadingShopMenu(Cursor.Position, _cfg, _panels, null, null, null);
-                    RefreshLabels();
-                };
+                _btnColor.Click += delegate { ShowColorMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
+                _btnCrossing.Click += delegate { ShowCrossingMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
 
-                flow.Controls.Add(_btnFinish);
-                flow.Controls.Add(_btnBox);
-                flow.Controls.Add(_btnConductor);
-                flow.Controls.Add(_btnCarrier);
-                flow.Controls.Add(_btnPanel);
-                outer.Controls.Add(modeRow);
-                outer.Controls.Add(flow);
+                row1.Controls.Add(_btnCrossing);
+                row1.Controls.Add(_btnColor);
+                row1.Controls.Add(_btnConductor);
+                row1.Controls.Add(_btnCarrier);
+                row1.Controls.Add(_btnPanel);
+                row1.Controls.Add(_btnModeCable);
+                row1.Controls.Add(_btnModeWires);
+                row1.Controls.Add(_btnModeConduit);
+
+                // Row 2: 1-click CAD actions (Draw Conduit + Direct Boxes + Wires + BOQ)
+                FlowLayoutPanel row2 = new FlowLayoutPanel();
+                row2.AutoSize = true;
+                row2.WrapContents = false;
+                row2.FlowDirection = WinFlowDirection.RightToLeft;
+
+                _btnDrawRoute = MakeTabBtn("▶ رسم مسار (ماوس)", Color.FromArgb(38, 132, 74));
+                _btnBoxLamp = MakeTabBtn("+ بوكس لمبة", Color.FromArgb(136, 98, 36));
+                _btnBoxAc = MakeTabBtn("+ بوكس تكييف", Color.FromArgb(156, 68, 58));
+                _btnBoxSock = MakeTabBtn("+ علبة فيش", Color.FromArgb(42, 118, 146));
+                _btnBoxSw = MakeTabBtn("+ علبة مفتاح", Color.FromArgb(108, 62, 134));
+                _btnBoxJunc = MakeTabBtn("+ علبة تجميع", Color.FromArgb(68, 96, 126));
+                _btnBoxPull = MakeTabBtn("+ علبة ترييح", Color.FromArgb(148, 86, 40));
+                _btnAssignWire = MakeTabBtn("⚡ سحب أسلاك", Color.FromArgb(172, 102, 32));
+                _btnBoq = MakeTabBtn("📊 جدول BOQ", Color.FromArgb(46, 108, 160));
+                _btnClose = MakeTabBtn("✕", Color.FromArgb(90, 46, 46));
+
+                _btnDrawRoute.Click += delegate
+                {
+                    if (!s_isInteractiveShopActive)
+                        SendShopCmd("_AIENGSHOP ");
+                };
+                _btnBoxLamp.Click += delegate { TriggerBoxFromBar("lamp_box", "_AIENGSHOPBOX_LAMP "); };
+                _btnBoxAc.Click += delegate { TriggerBoxFromBar("ac_box", "_AIENGSHOPBOX_AC "); };
+                _btnBoxSock.Click += delegate { TriggerBoxFromBar("socket_box", "_AIENGSHOPBOX_SOCK "); };
+                _btnBoxSw.Click += delegate { TriggerBoxFromBar("switch_box", "_AIENGSHOPBOX_SW "); };
+                _btnBoxJunc.Click += delegate { TriggerBoxFromBar("junction_box", "_AIENGSHOPBOX_JUNC "); };
+                _btnBoxPull.Click += delegate { TriggerBoxFromBar("pull_box", "_AIENGSHOPBOX_PULL "); };
+                _btnAssignWire.Click += delegate { SendShopCmd("_AIENGSHOPWIRE "); };
+                _btnBoq.Click += delegate { SendShopCmd("_AIENGSHOPBOQ "); };
+                _btnClose.Click += delegate { Hide(); };
+
+                row2.Controls.Add(_btnClose);
+                row2.Controls.Add(_btnBoq);
+                row2.Controls.Add(_btnAssignWire);
+                row2.Controls.Add(_btnBoxPull);
+                row2.Controls.Add(_btnBoxJunc);
+                row2.Controls.Add(_btnBoxSw);
+                row2.Controls.Add(_btnBoxSock);
+                row2.Controls.Add(_btnBoxAc);
+                row2.Controls.Add(_btnBoxLamp);
+                row2.Controls.Add(_btnDrawRoute);
+
+                outer.Controls.Add(row1);
+                outer.Controls.Add(row2);
                 Controls.Add(outer);
                 RefreshLabels();
+            }
+
+            public void UpdatePanels(Dictionary<string, List<string>> panels)
+            {
+                if (panels != null && panels.Count > 0)
+                    _panels = panels;
+            }
+
+            private void TriggerBoxFromBar(string boxKind, string cmdName)
+            {
+                if (s_isInteractiveShopActive)
+                    _pendingBoxKindFromBar = boxKind;
+                else
+                    SendShopCmd(cmdName);
             }
 
             public void RefreshLabels()
             {
                 string wm = (_cfg.WorkMode ?? "conduit").Trim().ToLowerInvariant();
-                _btnModeConduit.BackColor = wm == "conduit" ? Color.FromArgb(46, 134, 193) : Color.FromArgb(62, 68, 82);
-                _btnModeWires.BackColor = wm == "wires" ? Color.FromArgb(186, 108, 32) : Color.FromArgb(62, 68, 82);
-                _btnModeCable.BackColor = wm == "cable" ? Color.FromArgb(46, 125, 92) : Color.FromArgb(62, 68, 82);
-
-                _btnPanel.Text = _cfg.PanelName + "/" + _cfg.CircuitName;
-                _btnCarrier.Text = _cfg.FormatCarrierSummary();
-                _btnConductor.Text = _cfg.FormatConductorSummary();
+                Color activeClr = Color.FromArgb(46, 125, 92);
+                Color idleClr = Color.FromArgb(56, 66, 84);
+                _btnModeConduit.BackColor = (wm == "conduit") ? activeClr : idleClr;
+                _btnModeWires.BackColor = (wm == "wires") ? Color.FromArgb(172, 102, 32) : idleClr;
+                _btnModeCable.BackColor = (wm == "cable") ? Color.FromArgb(118, 74, 152) : idleClr;
+                _btnPanel.Text = _cfg.PanelName + "/" + _cfg.CircuitName + " ▾";
+                _btnCarrier.Text = _cfg.FormatCarrierSummary() + " ▾";
+                _btnConductor.Text = _cfg.FormatConductorSummary() + " ▾";
+                _btnColor.Text = "لون: " + FormatColorLabelAr(_cfg.CustomColorIndex) + " ▾";
+                _btnCrossing.Text = "تقاطع: " + FormatCrossingLabelAr(_cfg.CrossingMode) + " ▾";
             }
 
             private static Button MakeTabBtn(string text, Color bg)
@@ -1049,9 +1321,72 @@ namespace AIEngineer.AutoCAD
                 b.ForeColor = Color.White;
                 b.Font = new WinFont("Segoe UI", 8.5f, FontStyle.Bold);
                 b.Padding = new Padding(6, 3, 6, 3);
-                b.Margin = new Padding(3);
+                b.Margin = new Padding(2);
                 return b;
             }
+        }
+
+        private static string FormatColorLabelAr(int aci)
+        {
+            if (aci <= 0) return "تلقائي متباين";
+            if (aci == 1) return "أحمر";
+            if (aci == 2) return "أصفر";
+            if (aci == 3) return "أخضر";
+            if (aci == 4) return "سماوي";
+            if (aci == 5) return "أزرق";
+            if (aci == 6) return "ماجنتا";
+            if (aci == 30) return "برتقالي";
+            return "لون " + aci;
+        }
+
+        private static string FormatCrossingLabelAr(string mode)
+        {
+            string m = (mode ?? "").Trim().ToLowerInvariant();
+            if (m == "active_cuts_existing") return "الجديد يقطع القديم";
+            if (m == "existing_cuts_active") return "القديم يقطع الجديد";
+            if (m == "jumper_arc") return "قوس عبور";
+            if (m == "none") return "بدون قطع";
+            return "الأكبر يتقطع";
+        }
+
+        private static void ShowColorMenuAt(Point pt, CadToolExecutor.ShopRouteConfig cfg)
+        {
+            ContextMenuStrip m = new ContextMenuStrip();
+            m.RightToLeft = RightToLeft.Yes;
+            int[] codes = new int[] { 0, 30, 4, 3, 6, 2, 5, 1 };
+            for (int i = 0; i < codes.Length; i++)
+            {
+                int aci = codes[i];
+                ToolStripMenuItem it = new ToolStripMenuItem(FormatColorLabelAr(aci));
+                it.Checked = cfg.CustomColorIndex == aci;
+                it.Click += delegate { cfg.CustomColorIndex = aci; };
+                m.Items.Add(it);
+            }
+            ShowMenuSync(m, pt);
+        }
+
+        private static void ShowCrossingMenuAt(Point pt, CadToolExecutor.ShopRouteConfig cfg)
+        {
+            ContextMenuStrip m = new ContextMenuStrip();
+            m.RightToLeft = RightToLeft.Yes;
+            string[,] modes = new string[,]
+            {
+                { "larger_group_cuts", "العدد الأكبر يتقطع (والأقل مستقيم ✓)" },
+                { "active_cuts_existing", "المسار الجديد يقطع القديم" },
+                { "existing_cuts_active", "المسار القديم يقطع الجديد" },
+                { "jumper_arc", "كوبري قوس عبور (Jumper Arc)" },
+                { "none", "بدون قطع للتقاطعات" }
+            };
+            string cur = (cfg.CrossingMode ?? "larger_group_cuts").Trim().ToLowerInvariant();
+            for (int i = 0; i < modes.GetLength(0); i++)
+            {
+                string mk = modes[i, 0];
+                ToolStripMenuItem it = new ToolStripMenuItem(modes[i, 1]);
+                it.Checked = cur == mk;
+                it.Click += delegate { cfg.CrossingMode = mk; };
+                m.Items.Add(it);
+            }
+            ShowMenuSync(m, pt);
         }
 
         private static string _pendingBoxKindFromBar = null;
@@ -1098,11 +1433,12 @@ namespace AIEngineer.AutoCAD
             menu.RightToLeft = RightToLeft.Yes;
             ToolStripMenuItem[] items = new ToolStripMenuItem[]
             {
-                new ToolStripMenuItem("علبة كهرباء (Junction / Outlet Box)") { Tag = "junction_box" },
-                new ToolStripMenuItem("علبة ترييح (Pull Box - فصل الماسورة وحساب أعواد جديد)") { Tag = "pull_box" },
+                new ToolStripMenuItem("بوكس لمبة (Lamp Box + نزول + فليكسبل اختياري)") { Tag = "lamp_box" },
+                new ToolStripMenuItem("بوكس تكييف (AC Box)") { Tag = "ac_box" },
+                new ToolStripMenuItem("علبة فيش/بريزة قوى (Socket Box + نزول 0.4م)") { Tag = "socket_box" },
                 new ToolStripMenuItem("علبة مفتاح إنارة (Switch Box + نزول 1.2م)") { Tag = "switch_box" },
-                new ToolStripMenuItem("مخرج لمبة (Lamp Box + نزول + فليكسبل اختياري)") { Tag = "lamp_box" },
-                new ToolStripMenuItem("علبة بريزة قوى (Socket Box + نزول 0.4م)") { Tag = "socket_box" }
+                new ToolStripMenuItem("علبة تجميع كهرباء (Junction Box)") { Tag = "junction_box" },
+                new ToolStripMenuItem("علبة ترييح (Pull Box - فصل الماسورة وحساب أعواد جديد)") { Tag = "pull_box" }
             };
             foreach (ToolStripMenuItem it in items)
             {
@@ -1148,17 +1484,19 @@ namespace AIEngineer.AutoCAD
             menu.Items.Add(new ToolStripSeparator());
 
             ToolStripMenuItem boxMenu = new ToolStripMenuItem("+ إضافة علبة / ترييح / مخرج على المسار");
-            ToolStripMenuItem bElec = new ToolStripMenuItem("علبة كهرباء (Outlet / Junction Box)");
+            ToolStripMenuItem bLamp = new ToolStripMenuItem("بوكس لمبة (Lamp Box)");
+            bLamp.Click += delegate { requestedBoxKind = "lamp_box"; };
+            ToolStripMenuItem bAc = new ToolStripMenuItem("بوكس تكييف (AC Box)");
+            bAc.Click += delegate { requestedBoxKind = "ac_box"; };
+            ToolStripMenuItem bSocket = new ToolStripMenuItem("علبة فيش/بريزة (Socket)");
+            bSocket.Click += delegate { requestedBoxKind = "socket_box"; };
+            ToolStripMenuItem bSwitch = new ToolStripMenuItem("علبة مفتاح إنارة (Switch)");
+            bSwitch.Click += delegate { requestedBoxKind = "switch_box"; };
+            ToolStripMenuItem bElec = new ToolStripMenuItem("علبة تجميع (Junction Box)");
             bElec.Click += delegate { requestedBoxKind = "junction_box"; };
             ToolStripMenuItem bPull = new ToolStripMenuItem("علبة ترييح (Pull Box - تفصل الماسورة والأعواد)");
             bPull.Click += delegate { requestedBoxKind = "pull_box"; };
-            ToolStripMenuItem bSwitch = new ToolStripMenuItem("علبة مفتاح إنارة (Switch)");
-            bSwitch.Click += delegate { requestedBoxKind = "switch_box"; };
-            ToolStripMenuItem bLamp = new ToolStripMenuItem("مخرج لمبة (Lamp Box)");
-            bLamp.Click += delegate { requestedBoxKind = "lamp_box"; };
-            ToolStripMenuItem bSocket = new ToolStripMenuItem("علبة بريزة قوى (Socket)");
-            bSocket.Click += delegate { requestedBoxKind = "socket_box"; };
-            boxMenu.DropDownItems.AddRange(new ToolStripItem[] { bElec, bPull, bSwitch, bLamp, bSocket });
+            boxMenu.DropDownItems.AddRange(new ToolStripItem[] { bLamp, bAc, bSocket, bSwitch, bElec, bPull });
 
             ToolStripMenuItem flexWhipMenu = new ToolStripMenuItem(string.Format(CultureInfo.InvariantCulture,
                 "وصلة فليكسبل للكشافات/المعدات ({0:0.##}م)", cfg.FlexibleDropLengthM));
@@ -1235,8 +1573,10 @@ namespace AIEngineer.AutoCAD
             switchModeMenu.DropDownItems.AddRange(new ToolStripItem[] { mSwCond, mSwWire, mSwCab });
             menu.Items.Add(switchModeMenu);
 
-            string cm = (cfg.CrossingMode ?? "active_cuts_existing").ToLowerInvariant();
-            ToolStripMenuItem crossingMenu = new ToolStripMenuItem("تقاطعات المسارات (مين يقطع مين) ▸");
+            string cm = (cfg.CrossingMode ?? "larger_group_cuts").ToLowerInvariant();
+            ToolStripMenuItem crossingMenu = new ToolStripMenuItem("تقاطعات المسارات (" + FormatCrossingLabelAr(cm) + ") ▸");
+            ToolStripMenuItem mCrGrp = new ToolStripMenuItem("العدد الأكبر يتقطع (تلقائي ✓)") { Checked = cm == "larger_group_cuts" };
+            mCrGrp.Click += delegate { cfg.CrossingMode = "larger_group_cuts"; };
             ToolStripMenuItem mCrAct = new ToolStripMenuItem("المسار الجديد يقطع القديم") { Checked = cm == "active_cuts_existing" };
             mCrAct.Click += delegate { cfg.CrossingMode = "active_cuts_existing"; };
             ToolStripMenuItem mCrExt = new ToolStripMenuItem("المسار القديم يقطع الجديد") { Checked = cm == "existing_cuts_active" };
@@ -1245,7 +1585,7 @@ namespace AIEngineer.AutoCAD
             mCrArc.Click += delegate { cfg.CrossingMode = "jumper_arc"; };
             ToolStripMenuItem mCrNone = new ToolStripMenuItem("بدون قص بصري للتقاطعات") { Checked = cm == "none" };
             mCrNone.Click += delegate { cfg.CrossingMode = "none"; };
-            crossingMenu.DropDownItems.AddRange(new ToolStripItem[] { mCrAct, mCrExt, mCrArc, mCrNone });
+            crossingMenu.DropDownItems.AddRange(new ToolStripItem[] { mCrGrp, mCrAct, mCrExt, mCrArc, mCrNone });
             menu.Items.Add(crossingMenu);
 
             ToolStripMenuItem mRiser = new ToolStripMenuItem(string.Format(CultureInfo.InvariantCulture,

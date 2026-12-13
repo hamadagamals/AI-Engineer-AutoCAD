@@ -244,7 +244,8 @@ namespace AIEngineer.AutoCAD
                 if (id.IsErased) continue;
                 Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                 if (ent == null || ent.IsErased || IsAiAnnotationLayer(ent.Layer)) continue;
-                if (!IsEntityVisible(ent, layerHiddenFlags)) continue;
+                bool isHiddenDynRoom = string.Equals(ent.Layer, "A-ROOMS", StringComparison.OrdinalIgnoreCase);
+                if (!IsEntityVisible(ent, layerHiddenFlags) && !isHiddenDynRoom) continue;
                 if (IsExcludedArchitecturalBoundaryLayer(ent.Layer)) continue;
                 Polyline pl = ent as Polyline;
                 if (pl == null || !pl.Closed || pl.NumberOfVertices < 3) continue;

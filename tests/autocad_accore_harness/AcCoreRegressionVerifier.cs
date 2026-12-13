@@ -3742,7 +3742,82 @@ namespace AcCoreRegressionHarness
                     }
                 });
                 AssertTrue(GetBoolVal(r25ShopAuto, "ok"), "Test 25 auto room shop route_path failed: " + jss.Serialize(r25ShopAuto));
-                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO\n");
+                Dictionary<string, object> r25ShopCfg1 = (Dictionary<string, object>)r25ShopAuto["config"];
+                int r25Color1 = Convert.ToInt32(r25ShopCfg1["custom_color_index"], CultureInfo.InvariantCulture);
+
+                Dictionary<string, object> r25ShopNear = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_path" },
+                        { "panel_name", "DB-1" },
+                        { "circuit_name", "L2" },
+                        { "conduit_type", "PVC" },
+                        { "conduit_diameter_mm", 25.0 },
+                        { "wire_preset", "P+N+E" },
+                        { "wire_size_mm2", 2.5 },
+                        { "points", new List<object> {
+                            new List<object> { 30.2, 0.5 },
+                            new List<object> { 33.0, 0.5 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25ShopNear, "ok"), "Test 25 nearby route failed");
+                int r25Color2 = Convert.ToInt32(((Dictionary<string, object>)r25ShopNear["config"])["custom_color_index"], CultureInfo.InvariantCulture);
+                AssertTrue(r25Color2 > 0 && r25Color2 != r25Color1, "Test 25 nearby conduits must get distinct auto colors: c1=" + r25Color1 + " c2=" + r25Color2);
+
+                // Verify larger_group_cuts: 1 pipe crossing a 2-pipe parallel bank cuts the 2-pipe bank, leaving the single pipe straight unbroken
+                Dictionary<string, object> r25Bank2 = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_parallel_bank" },
+                        { "panel_name", "DB-1" },
+                        { "conduit_count", 2 },
+                        { "spacing_m", 0.10 },
+                        { "conduit_type", "PVC" },
+                        { "conduit_diameter_mm", 20.0 },
+                        { "conductor_mode", "empty" },
+                        { "points", new List<object> {
+                            new List<object> { 40.0, 2.0 },
+                            new List<object> { 46.0, 2.0 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25Bank2, "ok"), "Test 25 2-pipe bank failed");
+
+                Dictionary<string, object> r25SingleCross = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_path" },
+                        { "panel_name", "DB-1" },
+                        { "circuit_name", "S-CROSS" },
+                        { "conduit_type", "PVC" },
+                        { "conduit_diameter_mm", 20.0 },
+                        { "conductor_mode", "empty" },
+                        { "points", new List<object> {
+                            new List<object> { 43.0, 0.5 },
+                            new List<object> { 43.0, 3.5 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25SingleCross, "ok") && GetIntVal(r25SingleCross, "visual_breaks_count") == 0,
+                    "Test 25 single pipe crossing 2-pipe bank must remain unbroken (larger count gets cut): " + jss.Serialize(r25SingleCross));
+
+                Dictionary<string, object> r25AcBox = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "place_box" },
+                        { "box_kind", "ac_box" },
+                        { "x", 31.0 },
+                        { "y", 1.5 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25AcBox, "ok"), "Test 25 ac_box placement failed");
+
+                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO|SINGLE_LINE_CLR_CROSS|AC_BOX\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

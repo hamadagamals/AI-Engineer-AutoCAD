@@ -92,8 +92,9 @@ namespace AIEngineer.AutoCAD
             public double BoxHeightM = 3.00;
             public double SlackPerTerminationM = 0.35;
             public bool ReuseCutOffcuts = true;
-            public string CrossingMode = "active_cuts_existing"; // active_cuts_existing | existing_cuts_active | jumper_arc | none
+            public string CrossingMode = "larger_group_cuts"; // larger_group_cuts | active_cuts_existing | existing_cuts_active | jumper_arc | none
             public double CrossingGapM = 0.18;
+            public int CustomColorIndex = 0; // 0 = auto distinct contrasting color
             public double SlabHeightM = 3.60;
             public double MountElevationM = 3.00;
             public string ThreadedRodSize = "M10"; // M8 | M10
@@ -548,6 +549,7 @@ namespace AIEngineer.AutoCAD
                 { "reuse_offcuts", cfg.ReuseCutOffcuts },
                 { "crossing_mode", cfg.CrossingMode },
                 { "crossing_gap_m", cfg.CrossingGapM },
+                { "custom_color_index", cfg.CustomColorIndex },
                 { "slab_height_m", cfg.SlabHeightM },
                 { "mount_elevation_m", cfg.MountElevationM },
                 { "threaded_rod_size", cfg.ThreadedRodSize },
@@ -589,6 +591,7 @@ namespace AIEngineer.AutoCAD
             cfg.ReuseCutOffcuts = GetBool(d, "reuse_offcuts", cfg.ReuseCutOffcuts);
             cfg.CrossingMode = GetStr(d, "crossing_mode") ?? cfg.CrossingMode;
             cfg.CrossingGapM = Math.Max(0.05, Math.Min(0.60, GetDouble(d, "crossing_gap_m", cfg.CrossingGapM)));
+            cfg.CustomColorIndex = Math.Max(0, Math.Min(255, GetInt(d, "custom_color_index", cfg.CustomColorIndex)));
             cfg.SlabHeightM = Math.Max(2.2, GetDouble(d, "slab_height_m", cfg.SlabHeightM));
             cfg.MountElevationM = Math.Max(0.5, GetDouble(d, "mount_elevation_m", cfg.MountElevationM));
             cfg.ThreadedRodSize = GetStr(d, "threaded_rod_size") ?? cfg.ThreadedRodSize;
@@ -873,10 +876,11 @@ namespace AIEngineer.AutoCAD
             string k = (boxKind ?? "").Trim().ToLowerInvariant();
             if (k == "pull_box") return "علبة ترييح (Pull Box)";
             if (k == "switch_box") return "علبة مفتاح (Switch)";
-            if (k == "lamp_box") return "بواط لمبة (Lamp Box)";
-            if (k == "socket_box") return "علبة بريزة (Socket)";
+            if (k == "lamp_box") return "بوكس لمبة (Lamp Box)";
+            if (k == "socket_box") return "علبة فيش/بريزة (Socket Box)";
+            if (k == "ac_box") return "بوكس تكييف (AC Box)";
             if (k == "panel_exit") return "مخرج لوحة (Panel)";
-            return "علبة كهرباء (Outlet Box)";
+            return "علبة تجميع (Junction Box)";
         }
 
         internal static string DefaultDeviceLabelAr(string devKind)
@@ -912,6 +916,7 @@ namespace AIEngineer.AutoCAD
             if (k == "panel_exit") return Math.Max(0.2, Math.Abs(slab - cfg.PanelMountHeightM)) + cfg.SlackPerTerminationM;
             if (k == "switch_box") return Math.Max(0.2, Math.Abs(slab - cfg.SwitchHeightM)) + cfg.SlackPerTerminationM;
             if (k == "socket_box") return Math.Max(0.2, Math.Abs(slab - cfg.SocketHeightM)) + cfg.SlackPerTerminationM;
+            if (k == "ac_box") return Math.Max(0.2, Math.Abs(slab - 2.15)) + cfg.SlackPerTerminationM;
             if (k == "lamp_box") return Math.Max(0.15, Math.Abs(cfg.CeilingHeightM - cfg.FixtureHeightM)) + cfg.SlackPerTerminationM;
             if (k == "pull_box" || k == "junction_box") return cfg.SlackPerTerminationM;
             return cfg.SlackPerTerminationM;
@@ -1282,7 +1287,91 @@ namespace AIEngineer.AutoCAD
         private static bool IsNodeRequiringAdapter(string nodeKind)
         {
             string k = (nodeKind ?? "").Trim().ToLowerInvariant();
-            return k == "panel_exit" || k == "junction_box" || k == "pull_box" || k == "switch_box" || k == "lamp_box" || k == "socket_box";
+            return k == "panel_exit" || k == "junction_box" || k == "pull_box" || k == "switch_box" || k == "lamp_box" || k == "socket_box" || k == "ac_box";
+        }
+
+        private static readonly int[] s_shopDistinctColors = new int[] { 30, 4, 3, 6, 2, 5, 1, 40, 140, 210 };
+
+        internal static double GetConduitVisualWidthUnits(ShopRouteConfig cfg, double unitsPerM)
+        {
+            double dia = cfg != null ? cfg.ConduitDiameterMm : 20.0;
+            double wM = dia <= 16.5 ? 0.018 : (dia <= 21.0 ? 0.025 : (dia <= 26.0 ? 0.032 : (dia <= 35.0 ? 0.042 : 0.052)));
+            return wM * Math.Max(1e-6, unitsPerM);
+        }
+
+        internal static LineWeight GetConduitLineWeight(double diaMm)
+        {
+            if (diaMm <= 16.5) return LineWeight.LineWeight030;
+            if (diaMm <= 21.0) return LineWeight.LineWeight035;
+            if (diaMm <= 26.0) return LineWeight.LineWeight040;
+            if (diaMm <= 35.0) return LineWeight.LineWeight050;
+            return LineWeight.LineWeight060;
+        }
+
+        internal static int ResolveRouteColorIndex(ShopDynamicNetworkState state, ShopRouteRecord route, bool isTray, double unitsPerM)
+        {
+            if (route != null && route.Config != null && route.Config.CustomColorIndex > 0)
+                return ClampColor(route.Config.CustomColorIndex);
+            if (isTray) return 5;
+            if (state == null || state.Routes == null || state.Routes.Count == 0)
+                return s_shopDistinctColors[0];
+
+            HashSet<int> usedNearby = new HashSet<int>();
+            double minRx = double.MaxValue, minRy = double.MaxValue, maxRx = double.MinValue, maxRy = double.MinValue;
+            if (route != null && route.Vertices != null)
+            {
+                for (int vi = 0; vi < route.Vertices.Count; vi++)
+                {
+                    Point2d p = route.Vertices[vi];
+                    if (p.X < minRx) minRx = p.X;
+                    if (p.Y < minRy) minRy = p.Y;
+                    if (p.X > maxRx) maxRx = p.X;
+                    if (p.Y > maxRy) maxRy = p.Y;
+                }
+            }
+            double pad = 3.0 * Math.Max(1e-6, unitsPerM);
+            int lastColor = -1;
+
+            for (int i = 0; i < state.Routes.Count; i++)
+            {
+                ShopRouteRecord ex = state.Routes[i];
+                if (ex == null || (route != null && string.Equals(ex.RouteId, route.RouteId, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                int exColor = ex.Config != null ? ex.Config.CustomColorIndex : 0;
+                if (exColor <= 0) exColor = 30;
+                lastColor = exColor;
+                if (route == null || route.Vertices == null || route.Vertices.Count == 0 || ex.Vertices == null || ex.Vertices.Count == 0)
+                {
+                    usedNearby.Add(exColor);
+                    continue;
+                }
+                double minOx = double.MaxValue, minOy = double.MaxValue, maxOx = double.MinValue, maxOy = double.MinValue;
+                for (int vi = 0; vi < ex.Vertices.Count; vi++)
+                {
+                    Point2d p = ex.Vertices[vi];
+                    if (p.X < minOx) minOx = p.X;
+                    if (p.Y < minOy) minOy = p.Y;
+                    if (p.X > maxOx) maxOx = p.X;
+                    if (p.Y > maxOy) maxOy = p.Y;
+                }
+                if (!(maxRx + pad < minOx || minRx - pad > maxOx || maxRy + pad < minOy || minRy - pad > maxOy))
+                    usedNearby.Add(exColor);
+            }
+
+            int startIdx = state.Routes.Count % s_shopDistinctColors.Length;
+            for (int off = 0; off < s_shopDistinctColors.Length; off++)
+            {
+                int cand = s_shopDistinctColors[(startIdx + off) % s_shopDistinctColors.Length];
+                if (!usedNearby.Contains(cand) && cand != lastColor)
+                    return cand;
+            }
+            for (int off = 0; off < s_shopDistinctColors.Length; off++)
+            {
+                int cand = s_shopDistinctColors[(startIdx + off) % s_shopDistinctColors.Length];
+                if (cand != lastColor)
+                    return cand;
+            }
+            return s_shopDistinctColors[startIdx];
         }
 
         private static double GetInsulatedWireOuterDiaMm(double crossSectionMm2)
@@ -1612,9 +1701,9 @@ namespace AIEngineer.AutoCAD
             string routeId,
             List<ObjectId> createdIds)
         {
-            double sizeM = box.BoxKind == "pull_box" ? 0.25 : 0.16;
-            double halfW = Math.Max(0.06, sizeM * 0.5) * unitsPerM;
-            double halfH = Math.Max(0.05, sizeM * 0.42) * unitsPerM;
+            double sizeM = (box.BoxKind == "pull_box" || box.BoxKind == "ac_box") ? 0.20 : 0.14;
+            double halfW = Math.Max(0.055, sizeM * 0.5) * unitsPerM;
+            double halfH = Math.Max(0.045, sizeM * 0.42) * unitsPerM;
             box.WidthUnits = halfW * 2.0;
             box.HeightUnits = halfH * 2.0;
 
@@ -1664,6 +1753,15 @@ namespace AIEngineer.AutoCAD
                     tx.Layer = "0";
                     btr.AppendEntity(tx); tr.AddNewlyCreatedDBObject(tx, true);
                 }
+                else if (box.BoxKind == "ac_box")
+                {
+                    DBText tx = new DBText();
+                    tx.TextString = "AC";
+                    tx.Height = halfH * 0.85;
+                    tx.Position = new Point3d(-halfW * 0.65, -halfH * 0.42, 0.0);
+                    tx.Layer = "0";
+                    btr.AppendEntity(tx); tr.AddNewlyCreatedDBObject(tx, true);
+                }
                 else
                 {
                     Circle c = new Circle(Point3d.Origin, Vector3d.ZAxis, halfH * 0.35);
@@ -1679,7 +1777,7 @@ namespace AIEngineer.AutoCAD
             BlockReference br = new BlockReference(new Point3d(box.X, box.Y, 0.0), btrId);
             br.Rotation = box.AngleRad;
             br.Layer = safeLayer;
-            br.ColorIndex = box.BoxKind == "pull_box" ? (short)40 : (box.BoxKind == "switch_box" ? (short)6 : (short)3);
+            br.ColorIndex = box.BoxKind == "pull_box" ? (short)40 : (box.BoxKind == "ac_box" ? (short)1 : (box.BoxKind == "switch_box" ? (short)6 : (short)3));
             ms.AppendEntity(br);
             tr.AddNewlyCreatedDBObject(br, true);
             if (createdIds != null) createdIds.Add(br.ObjectId);
@@ -1712,8 +1810,8 @@ namespace AIEngineer.AutoCAD
             List<ObjectId> createdIds)
         {
             string fitLayer = EnsureLayerSafe(db, tr, ShopFittingLayer, 1, "Continuous");
-            double halfSpan = Math.Max(0.05, 0.065) * unitsPerM;
-            double barHalf = Math.Max(0.03, 0.04) * unitsPerM;
+            double halfSpan = Math.Max(0.032, 0.042) * unitsPerM;
+            double barHalf = Math.Max(0.018, 0.028) * unitsPerM;
 
             // Couplings (جلب 3م): crisp double-sleeve perpendicular bars on conduit
             for (int i = 0; i < couplingPts.Count; i++)
@@ -1794,6 +1892,16 @@ namespace AIEngineer.AutoCAD
                     bool scInf;
                     string scWarn;
                     unitsPerM = ResolveLightingUnitsPerMeter(db, ms, tr, hidden, out scInf, out scWarn);
+                    if (!scInf && db.Insunits == UnitsValue.Millimeters)
+                    {
+                        Extents3d? dwgEx = ComputeShopMainDrawingExtents(ms, tr);
+                        if (dwgEx.HasValue && IsFiniteBounds(dwgEx.Value))
+                        {
+                            double sp = Math.Max(dwgEx.Value.MaxPoint.X - dwgEx.Value.MinPoint.X, dwgEx.Value.MaxPoint.Y - dwgEx.Value.MinPoint.Y);
+                            if (sp >= 1.5 && sp <= 150.0)
+                                unitsPerM = 1.0;
+                        }
+                    }
                     tr.Commit();
                 }
             }
@@ -1878,8 +1986,11 @@ namespace AIEngineer.AutoCAD
                               string.Equals(route.Config.CarrierKind, "ladder", StringComparison.OrdinalIgnoreCase) ||
                               string.Equals(route.Config.CarrierKind, "trunking", StringComparison.OrdinalIgnoreCase);
 
+                ShopDynamicNetworkState preState = GetOrLoadShopState(db);
                 string carrierLayer = EnsureLayerSafe(db, tr, isTray ? ShopTrayLayer : ShopRouteLayer, (short)(isTray ? 5 : 30), "Continuous");
-                int carrierColor = isTray ? 5 : 30;
+                int carrierColor = ResolveRouteColorIndex(preState, route, isTray, unitsPerM);
+                if (!isTray && route.Config.CustomColorIndex <= 0)
+                    route.Config.CustomColorIndex = carrierColor;
                 double defaultBendM = isTray ? Math.Max(0.25, route.Config.TrayWidthMm / 1000.0 + 0.12) : Math.Max(0.12, route.Config.ElbowRadiusM);
                 double bendUnits = defaultBendM * unitsPerM;
 
@@ -2329,6 +2440,83 @@ namespace AIEngineer.AutoCAD
             statusMsg = string.Format(CultureInfo.InvariantCulture,
                 "تم تركيب {0} على {1}/{2} وقص الماسورة وإضافة أدابتور الدخول/الخروج وتحديث الحصر.",
                 node.BoxLabelAr, bestRoute.Config.PanelName, bestRoute.Config.CircuitName);
+            return true;
+        }
+
+        internal static bool TryInsertOrPlaceStandaloneShopBox(
+            Document doc,
+            Point2d clickPt,
+            string boxKind,
+            List<ObjectId> createdIds,
+            List<ObjectId> erasedIds,
+            out string statusMsg)
+        {
+            statusMsg = "";
+            if (doc == null || doc.Database == null)
+            {
+                statusMsg = "لا توجد لوحة أوتوكاد نشطة.";
+                return false;
+            }
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            string normKind = string.IsNullOrWhiteSpace(boxKind) ? "junction_box" : boxKind.Trim().ToLowerInvariant();
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+
+            // Only attach directly onto an existing route when click is close (<= 0.50m)
+            bool nearRoute = false;
+            if (state.Routes.Count > 0)
+            {
+                double maxNearU = 0.50 * unitsPerM;
+                for (int ri = 0; ri < state.Routes.Count; ri++)
+                {
+                    ShopRouteRecord r = state.Routes[ri];
+                    if (r.Vertices == null || r.Vertices.Count < 2) continue;
+                    double bendU = Math.Max(0.12, r.Config.ElbowRadiusM) * unitsPerM;
+                    int e90, e45, eO; List<Point2d> ec; List<double> ea;
+                    using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, out e90, out e45, out eO, out ec, out ea))
+                    {
+                        if (tempPl.NumberOfVertices < 2) continue;
+                        Point3d p3 = tempPl.GetClosestPointTo(new Point3d(clickPt.X, clickPt.Y, 0.0), false);
+                        if (p3.DistanceTo(new Point3d(clickPt.X, clickPt.Y, 0.0)) <= maxNearU)
+                        {
+                            nearRoute = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (nearRoute && TryInsertBoxOnExistingRoute(doc, clickPt, normKind, createdIds, erasedIds, out statusMsg))
+                return true;
+
+            ShopBoxNodeRecord standalone = new ShopBoxNodeRecord();
+            standalone.BoxId = Guid.NewGuid().ToString("N").Substring(0, 6);
+            standalone.BoxKind = normKind;
+            standalone.BoxLabelAr = DefaultBoxLabelAr(normKind);
+            standalone.X = clickPt.X;
+            standalone.Y = clickPt.Y;
+
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                Entity boxEnt = BuildShopBoxSymbolEntityGroup(db, ms, tr, standalone, unitsPerM, "STANDALONE", createdIds);
+
+                ShopDeviceRecord dev = new ShopDeviceRecord();
+                dev.DeviceKind = normKind;
+                dev.LabelAr = standalone.BoxLabelAr;
+                dev.X = clickPt.X;
+                dev.Y = clickPt.Y;
+                dev.BlockHandle = boxEnt != null ? boxEnt.Handle.ToString() : "";
+                dev.Count = 1;
+                state.Devices.Add(dev);
+                SaveShopStateToDwgNod(db, tr, state);
+                tr.Commit();
+            }
+
+            UpsertShopBoqTable(doc, createdIds, erasedIds, false);
+            statusMsg = string.Format(CultureInfo.InvariantCulture,
+                "تم وضع {0} عند النقطة المحددة وإضافتها لجدول الحصر.", standalone.BoxLabelAr);
             return true;
         }
 
@@ -3283,6 +3471,7 @@ namespace AIEngineer.AutoCAD
                             if (!ptOpt.HasValue) continue;
                             if (lyr == "E-PANEL") panelPts.Add(ptOpt.Value);
                             else if (lyr == "E-LTG-SW" || lyr == "E-LTG-SW-BOX") switchPts.Add(ptOpt.Value);
+                            else if (lyr == "E-PWR-SOCK") lumPts.Add(ptOpt.Value);
                             else if (lyr == "E-LTG-FIXT" || lyr.Contains("LTG") || lyr.Contains("FIXT")) lumPts.Add(ptOpt.Value);
                             else if (ent is BlockReference) lumPts.Add(ptOpt.Value);
                         }
@@ -3470,7 +3659,7 @@ namespace AIEngineer.AutoCAD
                     { "cable_sizes_mm2", s_shopCableSizesMm2 },
                     { "wire_sizes_mm2", s_shopWireSizesMm2 },
                     { "wire_presets", new string[] { "P+N+E", "P+R+E", "P+R+N+E", "R+N+E", "P+2R+N+E" } },
-                    { "box_kinds", new string[] { "junction_box", "pull_box", "switch_box", "lamp_box", "socket_box" } },
+                    { "box_kinds", new string[] { "junction_box", "pull_box", "switch_box", "lamp_box", "socket_box", "ac_box" } },
                     { "device_kinds", new string[] { "socket_16a", "socket_double", "socket_ac_20a", "switch_1g", "switch_2g", "switch_2way", "luminaire", "pull_box", "back_box", "flex_whip" } }
                 };
             }
@@ -3696,7 +3885,7 @@ namespace AIEngineer.AutoCAD
                 List<ObjectId> created = new List<ObjectId>();
                 List<ObjectId> erased = new List<ObjectId>();
                 string msg;
-                bool ok = TryInsertBoxOnExistingRoute(doc, new Point2d(x, y), boxKind, created, erased, out msg);
+                bool ok = TryInsertOrPlaceStandaloneShopBox(doc, new Point2d(x, y), boxKind, created, erased, out msg);
                 if (ok)
                 {
                     PushUndoEntry(doc, new CadUndoEntry
