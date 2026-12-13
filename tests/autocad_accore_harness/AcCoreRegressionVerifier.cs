@@ -3817,7 +3817,23 @@ namespace AcCoreRegressionHarness
                 });
                 AssertTrue(GetBoolVal(r25AcBox, "ok"), "Test 25 ac_box placement failed");
 
-                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO|SINGLE_LINE_CLR_CROSS|AC_BOX\n");
+                // Verify grouped IEC conductor notation (3x2.5mm² (L+N+E)) & wall-recessed switch_box placement
+                AssertTrue(r25ShopNear.ContainsKey("conductors") && Convert.ToString(r25ShopNear["conductors"]) == "3x2.5mm² (L+N+E)",
+                    "Test 25 expected IEC grouped notation 3x2.5mm² (L+N+E), got: " + Convert.ToString(r25ShopNear.ContainsKey("conductors") ? r25ShopNear["conductors"] : ""));
+
+                Dictionary<string, object> r25WallSw = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "place_box" },
+                        { "box_kind", "switch_box" },
+                        { "x", 31.2 },
+                        { "y", 0.20 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25WallSw, "ok"), "Test 25 wall switch_box placement failed");
+
+                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO|SINGLE_LINE_CLR_CROSS|AC_BOX|IEC_WALL_SW\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

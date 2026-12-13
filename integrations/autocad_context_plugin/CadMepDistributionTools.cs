@@ -622,7 +622,7 @@ namespace AIEngineer.AutoCAD
                                     {
                                         sideSign = (rmDoor.WallSideInB == "N" || rmDoor.WallSideInB == "E") ? -1.0 : 1.0;
                                     }
-                                    double offsetFromWall = tWall * 0.5 + 0.12;
+                                    double offsetFromWall = tWall * 0.5 + 0.055;
                                     Point2d candSw = rmDoor.IsHorizontalWall
                                         ? new Point2d(latchAlongCoord, rmDoor.WallCenterCoord + sideSign * offsetFromWall)
                                         : new Point2d(rmDoor.WallCenterCoord + sideSign * offsetFromWall, latchAlongCoord);
@@ -672,12 +672,14 @@ namespace AIEngineer.AutoCAD
 
                             if (includeBackBoxes)
                             {
-                                double boxAng = swRot + Math.PI * 0.25; // inward wall normal direction
+                                double boxAng = swRot + Math.PI * 0.25; // inward normal into room
                                 double wallTangentAng = boxAng - Math.PI * 0.5;
-                                double halfBw = 0.08 * symbolScale * unitsPerM;
-                                double halfBd = 0.055 * symbolScale * unitsPerM;
-                                double bxC = swPt.X * unitsPerM - Math.Cos(boxAng) * halfBd;
-                                double byC = swPt.Y * unitsPerM - Math.Sin(boxAng) * halfBd;
+                                double halfBw = 0.065 * symbolScale * unitsPerM;
+                                double halfBd = 0.042 * symbolScale * unitsPerM;
+                                // Recess box inside the wall directly behind switch symbol (touching inner wall face)
+                                double recessDistU = (0.055 * unitsPerM) + halfBd * 0.95;
+                                double bxC = swPt.X * unitsPerM - Math.Cos(boxAng) * recessDistU;
+                                double byC = swPt.Y * unitsPerM - Math.Sin(boxAng) * recessDistU;
                                 double uxB = Math.Cos(wallTangentAng);
                                 double uyB = Math.Sin(wallTangentAng);
                                 double nxB = Math.Cos(boxAng);

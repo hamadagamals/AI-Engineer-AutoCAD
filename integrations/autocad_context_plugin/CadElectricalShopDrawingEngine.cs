@@ -83,7 +83,9 @@ namespace AIEngineer.AutoCAD
             public List<ShopWireSpec> Wires = new List<ShopWireSpec>();
             public string CableType = "Cu/XLPE/PVC";
             public string CableCores = "4C";
+            public string CablePhaseSpec = "3L+N+E";
             public double CableSizeMm2 = 16.0;
+            public double CableEarthSizeMm2 = 0.0;
             public double CeilingHeightM = 3.20;
             public double PanelMountHeightM = 1.50;
             public double SwitchHeightM = 1.20;
@@ -142,21 +144,69 @@ namespace AIEngineer.AutoCAD
                     return "مواسير فقط (بدون أسلاك بعد)";
                 if (string.Equals(ConductorMode, "cable", StringComparison.OrdinalIgnoreCase))
                 {
-                    return string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}mm2 {2}",
-                        CableCores, CableSizeMm2, CableType);
+                    int mainCores = ParseCableCoreCount(CableCores);
+                    string phaseNote = string.IsNullOrWhiteSpace(CablePhaseSpec) ? "" : (" (" + CablePhaseSpec.Trim() + ")");
+                    if (CableEarthSizeMm2 > 0.1)
+                    {
+                        return string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}mm² + 1x{2:0.##}mm²{3} {4}",
+                            Math.Max(1, mainCores - (CablePhaseSpec != null && CablePhaseSpec.Contains("E") ? 1 : 0)),
+                            CableSizeMm2,
+                            CableEarthSizeMm2,
+                            phaseNote,
+                            CableType);
+                    }
+                    return string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}mm²{2} {3}",
+                        mainCores, CableSizeMm2, phaseNote, CableType);
                 }
                 if (Wires == null || Wires.Count == 0) return "No Wires";
-                List<string> parts = new List<string>();
+
+                // Standard IEC/Egyptian grouped notation: e.g. 3x2.5mm² (L+N+E) or 4x10mm² (3L+N) + 1x6mm² (E)
+                SortedDictionary<double, List<ShopWireSpec>> bySize = new SortedDictionary<double, List<ShopWireSpec>>();
                 for (int i = 0; i < Wires.Count; i++)
                 {
                     ShopWireSpec w = Wires[i];
-                    if (w.Count <= 0) continue;
-                    string code = w.Role == "Power" ? "L"
-                        : (w.Role == "Neutral" ? "N"
-                        : (w.Role == "Return" ? "R" : "E"));
-                    parts.Add(string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}mm2({2})", w.Count, w.SizeMm2, code));
+                    if (w == null || w.Count <= 0) continue;
+                    double keySz = Math.Round(Math.Max(0.5, w.SizeMm2), 2);
+                    List<ShopWireSpec> bucket;
+                    if (!bySize.TryGetValue(keySz, out bucket))
+                    {
+                        bucket = new List<ShopWireSpec>();
+                        bySize[keySz] = bucket;
+                    }
+                    bucket.Add(w);
                 }
-                return string.Join("+", parts.ToArray());
+                if (bySize.Count == 0) return "No Wires";
+
+                List<double> sizesDesc = new List<double>(bySize.Keys);
+                sizesDesc.Sort();
+                sizesDesc.Reverse();
+
+                List<string> groups = new List<string>();
+                for (int si = 0; si < sizesDesc.Count; si++)
+                {
+                    double sz = sizesDesc[si];
+                    List<ShopWireSpec> list = bySize[sz];
+                    int totalCnt = 0;
+                    int lCnt = 0, rCnt = 0, nCnt = 0, eCnt = 0;
+                    for (int wi = 0; wi < list.Count; wi++)
+                    {
+                        ShopWireSpec w = list[wi];
+                        totalCnt += w.Count;
+                        string role = (w.Role ?? "").Trim();
+                        if (string.Equals(role, "Power", StringComparison.OrdinalIgnoreCase)) lCnt += w.Count;
+                        else if (string.Equals(role, "Return", StringComparison.OrdinalIgnoreCase)) rCnt += w.Count;
+                        else if (string.Equals(role, "Neutral", StringComparison.OrdinalIgnoreCase)) nCnt += w.Count;
+                        else eCnt += w.Count;
+                    }
+                    List<string> roleCodes = new List<string>();
+                    if (lCnt > 0) roleCodes.Add(lCnt == 1 ? "L" : (lCnt.ToString(CultureInfo.InvariantCulture) + "L"));
+                    if (rCnt > 0) roleCodes.Add(rCnt == 1 ? "R" : (rCnt.ToString(CultureInfo.InvariantCulture) + "R"));
+                    if (nCnt > 0) roleCodes.Add(nCnt == 1 ? "N" : (nCnt.ToString(CultureInfo.InvariantCulture) + "N"));
+                    if (eCnt > 0) roleCodes.Add(eCnt == 1 ? "E" : (eCnt.ToString(CultureInfo.InvariantCulture) + "E"));
+                    groups.Add(string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}mm² ({2})",
+                        totalCnt, sz, string.Join("+", roleCodes.ToArray())));
+                }
+                return string.Join(" + ", groups.ToArray());
             }
         }
 
@@ -194,6 +244,9 @@ namespace AIEngineer.AutoCAD
             public double RiserDropM;
             public double ConductorRunM;
             public string ConductorOverrideSummary = "";
+            public int RenderedVertCount = 0;
+            public string RenderedStartPt = "";
+            public string RenderedEndPt = "";
         }
 
         internal sealed class ShopRouteRecord
@@ -284,7 +337,7 @@ namespace AIEngineer.AutoCAD
 
         private static readonly Dictionary<IntPtr, ShopDynamicNetworkState> s_shopStateByDb = new Dictionary<IntPtr, ShopDynamicNetworkState>();
 
-        private static ShopDynamicNetworkState GetOrLoadShopState(Database db)
+        internal static ShopDynamicNetworkState GetOrLoadShopState(Database db)
         {
             EnsureDocDestroyedHook();
             if (db == null) return new ShopDynamicNetworkState();
@@ -538,7 +591,9 @@ namespace AIEngineer.AutoCAD
                 { "wires", wiresList },
                 { "cable_type", cfg.CableType },
                 { "cable_cores", cfg.CableCores },
+                { "cable_phase_spec", cfg.CablePhaseSpec },
                 { "cable_size_mm2", cfg.CableSizeMm2 },
+                { "cable_earth_size_mm2", cfg.CableEarthSizeMm2 },
                 { "ceiling_height_m", cfg.CeilingHeightM },
                 { "panel_height_m", cfg.PanelMountHeightM },
                 { "switch_height_m", cfg.SwitchHeightM },
@@ -580,7 +635,9 @@ namespace AIEngineer.AutoCAD
             cfg.ConductorMode = GetStr(d, "conductor_mode") ?? cfg.ConductorMode;
             cfg.CableType = GetStr(d, "cable_type") ?? cfg.CableType;
             cfg.CableCores = GetStr(d, "cable_cores") ?? cfg.CableCores;
+            cfg.CablePhaseSpec = GetStr(d, "cable_phase_spec") ?? cfg.CablePhaseSpec;
             cfg.CableSizeMm2 = Math.Max(1.0, GetDouble(d, "cable_size_mm2", cfg.CableSizeMm2));
+            cfg.CableEarthSizeMm2 = Math.Max(0.0, GetDouble(d, "cable_earth_size_mm2", cfg.CableEarthSizeMm2));
             cfg.CeilingHeightM = Math.Max(1.5, GetDouble(d, "ceiling_height_m", cfg.CeilingHeightM));
             cfg.PanelMountHeightM = Math.Max(0.0, GetDouble(d, "panel_height_m", cfg.PanelMountHeightM));
             cfg.SwitchHeightM = Math.Max(0.0, GetDouble(d, "switch_height_m", cfg.SwitchHeightM));
@@ -674,7 +731,10 @@ namespace AIEngineer.AutoCAD
                     { "clamps", s.Clamps },
                     { "riser_drop_m", Math.Round(s.RiserDropM, 3) },
                     { "conductor_run_m", Math.Round(s.ConductorRunM, 3) },
-                    { "conductor_override", s.ConductorOverrideSummary }
+                    { "conductor_override", s.ConductorOverrideSummary },
+                    { "rendered_vert_count", s.RenderedVertCount },
+                    { "rendered_start_pt", s.RenderedStartPt },
+                    { "rendered_end_pt", s.RenderedEndPt }
                 });
             }
 
@@ -693,6 +753,7 @@ namespace AIEngineer.AutoCAD
                 { "route_id", r.RouteId },
                 { "created_utc", r.CreatedUtc },
                 { "config", ShopConfigToDict(r.Config) },
+                { "conductors", r.Config.FormatConductorSummary() },
                 { "vertices", pts },
                 { "boxes", boxes },
                 { "spans", spans },
@@ -793,6 +854,9 @@ namespace AIEngineer.AutoCAD
                 s.RiserDropM = GetDouble(sd, "riser_drop_m", 0.0);
                 s.ConductorRunM = GetDouble(sd, "conductor_run_m", 0.0);
                 s.ConductorOverrideSummary = GetStr(sd, "conductor_override") ?? "";
+                s.RenderedVertCount = GetInt(sd, "rendered_vert_count", 0);
+                s.RenderedStartPt = GetStr(sd, "rendered_start_pt") ?? "";
+                s.RenderedEndPt = GetStr(sd, "rendered_end_pt") ?? "";
                 r.Spans.Add(s);
             }
             foreach (object h in AsListObj(d.ContainsKey("span_handles") ? d["span_handles"] : null))
@@ -955,9 +1019,35 @@ namespace AIEngineer.AutoCAD
                 cfg.Wires.Add(new ShopWireSpec { Role = "Neutral", LabelAr = "نيوترال (N)", ColorName = "أسود", Count = 1, SizeMm2 = sz, Insulation = "Cu/PVC" });
                 cfg.Wires.Add(new ShopWireSpec { Role = "Earth", LabelAr = "إيرث (PE)", ColorName = "أخضر/أصفر", Count = 1, SizeMm2 = sz, Insulation = "Cu/PVC" });
             }
+            else if (k == "2l+n")
+            {
+                cfg.Wires.Add(new ShopWireSpec { Role = "Power", LabelAr = "2 فاز (2L)", ColorName = "أحمر/أصفر", Count = 2, SizeMm2 = sz, Insulation = "Cu/PVC" });
+                cfg.Wires.Add(new ShopWireSpec { Role = "Neutral", LabelAr = "نيوترال (N)", ColorName = "أسود", Count = 1, SizeMm2 = sz, Insulation = "Cu/PVC" });
+            }
+            else if (k == "2l+n+e")
+            {
+                cfg.Wires.Add(new ShopWireSpec { Role = "Power", LabelAr = "2 فاز (2L)", ColorName = "أحمر/أصفر", Count = 2, SizeMm2 = sz, Insulation = "Cu/PVC" });
+                cfg.Wires.Add(new ShopWireSpec { Role = "Neutral", LabelAr = "نيوترال (N)", ColorName = "أسود", Count = 1, SizeMm2 = sz, Insulation = "Cu/PVC" });
+                cfg.Wires.Add(new ShopWireSpec { Role = "Earth", LabelAr = "إيرث (PE)", ColorName = "أخضر/أصفر", Count = 1, SizeMm2 = sz, Insulation = "Cu/PVC" });
+            }
+            else if (k == "3l")
+            {
+                cfg.Wires.Add(new ShopWireSpec { Role = "Power", LabelAr = "3 فاز (3L)", ColorName = "أحمر/أصفر/أزرق", Count = 3, SizeMm2 = sz, Insulation = "Cu/PVC" });
+            }
+            else if (k == "3l+n")
+            {
+                cfg.Wires.Add(new ShopWireSpec { Role = "Power", LabelAr = "3 فاز (3L)", ColorName = "أحمر/أصفر/أزرق", Count = 3, SizeMm2 = sz, Insulation = "Cu/PVC" });
+                cfg.Wires.Add(new ShopWireSpec { Role = "Neutral", LabelAr = "نيوترال (N)", ColorName = "أسود", Count = 1, SizeMm2 = sz, Insulation = "Cu/PVC" });
+            }
+            else if (k == "3l+n+e")
+            {
+                cfg.Wires.Add(new ShopWireSpec { Role = "Power", LabelAr = "3 فاز (3L)", ColorName = "أحمر/أصفر/أزرق", Count = 3, SizeMm2 = sz, Insulation = "Cu/PVC" });
+                cfg.Wires.Add(new ShopWireSpec { Role = "Neutral", LabelAr = "نيوترال (N)", ColorName = "أسود", Count = 1, SizeMm2 = sz, Insulation = "Cu/PVC" });
+                cfg.Wires.Add(new ShopWireSpec { Role = "Earth", LabelAr = "إيرث (PE)", ColorName = "أخضر/أصفر", Count = 1, SizeMm2 = sz, Insulation = "Cu/PVC" });
+            }
             else
             {
-                // Default P+N+E
+                // Default P+N+E (3xSize (L+N+E))
                 cfg.Wires.Add(new ShopWireSpec { Role = "Power", LabelAr = "باور (L)", ColorName = "أحمر", Count = 1, SizeMm2 = sz, Insulation = "Cu/PVC" });
                 cfg.Wires.Add(new ShopWireSpec { Role = "Neutral", LabelAr = "نيوترال (N)", ColorName = "أسود", Count = 1, SizeMm2 = sz, Insulation = "Cu/PVC" });
                 cfg.Wires.Add(new ShopWireSpec { Role = "Earth", LabelAr = "إيرث (PE)", ColorName = "أخضر/أصفر", Count = 1, SizeMm2 = sz, Insulation = "Cu/PVC" });
@@ -1081,6 +1171,23 @@ namespace AIEngineer.AutoCAD
             out List<Point2d> elbowCenters,
             out List<double> elbowAnglesDeg)
         {
+            return BuildFilletedRoutePolyline(
+                vertices, bendRadiusUnits, layerName, colorIndex, null,
+                out elbow90Count, out elbow45Count, out bendOtherCount, out elbowCenters, out elbowAnglesDeg);
+        }
+
+        internal static Polyline BuildFilletedRoutePolyline(
+            List<Point2d> vertices,
+            double bendRadiusUnits,
+            string layerName,
+            int colorIndex,
+            HashSet<int> skipFilletVertexIndices,
+            out int elbow90Count,
+            out int elbow45Count,
+            out int bendOtherCount,
+            out List<Point2d> elbowCenters,
+            out List<double> elbowAnglesDeg)
+        {
             elbow90Count = 0;
             elbow45Count = 0;
             bendOtherCount = 0;
@@ -1121,7 +1228,7 @@ namespace AIEngineer.AutoCAD
                 double turnRad = Math.Acos(dot);
                 double turnDeg = turnRad * (180.0 / Math.PI);
 
-                if (turnDeg < 4.0 || turnDeg > 178.0)
+                if (turnDeg < 4.0 || turnDeg > 178.0 || (skipFilletVertexIndices != null && skipFilletVertexIndices.Contains(i)))
                 {
                     pl.AddVertexAt(vIdx++, curr, 0.0, 0.0, 0.0);
                     continue;
@@ -1702,13 +1809,15 @@ namespace AIEngineer.AutoCAD
             List<ObjectId> createdIds)
         {
             double sizeM = (box.BoxKind == "pull_box" || box.BoxKind == "ac_box") ? 0.20 : 0.14;
-            double halfW = Math.Max(0.055, sizeM * 0.5) * unitsPerM;
-            double halfH = Math.Max(0.045, sizeM * 0.42) * unitsPerM;
+            double halfW = (box.BoxKind == "switch_box" ? 0.062 : Math.Max(0.055, sizeM * 0.5)) * unitsPerM;
+            double halfH = (box.BoxKind == "switch_box" ? 0.038 : Math.Max(0.045, sizeM * 0.42)) * unitsPerM;
             box.WidthUnits = halfW * 2.0;
             box.HeightUnits = halfH * 2.0;
 
             string safeLayer = EnsureLayerSafe(db, tr, ShopBoxLayer, 30, "Continuous");
-            string safeBlockName = "AIENG_SHOP_" + (box.BoxKind ?? "BOX").ToUpperInvariant();
+            string safeBlockName = box.BoxKind == "switch_box"
+                ? "AIENG_SHOP_SWITCH_BOX_W"
+                : ("AIENG_SHOP_" + (box.BoxKind ?? "BOX").ToUpperInvariant());
             BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
             ObjectId btrId;
             if (!bt.Has(safeBlockName))
@@ -1746,12 +1855,13 @@ namespace AIEngineer.AutoCAD
                 }
                 else if (box.BoxKind == "switch_box")
                 {
-                    DBText tx = new DBText();
-                    tx.TextString = "S";
-                    tx.Height = halfH * 1.1;
-                    tx.Position = new Point3d(-halfH * 0.4, -halfH * 0.55, 0.0);
-                    tx.Layer = "0";
-                    btr.AppendEntity(tx); tr.AddNewlyCreatedDBObject(tx, true);
+                    // Flush wall bezel bar along +halfH (inner wall face into room) + compact center "S"
+                    Line bezel = new Line(new Point3d(-halfW * 1.15, halfH, 0.0), new Point3d(halfW * 1.15, halfH, 0.0));
+                    bezel.Layer = "0";
+                    btr.AppendEntity(bezel); tr.AddNewlyCreatedDBObject(bezel, true);
+                    Line diag = new Line(new Point3d(-halfW * 0.65, -halfH * 0.55, 0.0), new Point3d(halfW * 0.65, halfH * 0.55, 0.0));
+                    diag.Layer = "0";
+                    btr.AppendEntity(diag); tr.AddNewlyCreatedDBObject(diag, true);
                 }
                 else if (box.BoxKind == "ac_box")
                 {
@@ -1914,6 +2024,265 @@ namespace AIEngineer.AutoCAD
             return unitsPerM > 1e-6 ? unitsPerM : 1.0;
         }
 
+        internal static bool ResolveNearestWallAlignment(
+            Database db,
+            Point2d nearPt,
+            double unitsPerM,
+            double maxSearchM,
+            out Point2d wallRecessCenter,
+            out Point2d wallInnerFacePt,
+            out double boxRotationRad,
+            out Point2d roomInNormal)
+        {
+            wallRecessCenter = nearPt;
+            wallInnerFacePt = nearPt;
+            boxRotationRad = 0.0;
+            roomInNormal = new Point2d(0.0, 1.0);
+            if (db == null) return false;
+
+            double maxSearchU = Math.Max(0.15, maxSearchM) * Math.Max(1e-6, unitsPerM);
+            double bestDist = maxSearchU;
+            Point2d bestA = nearPt, bestB = nearPt, bestProj = nearPt;
+            double bestNx = 0.0, bestNy = 1.0, bestTx = 1.0, bestTy = 0.0;
+            bool foundPrimary = false;
+            List<Point2d[]> wallSegs = new List<Point2d[]>();
+
+            try
+            {
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in ms)
+                    {
+                        Entity ent = tr.GetObject(oid, OpenMode.ForRead, false) as Entity;
+                        if (ent == null || ent.IsErased) continue;
+                        string lyr = (ent.Layer ?? "").ToUpperInvariant();
+                        if (lyr != "A-WALLS" && lyr != "A-WALL" && !lyr.StartsWith("A-WALL") && !lyr.StartsWith("I-WALL") && lyr != "WALL" && lyr != "WALLS")
+                            continue;
+                        if (ent is Line)
+                        {
+                            Line ln = (Line)ent;
+                            Point2d a = new Point2d(ln.StartPoint.X, ln.StartPoint.Y);
+                            Point2d b = new Point2d(ln.EndPoint.X, ln.EndPoint.Y);
+                            if (a.GetDistanceTo(b) >= 0.12 * unitsPerM)
+                                wallSegs.Add(new Point2d[] { a, b });
+                        }
+                        else if (ent is Polyline)
+                        {
+                            Polyline pl = (Polyline)ent;
+                            int segCount = pl.Closed ? pl.NumberOfVertices : pl.NumberOfVertices - 1;
+                            for (int i = 0; i < segCount; i++)
+                            {
+                                Point2d a = pl.GetPoint2dAt(i);
+                                Point2d b = pl.GetPoint2dAt((i + 1) % pl.NumberOfVertices);
+                                if (a.GetDistanceTo(b) >= 0.12 * unitsPerM)
+                                    wallSegs.Add(new Point2d[] { a, b });
+                            }
+                        }
+                    }
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.WallScan", ex); return false; }
+
+            for (int i = 0; i < wallSegs.Count; i++)
+            {
+                Point2d a = wallSegs[i][0];
+                Point2d b = wallSegs[i][1];
+                double dx = b.X - a.X;
+                double dy = b.Y - a.Y;
+                double l2 = dx * dx + dy * dy;
+                if (l2 < 1e-8) continue;
+                double t = Math.Max(0.0, Math.Min(1.0, ((nearPt.X - a.X) * dx + (nearPt.Y - a.Y) * dy) / l2));
+                Point2d proj = new Point2d(a.X + t * dx, a.Y + t * dy);
+                double d = proj.GetDistanceTo(nearPt);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestA = a;
+                    bestB = b;
+                    bestProj = proj;
+                    double len = Math.Sqrt(l2);
+                    bestTx = dx / len;
+                    bestTy = dy / len;
+                    double vx = nearPt.X - proj.X;
+                    double vy = nearPt.Y - proj.Y;
+                    double pNx = -bestTy, pNy = bestTx;
+                    if (vx * pNx + vy * pNy < 0.0) { pNx = -pNx; pNy = -pNy; }
+                    bestNx = pNx;
+                    bestNy = pNy;
+                    foundPrimary = true;
+                }
+            }
+            if (!foundPrimary) return false;
+
+            // Check paired opposing double-wall face to know wall thickness & which direction is wall interior
+            double minWallU = 0.08 * unitsPerM;
+            double maxWallU = 0.38 * unitsPerM;
+            double pairedDistU = 0.0;
+            bool hasPairSameSide = false;
+            bool hasPairOppSide = false;
+
+            for (int i = 0; i < wallSegs.Count; i++)
+            {
+                Point2d a = wallSegs[i][0];
+                Point2d b = wallSegs[i][1];
+                double dx = b.X - a.X;
+                double dy = b.Y - a.Y;
+                double len = Math.Sqrt(dx * dx + dy * dy);
+                if (len < 1e-5) continue;
+                double tx = dx / len, ty = dy / len;
+                if (Math.Abs(tx * bestTx + ty * bestTy) < 0.96) continue;
+
+                double t = ((bestProj.X - a.X) * tx + (bestProj.Y - a.Y) * ty) / len;
+                if (t < -0.15 || t > 1.15) continue;
+                double signedSep = (a.X - bestProj.X) * bestNx + (a.Y - bestProj.Y) * bestNy;
+                double absSep = Math.Abs(signedSep);
+                if (absSep < minWallU || absSep > maxWallU) continue;
+                if (signedSep < 0.0)
+                {
+                    hasPairOppSide = true;
+                    pairedDistU = absSep;
+                    break;
+                }
+                else
+                {
+                    hasPairSameSide = true;
+                    if (pairedDistU < 1e-4) pairedDistU = absSep;
+                }
+            }
+
+            if (hasPairSameSide && !hasPairOppSide)
+            {
+                // nearPt is inside the wall cavity or closer to outer face: push inward to wall center
+                wallInnerFacePt = bestProj;
+                double halfWall = pairedDistU > 1e-4 ? pairedDistU * 0.5 : (0.06 * unitsPerM);
+                wallRecessCenter = new Point2d(bestProj.X + bestNx * Math.Min(0.055 * unitsPerM, halfWall),
+                                               bestProj.Y + bestNy * Math.Min(0.055 * unitsPerM, halfWall));
+                roomInNormal = new Point2d(bestNx, bestNy);
+            }
+            else
+            {
+                // nearPt is inside the room; bestProj is the inner wall face; push box into the wall!
+                wallInnerFacePt = bestProj;
+                double recessDepth = pairedDistU > 1e-4
+                    ? Math.Min(0.055 * unitsPerM, pairedDistU * 0.48)
+                    : 0.048 * unitsPerM;
+                wallRecessCenter = new Point2d(bestProj.X - bestNx * recessDepth,
+                                               bestProj.Y - bestNy * recessDepth);
+                roomInNormal = new Point2d(bestNx, bestNy);
+            }
+            // Block local +Y points along roomInNormal
+            boxRotationRad = Math.Atan2(roomInNormal.Y, roomInNormal.X) - Math.PI * 0.5;
+            return true;
+        }
+
+        internal static bool TryFindNearestLuminaireVisualCenter(
+            Database db,
+            Point2d nearPt,
+            double maxTolUnits,
+            out Point2d centerPt)
+        {
+            centerPt = nearPt;
+            if (db == null) return false;
+            double bestD2 = maxTolUnits * maxTolUnits;
+            bool found = false;
+            try
+            {
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in ms)
+                    {
+                        Entity ent = tr.GetObject(oid, OpenMode.ForRead, false) as Entity;
+                        if (ent == null || ent.IsErased) continue;
+                        string lyr = (ent.Layer ?? "").ToUpperInvariant();
+                        bool isFix = (lyr == "E-LTG-FIXT");
+                        if (!isFix && ent is BlockReference)
+                        {
+                            string bn = (((BlockReference)ent).Name ?? "").ToUpperInvariant();
+                            if (bn.Contains("LAMP") || bn.Contains("LIGHT") || bn.Contains("SPOT") || bn.Contains("DOWNLIGHT") || bn.Contains("LED_"))
+                                isFix = true;
+                        }
+                        if (!isFix) continue;
+
+                        Point2d cand;
+                        if (ent is Circle)
+                        {
+                            Point3d c = ((Circle)ent).Center;
+                            cand = new Point2d(c.X, c.Y);
+                        }
+                        else if (ent is BlockReference)
+                        {
+                            BlockReference br = (BlockReference)ent;
+                            cand = new Point2d(br.Position.X, br.Position.Y);
+                            try
+                            {
+                                Extents3d ex = br.GeometricExtents;
+                                if (IsFiniteBounds(ex))
+                                    cand = new Point2d((ex.MinPoint.X + ex.MaxPoint.X) * 0.5, (ex.MinPoint.Y + ex.MaxPoint.Y) * 0.5);
+                            }
+                            catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.LampCenterExt", ex); }
+                        }
+                        else continue;
+
+                        double dx = cand.X - nearPt.X;
+                        double dy = cand.Y - nearPt.Y;
+                        double d2 = dx * dx + dy * dy;
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2;
+                            centerPt = cand;
+                            found = true;
+                        }
+                    }
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.LampScan", ex); }
+            return found;
+        }
+
+        private static void AlignFloatingSwitchSymbolsToWall(
+            Database db,
+            Point2d wallInnerFacePt,
+            Point2d roomInNormal,
+            double unitsPerM)
+        {
+            if (db == null) return;
+            try
+            {
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    double maxFindU = 0.45 * unitsPerM;
+                    foreach (ObjectId oid in ms)
+                    {
+                        BlockReference br = tr.GetObject(oid, OpenMode.ForRead, false) as BlockReference;
+                        if (br == null || br.IsErased) continue;
+                        if (!string.Equals(br.Layer, "E-LTG-SW", StringComparison.OrdinalIgnoreCase)) continue;
+                        double dist = Math.Sqrt(Math.Pow(br.Position.X - wallInnerFacePt.X, 2.0) + Math.Pow(br.Position.Y - wallInnerFacePt.Y, 2.0));
+                        if (dist <= maxFindU && dist > 0.075 * unitsPerM)
+                        {
+                            Point3d targetPos = new Point3d(
+                                wallInnerFacePt.X + roomInNormal.X * (0.045 * unitsPerM),
+                                wallInnerFacePt.Y + roomInNormal.Y * (0.045 * unitsPerM),
+                                br.Position.Z);
+                            br.UpgradeOpen();
+                            br.Position = targetPos;
+                            double wallFaceRot = Math.Atan2(roomInNormal.Y, roomInNormal.X) - Math.PI * 0.25;
+                            br.Rotation = wallFaceRot;
+                        }
+                    }
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.AlignSwSym", ex); }
+        }
+
         internal static ShopRouteRecord CommitShopRouteFromUI(
             Document doc,
             ShopRouteConfig cfg,
@@ -1926,6 +2295,38 @@ namespace AIEngineer.AutoCAD
             route.Config = cfg.Clone();
             route.Vertices = new List<Point2d>(verts ?? new List<Point2d>());
             route.Boxes = new List<ShopBoxNodeRecord>(boxes ?? new List<ShopBoxNodeRecord>());
+
+            if (doc != null && doc.Database != null)
+            {
+                double unitsPerM = GetShopUnitsPerMeters(doc.Database);
+                for (int bi = 0; bi < route.Boxes.Count; bi++)
+                {
+                    ShopBoxNodeRecord b = route.Boxes[bi];
+                    if (string.Equals(b.BoxKind, "switch_box", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Point2d wRecess, wFace, wNorm;
+                        double wAngle;
+                        if (ResolveNearestWallAlignment(doc.Database, new Point2d(b.X, b.Y), unitsPerM, 0.70,
+                                out wRecess, out wFace, out wAngle, out wNorm))
+                        {
+                            Point2d oldPt = new Point2d(b.X, b.Y);
+                            b.X = wRecess.X;
+                            b.Y = wRecess.Y;
+                            b.AngleRad = wAngle;
+                            for (int vi = 0; vi < route.Vertices.Count; vi++)
+                            {
+                                if (route.Vertices[vi].GetDistanceTo(oldPt) <= 0.15 * unitsPerM)
+                                    route.Vertices[vi] = wRecess;
+                            }
+                            AlignFloatingSwitchSymbolsToWall(doc.Database, wFace, wNorm, unitsPerM);
+                        }
+                    }
+                    else if (string.Equals(b.BoxKind, "lamp_box", StringComparison.OrdinalIgnoreCase))
+                    {
+                        b.AngleRad = 0.0;
+                    }
+                }
+            }
 
             List<ObjectId> created = new List<ObjectId>();
             List<ObjectId> erased = new List<ObjectId>();
@@ -1994,12 +2395,28 @@ namespace AIEngineer.AutoCAD
                 double defaultBendM = isTray ? Math.Max(0.25, route.Config.TrayWidthMm / 1000.0 + 0.12) : Math.Max(0.12, route.Config.ElbowRadiusM);
                 double bendUnits = defaultBendM * unitsPerM;
 
+                // Do not fillet sharp corner vertices where a box sits so pipes terminate cleanly straight into the box walls
+                HashSet<int> skipFilletVerts = new HashSet<int>();
+                for (int vi = 1; vi < route.Vertices.Count - 1; vi++)
+                {
+                    Point2d vp = route.Vertices[vi];
+                    for (int bi = 0; bi < route.Boxes.Count; bi++)
+                    {
+                        ShopBoxNodeRecord bx = route.Boxes[bi];
+                        if (Math.Sqrt((bx.X - vp.X) * (bx.X - vp.X) + (bx.Y - vp.Y) * (bx.Y - vp.Y)) <= 0.16 * unitsPerM)
+                        {
+                            skipFilletVerts.Add(vi);
+                            break;
+                        }
+                    }
+                }
+
                 // Ensure master filleted polyline temporarily to partition seamlessly across inserted boxes
                 int tmpE90, tmpE45, tmpEOth;
                 List<Point2d> eCenters;
                 List<double> eAngles;
                 Polyline masterPl = BuildFilletedRoutePolyline(
-                    route.Vertices, bendUnits, carrierLayer, carrierColor,
+                    route.Vertices, bendUnits, carrierLayer, carrierColor, skipFilletVerts,
                     out tmpE90, out tmpE45, out tmpEOth, out eCenters, out eAngles);
 
                 double totalMasterDist = 0.0;
@@ -2017,10 +2434,20 @@ namespace AIEngineer.AutoCAD
                             Point3d proj = masterPl.GetClosestPointTo(new Point3d(b.X, b.Y, 0.0), false);
                             double dist = masterPl.GetDistAtPoint(proj);
                             b.StationAlongRouteUnits = dist;
-                            b.X = proj.X;
-                            b.Y = proj.Y;
-                            Vector3d der = masterPl.GetFirstDerivative(proj);
-                            b.AngleRad = Math.Atan2(der.Y, der.X);
+                            if (!string.Equals(b.BoxKind, "switch_box", StringComparison.OrdinalIgnoreCase))
+                            {
+                                b.X = proj.X;
+                                b.Y = proj.Y;
+                            }
+                            if (string.Equals(b.BoxKind, "lamp_box", StringComparison.OrdinalIgnoreCase))
+                            {
+                                b.AngleRad = 0.0;
+                            }
+                            else if (!string.Equals(b.BoxKind, "switch_box", StringComparison.OrdinalIgnoreCase))
+                            {
+                                Vector3d der = masterPl.GetFirstDerivative(proj);
+                                b.AngleRad = Math.Atan2(der.Y, der.X);
+                            }
                         }
                         catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.BoxStation", ex); b.StationAlongRouteUnits = 0.0; }
                     }
@@ -2114,6 +2541,18 @@ namespace AIEngineer.AutoCAD
                             adpPts.Add(new Point2d(ep.X, ep.Y));
                             adpAng.Add(0.0);
                         }
+                    }
+
+                    bool hasVisualBreaks = route.VisualBreakIntervalsM != null && route.VisualBreakIntervalsM.Count > 0;
+                    if (!hasVisualBreaks)
+                    {
+                        try
+                        {
+                            sSum.RenderedVertCount = segPl.NumberOfVertices;
+                            sSum.RenderedStartPt = segPl.StartPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + segPl.StartPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
+                            sSum.RenderedEndPt = segPl.EndPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + segPl.EndPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
+                        }
+                        catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.SpanMeta", ex); }
                     }
 
                     // Render either intact span OR visually broken crossing sub-segments while preserving full BOQ length!
@@ -2432,7 +2871,29 @@ namespace AIEngineer.AutoCAD
             node.BoxLabelAr = DefaultBoxLabelAr(node.BoxKind);
             node.X = bestProj.X;
             node.Y = bestProj.Y;
-            node.AngleRad = bestAngle;
+            node.AngleRad = node.BoxKind == "lamp_box" ? 0.0 : bestAngle;
+
+            if (node.BoxKind == "switch_box")
+            {
+                Point2d wRecess, wFace, wNorm;
+                double wAngle;
+                if (ResolveNearestWallAlignment(db, clickPt, unitsPerM, 0.70, out wRecess, out wFace, out wAngle, out wNorm))
+                {
+                    node.X = wRecess.X;
+                    node.Y = wRecess.Y;
+                    node.AngleRad = wAngle;
+                    AlignFloatingSwitchSymbolsToWall(db, wFace, wNorm, unitsPerM);
+                }
+            }
+            else if (node.BoxKind == "lamp_box")
+            {
+                Point2d lampCen;
+                if (TryFindNearestLuminaireVisualCenter(db, clickPt, 0.30 * unitsPerM, out lampCen))
+                {
+                    node.X = lampCen.X;
+                    node.Y = lampCen.Y;
+                }
+            }
             node.VerticalDropM = ComputeVerticalDropForNodeM(bestRoute.Config, node.BoxKind);
             bestRoute.Boxes.Add(node);
 
@@ -2462,11 +2923,44 @@ namespace AIEngineer.AutoCAD
             string normKind = string.IsNullOrWhiteSpace(boxKind) ? "junction_box" : boxKind.Trim().ToLowerInvariant();
             ShopDynamicNetworkState state = GetOrLoadShopState(db);
 
-            // Only attach directly onto an existing route when click is close (<= 0.50m)
+            Point2d targetPt = clickPt;
+            double targetAngle = 0.0;
+            bool snappedToLampCenter = false;
+
+            if (normKind == "lamp_box")
+            {
+                Point2d lampCen;
+                if (TryFindNearestLuminaireVisualCenter(db, clickPt, 0.35 * unitsPerM, out lampCen))
+                {
+                    targetPt = lampCen;
+                    snappedToLampCenter = true;
+                }
+            }
+            else if (normKind == "switch_box" || normKind == "socket_box" || normKind == "ac_box")
+            {
+                Point2d wRecess, wFace, wNorm;
+                double wAngle;
+                if (ResolveNearestWallAlignment(db, clickPt, unitsPerM, 0.70, out wRecess, out wFace, out wAngle, out wNorm))
+                {
+                    if (normKind == "switch_box")
+                    {
+                        targetPt = wRecess;
+                        targetAngle = wAngle;
+                        AlignFloatingSwitchSymbolsToWall(db, wFace, wNorm, unitsPerM);
+                    }
+                    else
+                    {
+                        targetPt = new Point2d(wFace.X + wNorm.X * (0.04 * unitsPerM), wFace.Y + wNorm.Y * (0.04 * unitsPerM));
+                        targetAngle = wAngle;
+                    }
+                }
+            }
+
+            // Attach onto an existing route only if within 0.50m (or <= 0.14m when lamp center is locked so lamps never pull sideways!)
             bool nearRoute = false;
             if (state.Routes.Count > 0)
             {
-                double maxNearU = 0.50 * unitsPerM;
+                double maxNearU = (snappedToLampCenter || normKind == "switch_box" ? 0.14 : 0.50) * unitsPerM;
                 for (int ri = 0; ri < state.Routes.Count; ri++)
                 {
                     ShopRouteRecord r = state.Routes[ri];
@@ -2476,8 +2970,8 @@ namespace AIEngineer.AutoCAD
                     using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, out e90, out e45, out eO, out ec, out ea))
                     {
                         if (tempPl.NumberOfVertices < 2) continue;
-                        Point3d p3 = tempPl.GetClosestPointTo(new Point3d(clickPt.X, clickPt.Y, 0.0), false);
-                        if (p3.DistanceTo(new Point3d(clickPt.X, clickPt.Y, 0.0)) <= maxNearU)
+                        Point3d p3 = tempPl.GetClosestPointTo(new Point3d(targetPt.X, targetPt.Y, 0.0), false);
+                        if (p3.DistanceTo(new Point3d(targetPt.X, targetPt.Y, 0.0)) <= maxNearU)
                         {
                             nearRoute = true;
                             break;
@@ -2486,15 +2980,16 @@ namespace AIEngineer.AutoCAD
                 }
             }
 
-            if (nearRoute && TryInsertBoxOnExistingRoute(doc, clickPt, normKind, createdIds, erasedIds, out statusMsg))
+            if (nearRoute && TryInsertBoxOnExistingRoute(doc, targetPt, normKind, createdIds, erasedIds, out statusMsg))
                 return true;
 
             ShopBoxNodeRecord standalone = new ShopBoxNodeRecord();
             standalone.BoxId = Guid.NewGuid().ToString("N").Substring(0, 6);
             standalone.BoxKind = normKind;
             standalone.BoxLabelAr = DefaultBoxLabelAr(normKind);
-            standalone.X = clickPt.X;
-            standalone.Y = clickPt.Y;
+            standalone.X = targetPt.X;
+            standalone.Y = targetPt.Y;
+            standalone.AngleRad = targetAngle;
 
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
@@ -2505,8 +3000,8 @@ namespace AIEngineer.AutoCAD
                 ShopDeviceRecord dev = new ShopDeviceRecord();
                 dev.DeviceKind = normKind;
                 dev.LabelAr = standalone.BoxLabelAr;
-                dev.X = clickPt.X;
-                dev.Y = clickPt.Y;
+                dev.X = targetPt.X;
+                dev.Y = targetPt.Y;
                 dev.BlockHandle = boxEnt != null ? boxEnt.Handle.ToString() : "";
                 dev.Count = 1;
                 state.Devices.Add(dev);
@@ -2520,11 +3015,57 @@ namespace AIEngineer.AutoCAD
             return true;
         }
 
+        private static List<Point2d> ExtractEditableSpineFromSpanPolyline(Polyline spl, double unitsPerM)
+        {
+            List<Point2d> res = new List<Point2d>();
+            if (spl == null || spl.NumberOfVertices < 2) return res;
+            int n = spl.NumberOfVertices;
+            double maxFilletChord = 0.65 * Math.Max(1e-6, unitsPerM);
+
+            res.Add(spl.GetPoint2dAt(0));
+            for (int i = 1; i < n - 1; i++)
+            {
+                double b = spl.GetBulgeAt(i);
+                if (Math.Abs(b) > 0.04 && i - 1 >= 0 && i + 2 < n)
+                {
+                    Point2d pPrev = spl.GetPoint2dAt(i - 1);
+                    Point2d t1 = spl.GetPoint2dAt(i);
+                    Point2d t2 = spl.GetPoint2dAt(i + 1);
+                    Point2d pNext = spl.GetPoint2dAt(i + 2);
+                    if (t1.GetDistanceTo(t2) <= maxFilletChord)
+                    {
+                        double dx1 = t1.X - pPrev.X, dy1 = t1.Y - pPrev.Y;
+                        double dx2 = pNext.X - t2.X, dy2 = pNext.Y - t2.Y;
+                        double det = dx1 * dy2 - dy1 * dx2;
+                        if (Math.Abs(det) > 1e-6)
+                        {
+                            double t = ((t2.X - t1.X) * dy2 - (t2.Y - t1.Y) * dx2) / det;
+                            Point2d corner = new Point2d(t1.X + t * dx1, t1.Y + t * dy1);
+                            if (corner.GetDistanceTo(t1) <= maxFilletChord && corner.GetDistanceTo(t2) <= maxFilletChord)
+                            {
+                                res.Add(corner);
+                                i++; // skip t2
+                                continue;
+                            }
+                        }
+                    }
+                }
+                Point2d pt = spl.GetPoint2dAt(i);
+                if (res.Count == 0 || res[res.Count - 1].GetDistanceTo(pt) > 1e-3 * unitsPerM)
+                    res.Add(pt);
+            }
+            Point2d endPt = spl.GetPoint2dAt(n - 1);
+            if (res.Count == 0 || res[res.Count - 1].GetDistanceTo(endPt) > 1e-3 * unitsPerM)
+                res.Add(endPt);
+            return res;
+        }
+
         // Dynamic synchronization after MOVE / ROTATE / STRETCH / ERASE on tagged boxes, routes, or devices
         internal static int SynchronizeDynamicShopNetwork(Document doc, List<ObjectId> createdIds, List<ObjectId> erasedIds)
         {
             if (doc == null || doc.Database == null) return 0;
             Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
             ShopDynamicNetworkState state = GetOrLoadShopState(db);
             if (state.Routes.Count == 0 && state.Devices.Count == 0) return 0;
 
@@ -2587,6 +3128,38 @@ namespace AIEngineer.AutoCAD
                             routeDirty = true;
                         }
                     }
+
+                    // Sync manual AutoCAD Stretch / Add-Vertex grip edits on an unbroken conduit span back into route.Vertices
+                    if (!routeDirty && r.Spans != null && r.Spans.Count == 1 && !string.IsNullOrEmpty(r.Spans[0].SpanHandle))
+                    {
+                        ShopSpanSummary spSum = r.Spans[0];
+                        long shv;
+                        ObjectId spOid;
+                        if (spSum.RenderedVertCount >= 2 &&
+                            long.TryParse(spSum.SpanHandle, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out shv) &&
+                            db.TryGetObjectId(new Handle(shv), out spOid) &&
+                            !spOid.IsNull && !spOid.IsErased)
+                        {
+                            Polyline spl = tr.GetObject(spOid, OpenMode.ForRead, false) as Polyline;
+                            if (spl != null && !spl.IsErased && spl.NumberOfVertices >= 2)
+                            {
+                                string curStart = spl.StartPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + spl.StartPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
+                                string curEnd = spl.EndPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + spl.EndPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
+                                if (spl.NumberOfVertices != spSum.RenderedVertCount ||
+                                    (!string.IsNullOrEmpty(spSum.RenderedStartPt) && curStart != spSum.RenderedStartPt) ||
+                                    (!string.IsNullOrEmpty(spSum.RenderedEndPt) && curEnd != spSum.RenderedEndPt))
+                                {
+                                    List<Point2d> edited = ExtractEditableSpineFromSpanPolyline(spl, unitsPerM);
+                                    if (edited.Count >= 2)
+                                    {
+                                        r.Vertices = edited;
+                                        routeDirty = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (routeDirty)
                     {
                         dirtyRoutes.Add(r);
@@ -3178,7 +3751,9 @@ namespace AIEngineer.AutoCAD
                     : "wires";
                 target.Config.CableType = conductorUpdates.CableType;
                 target.Config.CableCores = conductorUpdates.CableCores;
+                target.Config.CablePhaseSpec = conductorUpdates.CablePhaseSpec;
                 target.Config.CableSizeMm2 = conductorUpdates.CableSizeMm2;
+                target.Config.CableEarthSizeMm2 = conductorUpdates.CableEarthSizeMm2;
                 target.Config.Wires.Clear();
                 if (conductorUpdates.Wires != null)
                 {
@@ -3196,6 +3771,168 @@ namespace AIEngineer.AutoCAD
                 target.Config.CircuitName,
                 target.Config.FormatCarrierSummary(),
                 target.ConduitFillNote);
+            return true;
+        }
+
+        internal static bool TryFindClosestRouteAndSegment(
+            Database db,
+            Point2d clickPt,
+            double maxDistM,
+            out ShopRouteRecord bestRoute,
+            out int insertAtVertexIdx,
+            out Point2d projectedPt)
+        {
+            bestRoute = null;
+            insertAtVertexIdx = 1;
+            projectedPt = clickPt;
+            if (db == null) return false;
+
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            double bestDist = Math.Max(0.20, maxDistM) * unitsPerM;
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+            for (int ri = 0; ri < state.Routes.Count; ri++)
+            {
+                ShopRouteRecord r = state.Routes[ri];
+                if (r.Vertices == null || r.Vertices.Count < 2) continue;
+                for (int si = 0; si < r.Vertices.Count - 1; si++)
+                {
+                    Point2d a = r.Vertices[si];
+                    Point2d b = r.Vertices[si + 1];
+                    double dx = b.X - a.X, dy = b.Y - a.Y;
+                    double l2 = dx * dx + dy * dy;
+                    if (l2 < 1e-8) continue;
+                    double t = Math.Max(0.0, Math.Min(1.0, ((clickPt.X - a.X) * dx + (clickPt.Y - a.Y) * dy) / l2));
+                    Point2d p = new Point2d(a.X + t * dx, a.Y + t * dy);
+                    double d = p.GetDistanceTo(clickPt);
+                    if (d < bestDist)
+                    {
+                        bestDist = d;
+                        bestRoute = r;
+                        insertAtVertexIdx = si + 1;
+                        projectedPt = p;
+                    }
+                }
+            }
+            return bestRoute != null;
+        }
+
+        internal static bool TryApplyInsertedVertexToRoute(
+            Document doc,
+            ShopRouteRecord route,
+            int insertAtIdx,
+            Point2d newPt,
+            List<ObjectId> createdIds,
+            List<ObjectId> erasedIds)
+        {
+            if (doc == null || route == null || route.Vertices == null || route.Vertices.Count < 2) return false;
+            int idx = Math.Max(1, Math.Min(route.Vertices.Count - 1, insertAtIdx));
+            route.Vertices.Insert(idx, newPt);
+            MaterializeShopRouteInDwg(doc, route, true, true, createdIds, erasedIds);
+            PushUndoEntry(doc, new CadUndoEntry
+            {
+                ToolName = "electrical_shop_drawing",
+                Summary = "Insert Vertex & Reshape Route " + route.Config.PanelName + "/" + route.Config.CircuitName,
+                CreatedIds = createdIds,
+                ErasedIds = erasedIds
+            });
+            return true;
+        }
+
+        internal static bool TryRemoveNearestCornerVertex(
+            Document doc,
+            Point2d clickPt,
+            out string statusMsg)
+        {
+            statusMsg = "";
+            if (doc == null || doc.Database == null) return false;
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+
+            ShopRouteRecord bestRoute = null;
+            int bestVertIdx = -1;
+            double bestDist = 1.0 * unitsPerM;
+
+            for (int ri = 0; ri < state.Routes.Count; ri++)
+            {
+                ShopRouteRecord r = state.Routes[ri];
+                if (r.Vertices == null || r.Vertices.Count <= 2) continue;
+                for (int vi = 1; vi < r.Vertices.Count - 1; vi++)
+                {
+                    double d = r.Vertices[vi].GetDistanceTo(clickPt);
+                    if (d < bestDist)
+                    {
+                        bestDist = d;
+                        bestRoute = r;
+                        bestVertIdx = vi;
+                    }
+                }
+            }
+
+            if (bestRoute == null || bestVertIdx < 1)
+            {
+                statusMsg = "لم يتم العثور على نقطة كسر وسطية قريبة للحذف (المسار يجب أن يضم أكثر من نقطتين).";
+                return false;
+            }
+
+            bestRoute.Vertices.RemoveAt(bestVertIdx);
+            List<ObjectId> c = new List<ObjectId>();
+            List<ObjectId> er = new List<ObjectId>();
+            MaterializeShopRouteInDwg(doc, bestRoute, true, true, c, er);
+            statusMsg = "تم حذف نقطة الكسر وإعادة تنسيق مسار " + bestRoute.Config.PanelName + "/" + bestRoute.Config.CircuitName + " وتحديث الحصر.";
+            return true;
+        }
+
+        internal static bool TryTapBranchFromExistingRoute(
+            Document doc,
+            Point2d clickPt,
+            out ShopRouteRecord parentRoute,
+            out Point2d branchStartPt,
+            out string statusMsg)
+        {
+            parentRoute = null;
+            branchStartPt = clickPt;
+            statusMsg = "";
+            if (doc == null || doc.Database == null) return false;
+            Database db = doc.Database;
+            int segIdx;
+            if (!TryFindClosestRouteAndSegment(db, clickPt, 1.5, out parentRoute, out segIdx, out branchStartPt))
+            {
+                statusMsg = "اضغط على مسار ماسورة موجود لبدء التفريع منه.";
+                return false;
+            }
+
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            bool hasNearBox = false;
+            for (int bi = 0; bi < parentRoute.Boxes.Count; bi++)
+            {
+                ShopBoxNodeRecord bx = parentRoute.Boxes[bi];
+                if (Math.Sqrt((bx.X - branchStartPt.X) * (bx.X - branchStartPt.X) + (bx.Y - branchStartPt.Y) * (bx.Y - branchStartPt.Y)) <= 0.18 * unitsPerM)
+                {
+                    branchStartPt = new Point2d(bx.X, bx.Y);
+                    hasNearBox = true;
+                    break;
+                }
+            }
+
+            if (!hasNearBox)
+            {
+                List<ObjectId> c = new List<ObjectId>();
+                List<ObjectId> er = new List<ObjectId>();
+                string dummyMsg;
+                TryInsertBoxOnExistingRoute(doc, branchStartPt, "junction_box", c, er, out dummyMsg);
+                for (int bi = 0; bi < parentRoute.Boxes.Count; bi++)
+                {
+                    ShopBoxNodeRecord bx = parentRoute.Boxes[bi];
+                    if (Math.Sqrt((bx.X - branchStartPt.X) * (bx.X - branchStartPt.X) + (bx.Y - branchStartPt.Y) * (bx.Y - branchStartPt.Y)) <= 0.25 * unitsPerM)
+                    {
+                        branchStartPt = new Point2d(bx.X, bx.Y);
+                        break;
+                    }
+                }
+            }
+
+            statusMsg = "تم تجهيز نقطة تفريع (Tee Junction Box) على " + parentRoute.Config.PanelName + "/" + parentRoute.Config.CircuitName;
             return true;
         }
 

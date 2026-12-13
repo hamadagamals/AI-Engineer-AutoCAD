@@ -172,7 +172,7 @@ namespace AIEngineer.AutoCAD
         [CommandMethod("AIENGSHOP", CommandFlags.Session)]
         public void RunShopDrawingCommand()
         {
-            RunInteractiveShopSession();
+            RunInteractiveShopSession(null, null);
         }
 
         [CommandMethod("AIENGSHOPBAR", CommandFlags.Session)]
@@ -188,7 +188,13 @@ namespace AIEngineer.AutoCAD
         [CommandMethod("ESHOP", CommandFlags.Session)]
         public void RunShopDrawingAlias()
         {
-            RunInteractiveShopSession();
+            RunInteractiveShopSession(null, null);
+        }
+
+        [CommandMethod("AIENGSHOPEDIT", CommandFlags.Session)]
+        public void EditOrBranchRouteCommand()
+        {
+            RunEditOrBranchRouteSession();
         }
 
         [CommandMethod("AIENGSHOPBOX", CommandFlags.Session)]
@@ -225,6 +231,7 @@ namespace AIEngineer.AutoCAD
             EnsureShopContextMenu();
             Editor ed = doc.Editor;
             double unitsPerM = CadToolExecutor.GetShopUnitsPerMeters(doc.Database);
+            List<ShopSnapCandidate> snapCache = BuildShopSnapCache(doc.Database, unitsPerM);
 
             string boxKind = string.IsNullOrWhiteSpace(initialBoxKind) ? "junction_box" : initialBoxKind.Trim().ToLowerInvariant();
             PromptPointOptions ppo = new PromptPointOptions("\n[شوب دروينج] اضغط على المسار أو الجهاز لوضع " +
@@ -250,7 +257,7 @@ namespace AIEngineer.AutoCAD
                 {
                     Point2d snapped;
                     string dummyKind;
-                    SnapAndDetectDeviceNearPoint(doc.Database, new Point2d(ppr.Value.X, ppr.Value.Y), unitsPerM, out snapped, out dummyKind);
+                    MatchFromSnapCache(snapCache, new Point2d(ppr.Value.X, ppr.Value.Y), unitsPerM, out snapped, out dummyKind);
                     using (doc.LockDocument())
                     {
                         List<ObjectId> c = new List<ObjectId>();
@@ -259,6 +266,7 @@ namespace AIEngineer.AutoCAD
                         CadToolExecutor.TryInsertOrPlaceStandaloneShopBox(doc, snapped, boxKind, c, er, out msg);
                         ed.WriteMessage("\n[AI-Engineer] " + msg + "\n");
                     }
+                    snapCache = BuildShopSnapCache(doc.Database, unitsPerM);
                 }
             }
         }
@@ -312,13 +320,27 @@ namespace AIEngineer.AutoCAD
             EnsureDynamicBoxReactor(doc);
             Editor ed = doc.Editor;
 
-            CadToolExecutor.ShopRouteConfig wireCfg = CadToolExecutor.ShopRouteConfig.CreateDefault();
-            wireCfg.WorkMode = "wires";
-            wireCfg.ConductorMode = "wires";
+            CadToolExecutor.ShopRouteConfig wireCfg = s_sharedShopCfg.Clone();
+            wireCfg.WorkMode = wireCfg.ConductorMode == "cable" ? "cable" : "wires";
+            if (string.Equals(wireCfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase))
+                wireCfg.ConductorMode = "wires";
             Dictionary<string, List<string>> panels = CadToolExecutor.DiscoverPanelsAndCircuitsFromDrawing(doc.Database);
 
+            // Configure wire/cable composition ONCE upfront before clicking routes (prevents modal popup stalling inside pick loop!)
+            PromptCustomWiresDialog(wireCfg);
+            s_sharedShopCfg.ConductorMode = wireCfg.ConductorMode;
+            s_sharedShopCfg.WorkMode = wireCfg.WorkMode;
+            s_sharedShopCfg.CableType = wireCfg.CableType;
+            s_sharedShopCfg.CableCores = wireCfg.CableCores;
+            s_sharedShopCfg.CablePhaseSpec = wireCfg.CablePhaseSpec;
+            s_sharedShopCfg.CableSizeMm2 = wireCfg.CableSizeMm2;
+            s_sharedShopCfg.CableEarthSizeMm2 = wireCfg.CableEarthSizeMm2;
+            s_sharedShopCfg.Wires.Clear();
+            for (int i = 0; i < wireCfg.Wires.Count; i++) s_sharedShopCfg.Wires.Add(wireCfg.Wires[i].Clone());
+            if (s_shopQuickBar != null && !s_shopQuickBar.IsDisposed) s_shopQuickBar.RefreshLabels();
+
             PromptPointOptions ppo = new PromptPointOptions(
-                "\n[شوب دروينج - مرحلة الأسلاك] اضغط على أي مسار ماسورة مرسوم لإدخال الأسلاك فيه [Conductor/Panel/Finish]: ");
+                "\n[شوب دروينج - " + wireCfg.FormatConductorSummary() + "] اضغط مباشرة على أي مسار ماسورة للتطبيق الفوري [Conductor/Panel/Finish]: ");
             ppo.Keywords.Add("Conductor");
             ppo.Keywords.Add("Panel");
             ppo.Keywords.Add("Finish");
@@ -333,12 +355,12 @@ namespace AIEngineer.AutoCAD
                     string kw = (ppr.StringResult ?? "").Trim().ToLowerInvariant();
                     if (kw == "finish") break;
                     if (kw == "panel") ShowPanelMenuAt(Cursor.Position, wireCfg, panels);
-                    else ShowConductorMenuAt(Cursor.Position, wireCfg);
+                    else PromptCustomWiresDialog(wireCfg);
+                    ppo.Message = "\n[شوب دروينج - " + wireCfg.FormatConductorSummary() + "] اضغط على مسار للتطبيق الفوري [Conductor/Panel/Finish]: ";
                     continue;
                 }
                 if (ppr.Status == PromptStatus.OK)
                 {
-                    ShowConductorMenuAt(Cursor.Position, wireCfg);
                     using (doc.LockDocument())
                     {
                         s_syncInProgress = true;
@@ -348,7 +370,7 @@ namespace AIEngineer.AutoCAD
                             List<ObjectId> erased = new List<ObjectId>();
                             CadToolExecutor.ShopRouteRecord updated;
                             string msg;
-                            bool ok = CadToolExecutor.TryAssignConductorsToExistingRoute(
+                            CadToolExecutor.TryAssignConductorsToExistingRoute(
                                 doc, null, new Point2d(ppr.Value.X, ppr.Value.Y), wireCfg, created, erased, out updated, out msg);
                             ed.WriteMessage("\n[AI-Engineer Shop] " + msg + "\n");
                         }
@@ -633,6 +655,8 @@ namespace AIEngineer.AutoCAD
                 miBar.Click += delegate { SendShopCmd("_AIENGSHOPBAR "); };
                 AcadMenuItem miRoute = new AcadMenuItem("رسم مسار ماسورة بالماوس");
                 miRoute.Click += delegate { SendShopCmd("_AIENGSHOP "); };
+                AcadMenuItem miEdit = new AcadMenuItem("+ إضافة نقطة / تعديل أو تفريع مسار");
+                miEdit.Click += delegate { SendShopCmd("_AIENGSHOPEDIT "); };
                 AcadMenuItem miLamp = new AcadMenuItem("+ إضافة بوكس لمبة (Lamp Box)");
                 miLamp.Click += delegate { SendShopCmd("_AIENGSHOPBOX_LAMP "); };
                 AcadMenuItem miAc = new AcadMenuItem("+ إضافة بوكس تكييف (AC Box)");
@@ -650,6 +674,7 @@ namespace AIEngineer.AutoCAD
 
                 rootExt.MenuItems.Add(miBar);
                 rootExt.MenuItems.Add(miRoute);
+                rootExt.MenuItems.Add(miEdit);
                 rootExt.MenuItems.Add(new AcadMenuItem("-"));
                 rootExt.MenuItems.Add(miLamp);
                 rootExt.MenuItems.Add(miAc);
@@ -713,18 +738,17 @@ namespace AIEngineer.AutoCAD
             return s_shopQuickBar;
         }
 
-        private static void SnapAndDetectDeviceNearPoint(
-            Database db,
-            Point2d rawPt,
-            double unitsPerM,
-            out Point2d snappedPt,
-            out string detectedBoxKind)
+        private sealed class ShopSnapCandidate
         {
-            snappedPt = rawPt;
-            detectedBoxKind = null;
-            if (db == null) return;
-            double tol = 0.42 * Math.Max(1e-6, unitsPerM);
-            double bestD2 = tol * tol;
+            public Point2d Point;
+            public string Kind = ""; // lamp_box | switch_box | ac_box | socket_box | panel
+            public string Tag = "";
+        }
+
+        private static List<ShopSnapCandidate> BuildShopSnapCache(Database db, double unitsPerM)
+        {
+            List<ShopSnapCandidate> items = new List<ShopSnapCandidate>();
+            if (db == null) return items;
             try
             {
                 using (Transaction tr = db.TransactionManager.StartTransaction())
@@ -733,31 +757,120 @@ namespace AIEngineer.AutoCAD
                     BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
                     foreach (ObjectId oid in ms)
                     {
-                        BlockReference br = tr.GetObject(oid, OpenMode.ForRead, false) as BlockReference;
-                        if (br == null || br.IsErased) continue;
-                        string lyr = (br.Layer ?? "").ToUpperInvariant();
-                        string bName = (br.Name ?? "").ToUpperInvariant();
+                        Entity ent = tr.GetObject(oid, OpenMode.ForRead, false) as Entity;
+                        if (ent == null || ent.IsErased) continue;
+                        string lyr = (ent.Layer ?? "").ToUpperInvariant();
                         string kind = null;
-                        if (lyr == "E-LTG-FIXT") kind = "lamp_box";
-                        else if (lyr == "E-LTG-SW" || lyr == "E-LTG-SW-BOX") kind = "switch_box";
-                        else if (lyr == "E-PWR-SOCK") kind = bName.Contains("AC") ? "ac_box" : "socket_box";
-                        else if (lyr == "E-PANEL") kind = "panel";
-                        else continue;
+                        string tag = "";
+                        Point2d pos = Point2d.Origin;
+                        bool hasPos = false;
 
-                        double dx = br.Position.X - rawPt.X;
-                        double dy = br.Position.Y - rawPt.Y;
-                        double d2 = dx * dx + dy * dy;
-                        if (d2 < bestD2)
+                        if (ent is BlockReference)
                         {
-                            bestD2 = d2;
-                            snappedPt = new Point2d(br.Position.X, br.Position.Y);
-                            detectedBoxKind = kind;
+                            BlockReference br = (BlockReference)ent;
+                            string bName = (br.Name ?? "").ToUpperInvariant();
+                            if (lyr == "E-LTG-FIXT" || bName.Contains("LAMP") || bName.Contains("DOWNLIGHT") || bName.Contains("SPOT") || bName.Contains("LED_"))
+                            {
+                                kind = "lamp_box";
+                                tag = "⊕ سنتر لمبة";
+                                pos = new Point2d(br.Position.X, br.Position.Y);
+                                try
+                                {
+                                    Extents3d ex = br.GeometricExtents;
+                                    pos = new Point2d((ex.MinPoint.X + ex.MaxPoint.X) * 0.5, (ex.MinPoint.Y + ex.MaxPoint.Y) * 0.5);
+                                }
+                                catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.LampExt", ex); }
+                                hasPos = true;
+                            }
+                            else if (lyr == "E-LTG-SW" || lyr == "E-LTG-SW-BOX")
+                            {
+                                kind = "switch_box";
+                                tag = "⊕ مفتاح (جوه الحائط)";
+                                pos = new Point2d(br.Position.X, br.Position.Y);
+                                hasPos = true;
+                            }
+                            else if (lyr == "E-PWR-SOCK")
+                            {
+                                kind = bName.Contains("AC") ? "ac_box" : "socket_box";
+                                tag = kind == "ac_box" ? "⊕ بوكس تكييف" : "⊕ علبة فيش";
+                                pos = new Point2d(br.Position.X, br.Position.Y);
+                                hasPos = true;
+                            }
+                            else if (lyr == "E-PANEL")
+                            {
+                                kind = "panel";
+                                tag = "⊕ لوحة كهرباء";
+                                pos = new Point2d(br.Position.X, br.Position.Y);
+                                hasPos = true;
+                            }
+                        }
+                        else if (ent is Circle && lyr == "E-LTG-FIXT")
+                        {
+                            Circle c = (Circle)ent;
+                            kind = "lamp_box";
+                            tag = "⊕ سنتر لمبة";
+                            pos = new Point2d(c.Center.X, c.Center.Y);
+                            hasPos = true;
+                        }
+
+                        if (hasPos && !string.IsNullOrEmpty(kind))
+                        {
+                            if (kind == "switch_box")
+                            {
+                                Point2d wRecess, wFace, wNorm;
+                                double wAng;
+                                if (CadToolExecutor.ResolveNearestWallAlignment(db, pos, unitsPerM, 0.65, out wRecess, out wFace, out wAng, out wNorm))
+                                    pos = wRecess;
+                            }
+                            items.Add(new ShopSnapCandidate { Point = pos, Kind = kind, Tag = tag });
                         }
                     }
                     tr.Commit();
                 }
             }
-            catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.DeviceSnap", ex); }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.SnapCache", ex); }
+            return items;
+        }
+
+        private static string MatchFromSnapCache(
+            List<ShopSnapCandidate> cache,
+            Point2d rawPt,
+            double unitsPerM,
+            out Point2d snappedPt,
+            out string detectedBoxKind)
+        {
+            snappedPt = rawPt;
+            detectedBoxKind = null;
+            if (cache == null || cache.Count == 0) return "";
+            double tol = 0.24 * Math.Max(1e-6, unitsPerM);
+            double bestD2 = tol * tol;
+            string bestTag = "";
+            for (int i = 0; i < cache.Count; i++)
+            {
+                ShopSnapCandidate c = cache[i];
+                double dx = c.Point.X - rawPt.X;
+                double dy = c.Point.Y - rawPt.Y;
+                double d2 = dx * dx + dy * dy;
+                if (d2 < bestD2)
+                {
+                    bestD2 = d2;
+                    snappedPt = c.Point;
+                    detectedBoxKind = c.Kind;
+                    bestTag = c.Tag;
+                }
+            }
+            return bestTag;
+        }
+
+        private static void SnapAndDetectDeviceNearPoint(
+            Database db,
+            Point2d rawPt,
+            double unitsPerM,
+            out Point2d snappedPt,
+            out string detectedBoxKind)
+        {
+            List<ShopSnapCandidate> cache = BuildShopSnapCache(db, unitsPerM);
+            MatchFromSnapCache(cache, rawPt, unitsPerM, out snappedPt, out detectedBoxKind);
         }
 
         private static string PromptBoxChoiceAtDeviceCursor(string suggestedKind)
@@ -799,7 +912,7 @@ namespace AIEngineer.AutoCAD
             return picked;
         }
 
-        private void RunInteractiveShopSession()
+        private void RunInteractiveShopSession(List<Point2d> initialVerts, CadToolExecutor.ShopRouteConfig overrideCfg)
         {
             Document doc = AcadApp.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
@@ -809,7 +922,7 @@ namespace AIEngineer.AutoCAD
             Database db = doc.Database;
 
             double unitsPerM = CadToolExecutor.GetShopUnitsPerMeters(db);
-            CadToolExecutor.ShopRouteConfig cfg = s_sharedShopCfg;
+            CadToolExecutor.ShopRouteConfig cfg = overrideCfg != null ? overrideCfg : s_sharedShopCfg;
             Dictionary<string, List<string>> panels = CadToolExecutor.DiscoverPanelsAndCircuitsFromDrawing(db);
             if (string.IsNullOrEmpty(cfg.PanelName))
             {
@@ -821,6 +934,7 @@ namespace AIEngineer.AutoCAD
                 }
             }
 
+            List<ShopSnapCandidate> snapCache = BuildShopSnapCache(db, unitsPerM);
             object prevShortcut = null;
             try { prevShortcut = AcadApp.GetSystemVariable("SHORTCUTMENU"); } catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.GetShortcut", ex); }
             try { AcadApp.SetSystemVariable("SHORTCUTMENU", 11); } catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.SetShortcut", ex); }
@@ -829,9 +943,9 @@ namespace AIEngineer.AutoCAD
             s_isInteractiveShopActive = true;
             try
             {
-                ed.WriteMessage("\n[AI-Engineer Shop] اختر الإعدادات من الشريط العلوي ثم اضغط النقاط بالماوس (كليك على أي لمبة/تكييف/فيش يفتح اختيار العلبة تلقائياً | F أو Enter للإنهاء).\n");
+                ed.WriteMessage("\n[AI-Engineer Shop] اختر الإعدادات من الشريط العلوي ثم اضغط النقاط بالماوس (سنتر اللمبة والمفتاح بالحائط يتلقط تلقائياً | F أو Enter للإنهاء).\n");
 
-                List<Point2d> verts = new List<Point2d>();
+                List<Point2d> verts = initialVerts != null ? new List<Point2d>(initialVerts) : new List<Point2d>();
                 List<CadToolExecutor.ShopBoxNodeRecord> pendingBoxes = new List<CadToolExecutor.ShopBoxNodeRecord>();
                 string pendingBoxInsertKind = null;
                 bool sessionDone = false;
@@ -844,7 +958,7 @@ namespace AIEngineer.AutoCAD
                             CadToolExecutor.DefaultBoxLabelAr(pendingBoxInsertKind) + " على المسار...\n");
                     }
 
-                    ShopConduitDrawJig jig = new ShopConduitDrawJig(verts, cfg, unitsPerM, pendingBoxInsertKind);
+                    ShopConduitDrawJig jig = new ShopConduitDrawJig(verts, cfg, unitsPerM, pendingBoxInsertKind, snapCache);
                     PromptResult dr = ed.Drag(jig);
 
                     if (dr.Status == PromptStatus.Cancel)
@@ -882,7 +996,7 @@ namespace AIEngineer.AutoCAD
                         }
                         if (kw == "wire")
                         {
-                            ShowConductorMenuAt(Cursor.Position, cfg);
+                            PromptCustomWiresDialog(cfg);
                             if (bar != null && !bar.IsDisposed) bar.RefreshLabels();
                             continue;
                         }
@@ -919,7 +1033,7 @@ namespace AIEngineer.AutoCAD
                         Point2d rawPicked = new Point2d(jig.CurrentPoint.X, jig.CurrentPoint.Y);
                         Point2d picked;
                         string detectedKind;
-                        SnapAndDetectDeviceNearPoint(db, rawPicked, unitsPerM, out picked, out detectedKind);
+                        MatchFromSnapCache(snapCache, rawPicked, unitsPerM, out picked, out detectedKind);
 
                         if (string.IsNullOrEmpty(pendingBoxInsertKind) &&
                             !string.IsNullOrEmpty(detectedKind) &&
@@ -944,7 +1058,11 @@ namespace AIEngineer.AutoCAD
                             box.VerticalDropM = CadToolExecutor.ComputeVerticalDropForNodeM(cfg, box.BoxKind);
                             pendingBoxes.Add(box);
 
-                            if (verts.Count >= 2)
+                            if (box.BoxKind == "lamp_box")
+                            {
+                                box.AngleRad = 0.0;
+                            }
+                            else if (verts.Count >= 2)
                             {
                                 Vector2d dir = picked - verts[verts.Count - 2];
                                 box.AngleRad = Math.Atan2(dir.Y, dir.X);
@@ -966,17 +1084,16 @@ namespace AIEngineer.AutoCAD
 
                         ed.WriteMessage(string.Format(
                             CultureInfo.InvariantCulture,
-                            "\n[AI-Engineer Shop] تم تنفيذ {0}/{1}: طول أفقي {2:0.00}م | صاعد/نازل {3:0.00}م | فليكسبل {4:0.00}م | أعواد ({5:0.##}م): {6} | جلب: {7} | أكواع: {8} | شدادات: {9} | {10}\n",
+                            "\n[AI-Engineer Shop] تم تنفيذ {0}/{1} ({2}): طول أفقي {3:0.00}م | صاعد/نازل {4:0.00}م | أعواد ({5:0.##}م): {6} | جلب: {7} | أكواع: {8} | {9}\n",
                             route.Config.PanelName,
                             route.Config.CircuitName,
+                            route.Config.FormatConductorSummary(),
                             route.TotalHorizontalM,
                             route.TotalVerticalDropM,
-                            route.FlexibleConduitM,
                             route.Config.StandardStickLengthM,
                             route.TotalSticksWithOffcutReuse,
                             route.TotalCouplings,
                             route.TotalElbows,
-                            route.TotalClamps,
                             route.ConduitFillNote));
                         if (route.PullBoxRecommended && !string.IsNullOrEmpty(route.PullBoxRecommendationNote))
                             ed.WriteMessage("[AI-Engineer Shop تحذير] " + route.PullBoxRecommendationNote + "\n");
@@ -988,6 +1105,136 @@ namespace AIEngineer.AutoCAD
                 s_isInteractiveShopActive = false;
                 if (bar != null && !bar.IsDisposed) bar.RefreshLabels();
                 try { if (prevShortcut != null) AcadApp.SetSystemVariable("SHORTCUTMENU", prevShortcut); } catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.RestoreShortcut", ex); }
+            }
+        }
+
+        private void RunEditOrBranchRouteSession()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            EnsureDynamicBoxReactor(doc);
+            Editor ed = doc.Editor;
+            Database db = doc.Database;
+            double unitsPerM = CadToolExecutor.GetShopUnitsPerMeters(db);
+
+            PromptPointOptions ppo = new PromptPointOptions("\n[شوب دروينج - تعديل/نقطة/تفريع] اضغط على أي مسار ماسورة مرسوم لاختيار الإجراء: ");
+            ppo.AllowNone = true;
+            PromptPointResult ppr = ed.GetPoint(ppo);
+            if (ppr.Status != PromptStatus.OK) return;
+
+            Point2d clickPt = new Point2d(ppr.Value.X, ppr.Value.Y);
+            CadToolExecutor.ShopRouteRecord route;
+            int insertIdx;
+            Point2d projPt;
+            if (!CadToolExecutor.TryFindClosestRouteAndSegment(db, clickPt, 1.5, out route, out insertIdx, out projPt))
+            {
+                ed.WriteMessage("\n[AI-Engineer] اضغط بالقرب من مسار شوب دروينج مرسوم لتعديله أو التفريع منه.\n");
+                return;
+            }
+
+            string action = "";
+            ContextMenuStrip m = new ContextMenuStrip();
+            m.RightToLeft = RightToLeft.Yes;
+            ToolStripMenuItem mAdd = new ToolStripMenuItem("+ إضافة نقطة وتعديل المسار (Add Vertex & Drag)");
+            mAdd.Font = new WinFont(m.Font, FontStyle.Bold);
+            mAdd.Click += delegate { action = "add_vertex"; };
+            ToolStripMenuItem mBrSw = new ToolStripMenuItem("↳ سحب فرع من هنا للسويتش (3x1.5mm² L+N+E)");
+            mBrSw.Click += delegate { action = "branch_switch"; };
+            ToolStripMenuItem mBrLamp = new ToolStripMenuItem("↳ سحب فرع من هنا للمبات (3x1.5mm² L+R+E)");
+            mBrLamp.Click += delegate { action = "branch_lamp"; };
+            ToolStripMenuItem mBrCur = new ToolStripMenuItem("↳ سحب فرع من هنا بالتشكيلة الحالية (" + s_sharedShopCfg.FormatConductorSummary() + ")");
+            mBrCur.Click += delegate { action = "branch_current"; };
+            ToolStripMenuItem mEditWires = new ToolStripMenuItem("⚡ تعديل الأسلاك/الكابل لهذا المسار (" + route.Config.FormatConductorSummary() + ")");
+            mEditWires.Click += delegate { action = "edit_wires"; };
+            ToolStripMenuItem mRemV = new ToolStripMenuItem("✕ حذف أقرب نقطة كسر بالمسار");
+            mRemV.Click += delegate { action = "remove_vertex"; };
+            m.Items.AddRange(new ToolStripItem[] { mAdd, new ToolStripSeparator(), mBrSw, mBrLamp, mBrCur, new ToolStripSeparator(), mEditWires, mRemV });
+            ShowMenuSync(m, Cursor.Position);
+
+            if (string.IsNullOrEmpty(action)) return;
+
+            if (action == "add_vertex")
+            {
+                ShopVertexDragJig dragJig = new ShopVertexDragJig(route.Vertices, insertIdx, projPt, route.Config, unitsPerM);
+                PromptResult dr = ed.Drag(dragJig);
+                if (dr.Status == PromptStatus.OK)
+                {
+                    using (doc.LockDocument())
+                    {
+                        s_syncInProgress = true;
+                        try
+                        {
+                            List<ObjectId> created = new List<ObjectId>();
+                            List<ObjectId> erased = new List<ObjectId>();
+                            CadToolExecutor.TryApplyInsertedVertexToRoute(
+                                doc, route, insertIdx, new Point2d(dragJig.CurrentPoint.X, dragJig.CurrentPoint.Y), created, erased);
+                            ed.WriteMessage("\n[AI-Engineer] تمت إضافة النقطة وتحديث مسار " + route.Config.PanelName + "/" + route.Config.CircuitName + " بالكامل.\n");
+                        }
+                        finally { s_syncInProgress = false; }
+                    }
+                }
+            }
+            else if (action == "remove_vertex")
+            {
+                using (doc.LockDocument())
+                {
+                    s_syncInProgress = true;
+                    try
+                    {
+                        string msg;
+                        CadToolExecutor.TryRemoveNearestCornerVertex(doc, clickPt, out msg);
+                        ed.WriteMessage("\n[AI-Engineer] " + msg + "\n");
+                    }
+                    finally { s_syncInProgress = false; }
+                }
+            }
+            else if (action == "edit_wires")
+            {
+                CadToolExecutor.ShopRouteConfig editCfg = route.Config.Clone();
+                PromptCustomWiresDialog(editCfg);
+                using (doc.LockDocument())
+                {
+                    s_syncInProgress = true;
+                    try
+                    {
+                        List<ObjectId> created = new List<ObjectId>();
+                        List<ObjectId> erased = new List<ObjectId>();
+                        CadToolExecutor.ShopRouteRecord upd;
+                        string msg;
+                        CadToolExecutor.TryAssignConductorsToExistingRoute(doc, route.RouteId, null, editCfg, created, erased, out upd, out msg);
+                        ed.WriteMessage("\n[AI-Engineer] " + msg + "\n");
+                    }
+                    finally { s_syncInProgress = false; }
+                }
+            }
+            else if (action.StartsWith("branch_", StringComparison.Ordinal))
+            {
+                CadToolExecutor.ShopRouteRecord parentR;
+                Point2d branchStart;
+                string tapMsg;
+                using (doc.LockDocument())
+                {
+                    s_syncInProgress = true;
+                    try
+                    {
+                        if (!CadToolExecutor.TryTapBranchFromExistingRoute(doc, clickPt, out parentR, out branchStart, out tapMsg))
+                        {
+                            ed.WriteMessage("\n[AI-Engineer] " + tapMsg + "\n");
+                            return;
+                        }
+                        ed.WriteMessage("\n[AI-Engineer] " + tapMsg + "\n");
+                    }
+                    finally { s_syncInProgress = false; }
+                }
+
+                CadToolExecutor.ShopRouteConfig bCfg = s_sharedShopCfg.Clone();
+                bCfg.PanelName = parentR.Config.PanelName;
+                bCfg.CircuitName = parentR.Config.CircuitName;
+                if (action == "branch_switch")
+                    CadToolExecutor.ApplyWirePreset(bCfg, "p+n+e", 1.5);
+                else if (action == "branch_lamp")
+                    CadToolExecutor.ApplyWirePreset(bCfg, "l+r+e", 1.5);
+                RunInteractiveShopSession(new List<Point2d> { branchStart }, bCfg);
             }
         }
 
@@ -1003,25 +1250,36 @@ namespace AIEngineer.AutoCAD
             }
         }
 
-        // Live Rubber-Band Jig showing curved elbows, tray walls, 3m coupling rings & live BOQ HUD
+        // Zero-lag Rubber-Band Jig with geometry caching, pure 2D snap & live target ring
         private sealed class ShopConduitDrawJig : DrawJig
         {
             private readonly List<Point2d> _fixedVertices;
             private readonly CadToolExecutor.ShopRouteConfig _cfg;
             private readonly double _unitsPerM;
             private readonly string _pendingBoxKind;
+            private readonly List<ShopSnapCandidate> _snapCache;
             public Point3d CurrentPoint;
+
+            private Point2d _lastEvalPt = new Point2d(double.NaN, double.NaN);
+            private Point2d _cachedTarget2d;
+            private string _cachedSnapTag = "";
+            private AcadPolyline _cachedPl;
+            private readonly List<Point3d> _cachedCoupPts = new List<Point3d>();
+            private readonly List<double> _cachedCoupAngs = new List<double>();
+            private string _cachedHud = "";
 
             public ShopConduitDrawJig(
                 List<Point2d> fixedVertices,
                 CadToolExecutor.ShopRouteConfig cfg,
                 double unitsPerM,
-                string pendingBoxKind)
+                string pendingBoxKind,
+                List<ShopSnapCandidate> snapCache)
             {
                 _fixedVertices = fixedVertices;
                 _cfg = cfg;
                 _unitsPerM = Math.Max(1e-6, unitsPerM);
                 _pendingBoxKind = pendingBoxKind;
+                _snapCache = snapCache;
                 CurrentPoint = fixedVertices.Count > 0
                     ? new Point3d(fixedVertices[fixedVertices.Count - 1].X, fixedVertices[fixedVertices.Count - 1].Y, 0.0)
                     : Point3d.Origin;
@@ -1048,7 +1306,7 @@ namespace AIEngineer.AutoCAD
                 opts.Keywords.Add("Pullbox", "T", "علبة ترييح (T)");
                 opts.Keywords.Add("Undo", "U", "تراجع نقطة (U)");
                 opts.Keywords.Add("Finish", "F", "إنهاء وحصر (F)");
-                opts.UserInputControls = UserInputControls.NullResponseAccepted | UserInputControls.Accept3dCoordinates;
+                opts.UserInputControls = UserInputControls.NullResponseAccepted | UserInputControls.NoNegativeResponseAccepted;
 
                 if (_fixedVertices.Count > 0)
                 {
@@ -1060,9 +1318,11 @@ namespace AIEngineer.AutoCAD
                 PromptPointResult res = prompts.AcquirePoint(opts);
                 if (res.Status == PromptStatus.OK)
                 {
-                    if (res.Value.DistanceTo(CurrentPoint) < 1e-4)
+                    Point3d flat = new Point3d(res.Value.X, res.Value.Y, 0.0);
+                    double deadband = Math.Max(1e-4, 0.004 * _unitsPerM);
+                    if (flat.DistanceTo(CurrentPoint) < deadband)
                         return SamplerStatus.NoChange;
-                    CurrentPoint = res.Value;
+                    CurrentPoint = flat;
                     return SamplerStatus.OK;
                 }
                 if (res.Status == PromptStatus.Keyword || res.Status == PromptStatus.None)
@@ -1075,75 +1335,175 @@ namespace AIEngineer.AutoCAD
                 if (draw == null) return true;
                 try
                 {
-                List<Point2d> previewVerts = new List<Point2d>(_fixedVertices);
-                Point2d cur2d = new Point2d(CurrentPoint.X, CurrentPoint.Y);
-                if (previewVerts.Count == 0 || previewVerts[previewVerts.Count - 1].GetDistanceTo(cur2d) > 1e-4)
-                    previewVerts.Add(cur2d);
+                    Point2d cur2d = new Point2d(CurrentPoint.X, CurrentPoint.Y);
+                    bool needRebuild = double.IsNaN(_lastEvalPt.X) || _lastEvalPt.GetDistanceTo(cur2d) > 0.012 * _unitsPerM;
 
-                if (previewVerts.Count < 2)
-                {
-                    draw.SubEntityTraits.Color = 2;
-                    draw.Geometry.Circle(CurrentPoint, 0.12 * _unitsPerM, Vector3d.ZAxis);
-                    return true;
-                }
-
-                bool isTray = _cfg.CarrierKind == "tray" || _cfg.CarrierKind == "ladder" || _cfg.CarrierKind == "trunking";
-                double bendU = (isTray ? Math.Max(0.25, _cfg.TrayWidthMm / 1000.0 + 0.12) : Math.Max(0.12, _cfg.ElbowRadiusM)) * _unitsPerM;
-
-                int e90, e45, eOth;
-                List<Point2d> ec;
-                List<double> ea;
-                using (AcadPolyline pl = CadToolExecutor.BuildFilletedRoutePolyline(
-                    previewVerts, bendU, "0", isTray ? 5 : 30,
-                    out e90, out e45, out eOth, out ec, out ea))
-                {
-                    if (pl.NumberOfVertices < 2) return true;
-
-                    draw.SubEntityTraits.Color = (short)(isTray ? 5 : 30);
-                    draw.Geometry.Draw(pl);
-
-                    double totalU = 0.0;
-                    try { totalU = pl.GetDistanceAtParameter(pl.EndParam); }
-                    catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.PreviewDist", ex); totalU = 0.0; }
-
-                    double lenM = totalU / _unitsPerM;
-                    double stickM = Math.Max(0.5, _cfg.StandardStickLengthM);
-                    int whole = (int)Math.Floor((lenM + 1e-4) / stickM);
-                    double rem = Math.Max(0.0, lenM - whole * stickM);
-                    int couplings = Math.Max(0, whole + (rem > 0.015 ? 1 : 0) - 1);
-
-                    // Draw live Coupling rings at every 3m step
-                    draw.SubEntityTraits.Color = 1;
-                    double tickH = 0.08 * _unitsPerM;
-                    for (int k = 1; k <= couplings; k++)
+                    if (needRebuild)
                     {
-                        double d = k * stickM * _unitsPerM;
-                        if (d > 1e-4 && d < totalU - 1e-4)
+                        _lastEvalPt = cur2d;
+                        Point2d snapPt;
+                        string detKind;
+                        _cachedSnapTag = MatchFromSnapCache(_snapCache, cur2d, _unitsPerM, out snapPt, out detKind);
+                        _cachedTarget2d = snapPt;
+
+                        if (_cachedPl != null) { _cachedPl.Dispose(); _cachedPl = null; }
+                        _cachedCoupPts.Clear();
+                        _cachedCoupAngs.Clear();
+                        _cachedHud = _cachedSnapTag;
+
+                        List<Point2d> previewVerts = new List<Point2d>(_fixedVertices);
+                        if (previewVerts.Count == 0 || previewVerts[previewVerts.Count - 1].GetDistanceTo(snapPt) > 1e-4)
+                            previewVerts.Add(snapPt);
+
+                        if (previewVerts.Count >= 2)
                         {
-                            try
+                            bool isTray = _cfg.CarrierKind == "tray" || _cfg.CarrierKind == "ladder" || _cfg.CarrierKind == "trunking";
+                            double bendU = (isTray ? Math.Max(0.25, _cfg.TrayWidthMm / 1000.0 + 0.12) : Math.Max(0.12, _cfg.ElbowRadiusM)) * _unitsPerM;
+                            int e90, e45, eOth;
+                            List<Point2d> ec;
+                            List<double> ea;
+                            _cachedPl = CadToolExecutor.BuildFilletedRoutePolyline(
+                                previewVerts, bendU, "0", isTray ? 5 : 30,
+                                out e90, out e45, out eOth, out ec, out ea);
+
+                            if (_cachedPl.NumberOfVertices >= 2)
                             {
-                                Point3d pt = pl.GetPointAtDist(d);
-                                Vector3d dv = pl.GetFirstDerivative(pt);
-                                double ang = Math.Atan2(dv.Y, dv.X);
-                                Vector3d nrm = new Vector3d(-Math.Sin(ang) * tickH, Math.Cos(ang) * tickH, 0.0);
-                                draw.Geometry.WorldLine(pt - nrm, pt + nrm);
-                                draw.Geometry.Circle(pt, tickH * 0.55, Vector3d.ZAxis);
+                                double totalU = 0.0;
+                                try { totalU = _cachedPl.GetDistanceAtParameter(_cachedPl.EndParam); }
+                                catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.PreviewDist", ex); totalU = 0.0; }
+
+                                double lenM = totalU / _unitsPerM;
+                                double stickM = Math.Max(0.5, _cfg.StandardStickLengthM);
+                                int whole = (int)Math.Floor((lenM + 1e-4) / stickM);
+                                double rem = Math.Max(0.0, lenM - whole * stickM);
+                                int couplings = Math.Max(0, whole + (rem > 0.015 ? 1 : 0) - 1);
+
+                                for (int k = 1; k <= couplings; k++)
+                                {
+                                    double d = k * stickM * _unitsPerM;
+                                    if (d > 1e-4 && d < totalU - 1e-4)
+                                    {
+                                        try
+                                        {
+                                            Point3d pt = _cachedPl.GetPointAtDist(d);
+                                            Vector3d dv = _cachedPl.GetFirstDerivative(pt);
+                                            _cachedCoupPts.Add(pt);
+                                            _cachedCoupAngs.Add(Math.Atan2(dv.Y, dv.X));
+                                        }
+                                        catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.CoupCache", ex); }
+                                    }
+                                }
+
+                                string snapBadge = string.IsNullOrEmpty(_cachedSnapTag) ? "" : (_cachedSnapTag + " | ");
+                                _cachedHud = string.Format(
+                                    CultureInfo.InvariantCulture,
+                                    "{0}L={1:0.00}m | Sticks({2:0.##}m): {3}+{4:0.00}m | C:{5} | E:{6}",
+                                    snapBadge, lenM, stickM, whole, rem, couplings, e90 + e45 + eOth);
                             }
-                            catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.ObjModified", ex); }
                         }
                     }
 
-                    // Live HUD text near cursor showing exact meters + sticks + couplings + elbows
-                    draw.SubEntityTraits.Color = 2;
-                    string hud = string.Format(
-                        CultureInfo.InvariantCulture,
-                        "L={0:0.00}m | Sticks({1:0.##}m): {2}+{3:0.00}m | Couplings:{4} | Elbows:{5}",
-                        lenM, stickM, whole, rem, couplings, e90 + e45 + eOth);
-                    Point3d txtPos = new Point3d(CurrentPoint.X + 0.18 * _unitsPerM, CurrentPoint.Y + 0.18 * _unitsPerM, 0.0);
-                    draw.Geometry.Text(txtPos, Vector3d.ZAxis, Vector3d.XAxis, 0.14 * _unitsPerM, 1.0, 0.0, hud);
-                }
+                    // Visual cursor snap target ring
+                    if (!string.IsNullOrEmpty(_cachedSnapTag))
+                    {
+                        Point3d sp3 = new Point3d(_cachedTarget2d.X, _cachedTarget2d.Y, 0.0);
+                        draw.SubEntityTraits.Color = 4; // Cyan snap ring
+                        draw.Geometry.Circle(sp3, 0.14 * _unitsPerM, Vector3d.ZAxis);
+                        double ch = 0.09 * _unitsPerM;
+                        draw.Geometry.WorldLine(new Point3d(sp3.X - ch, sp3.Y, 0.0), new Point3d(sp3.X + ch, sp3.Y, 0.0));
+                        draw.Geometry.WorldLine(new Point3d(sp3.X, sp3.Y - ch, 0.0), new Point3d(sp3.X, sp3.Y + ch, 0.0));
+                    }
+
+                    if (_cachedPl != null && _cachedPl.NumberOfVertices >= 2)
+                    {
+                        bool isTray = _cfg.CarrierKind == "tray" || _cfg.CarrierKind == "ladder" || _cfg.CarrierKind == "trunking";
+                        draw.SubEntityTraits.Color = (short)(isTray ? 5 : 30);
+                        draw.Geometry.Draw(_cachedPl);
+
+                        draw.SubEntityTraits.Color = 1;
+                        double tickH = 0.08 * _unitsPerM;
+                        for (int k = 0; k < _cachedCoupPts.Count; k++)
+                        {
+                            Point3d pt = _cachedCoupPts[k];
+                            double ang = _cachedCoupAngs[k];
+                            Vector3d nrm = new Vector3d(-Math.Sin(ang) * tickH, Math.Cos(ang) * tickH, 0.0);
+                            draw.Geometry.WorldLine(pt - nrm, pt + nrm);
+                            draw.Geometry.Circle(pt, tickH * 0.55, Vector3d.ZAxis);
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(_cachedHud))
+                    {
+                        draw.SubEntityTraits.Color = 2;
+                        Point3d txtPos = new Point3d(CurrentPoint.X + 0.18 * _unitsPerM, CurrentPoint.Y + 0.18 * _unitsPerM, 0.0);
+                        draw.Geometry.Text(txtPos, Vector3d.ZAxis, Vector3d.XAxis, 0.14 * _unitsPerM, 1.0, 0.0, _cachedHud);
+                    }
                 }
                 catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.WorldDraw", ex); }
+                return true;
+            }
+        }
+
+        // Live Jig for dragging an inserted vertex on an existing route
+        private sealed class ShopVertexDragJig : DrawJig
+        {
+            private readonly List<Point2d> _baseVerts;
+            private readonly int _insertIdx;
+            private readonly CadToolExecutor.ShopRouteConfig _cfg;
+            private readonly double _unitsPerM;
+            public Point3d CurrentPoint;
+
+            public ShopVertexDragJig(
+                List<Point2d> baseVerts,
+                int insertIdx,
+                Point2d startPt,
+                CadToolExecutor.ShopRouteConfig cfg,
+                double unitsPerM)
+            {
+                _baseVerts = baseVerts ?? new List<Point2d>();
+                _insertIdx = Math.Max(1, Math.Min(Math.Max(1, _baseVerts.Count - 1), insertIdx));
+                _cfg = cfg;
+                _unitsPerM = Math.Max(1e-6, unitsPerM);
+                CurrentPoint = new Point3d(startPt.X, startPt.Y, 0.0);
+            }
+
+            protected override SamplerStatus Sampler(JigPrompts prompts)
+            {
+                JigPromptPointOptions opts = new JigPromptPointOptions("\n[شوب دروينج] اسحب النقطة الجديدة لمكانها ثم اضغط بالماوس: ");
+                opts.UserInputControls = UserInputControls.NullResponseAccepted | UserInputControls.NoNegativeResponseAccepted;
+                PromptPointResult res = prompts.AcquirePoint(opts);
+                if (res.Status == PromptStatus.OK)
+                {
+                    Point3d flat = new Point3d(res.Value.X, res.Value.Y, 0.0);
+                    if (flat.DistanceTo(CurrentPoint) < Math.Max(1e-4, 0.004 * _unitsPerM))
+                        return SamplerStatus.NoChange;
+                    CurrentPoint = flat;
+                    return SamplerStatus.OK;
+                }
+                if (res.Status == PromptStatus.None) return SamplerStatus.OK;
+                return SamplerStatus.Cancel;
+            }
+
+            protected override bool WorldDraw(WorldDraw draw)
+            {
+                if (draw == null || _baseVerts.Count < 2) return true;
+                try
+                {
+                    List<Point2d> preview = new List<Point2d>(_baseVerts);
+                    preview.Insert(_insertIdx, new Point2d(CurrentPoint.X, CurrentPoint.Y));
+                    double bendU = Math.Max(0.12, _cfg.ElbowRadiusM) * _unitsPerM;
+                    int e90, e45, eOth;
+                    List<Point2d> ec;
+                    List<double> ea;
+                    using (AcadPolyline pl = CadToolExecutor.BuildFilletedRoutePolyline(
+                        preview, bendU, "0", 4, out e90, out e45, out eOth, out ec, out ea))
+                    {
+                        draw.SubEntityTraits.Color = 4;
+                        draw.Geometry.Draw(pl);
+                        draw.Geometry.Circle(CurrentPoint, 0.12 * _unitsPerM, Vector3d.ZAxis);
+                    }
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.VertexDrag", ex); }
                 return true;
             }
         }
@@ -1163,6 +1523,7 @@ namespace AIEngineer.AutoCAD
             private readonly Button _btnColor;
             private readonly Button _btnCrossing;
             private readonly Button _btnDrawRoute;
+            private readonly Button _btnEditRoute;
             private readonly Button _btnBoxLamp;
             private readonly Button _btnBoxAc;
             private readonly Button _btnBoxSock;
@@ -1191,7 +1552,7 @@ namespace AIEngineer.AutoCAD
                 ForeColor = Color.White;
                 AutoSize = true;
                 AutoSizeMode = AutoSizeMode.GrowAndShrink;
-                MaximumSize = new Size(1180, 145);
+                MaximumSize = new Size(1340, 145);
                 Padding = new Padding(4);
 
                 FlowLayoutPanel outer = new FlowLayoutPanel();
@@ -1215,11 +1576,11 @@ namespace AIEngineer.AutoCAD
                 _btnCrossing = MakeTabBtn("تقاطع: الأكبر يتقطع ▾", Color.FromArgb(62, 78, 102));
 
                 _btnModeConduit.Click += delegate { _cfg.WorkMode = "conduit"; RefreshLabels(); };
-                _btnModeWires.Click += delegate { _cfg.WorkMode = "wires"; _cfg.ConductorMode = "individual_wires"; RefreshLabels(); };
+                _btnModeWires.Click += delegate { _cfg.WorkMode = "wires"; if (string.Equals(_cfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase)) _cfg.ConductorMode = "wires"; RefreshLabels(); };
                 _btnModeCable.Click += delegate { _cfg.WorkMode = "cable"; _cfg.ConductorMode = "cable"; RefreshLabels(); };
                 _btnPanel.Click += delegate { ShowPanelMenuAt(Cursor.Position, _cfg, _panels); RefreshLabels(); };
                 _btnCarrier.Click += delegate { _cfg.WorkMode = "conduit"; ShowCarrierMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
-                _btnConductor.Click += delegate { _cfg.WorkMode = _cfg.ConductorMode == "cable" ? "cable" : "wires"; ShowConductorMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
+                _btnConductor.Click += delegate { _cfg.WorkMode = _cfg.ConductorMode == "cable" ? "cable" : "wires"; PromptCustomWiresDialog(_cfg); RefreshLabels(); };
                 _btnColor.Click += delegate { ShowColorMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
                 _btnCrossing.Click += delegate { ShowCrossingMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
 
@@ -1239,6 +1600,7 @@ namespace AIEngineer.AutoCAD
                 row2.FlowDirection = WinFlowDirection.RightToLeft;
 
                 _btnDrawRoute = MakeTabBtn("▶ رسم مسار (ماوس)", Color.FromArgb(38, 132, 74));
+                _btnEditRoute = MakeTabBtn("+ نقطة/تفريع", Color.FromArgb(24, 128, 132));
                 _btnBoxLamp = MakeTabBtn("+ بوكس لمبة", Color.FromArgb(136, 98, 36));
                 _btnBoxAc = MakeTabBtn("+ بوكس تكييف", Color.FromArgb(156, 68, 58));
                 _btnBoxSock = MakeTabBtn("+ علبة فيش", Color.FromArgb(42, 118, 146));
@@ -1253,6 +1615,11 @@ namespace AIEngineer.AutoCAD
                 {
                     if (!s_isInteractiveShopActive)
                         SendShopCmd("_AIENGSHOP ");
+                };
+                _btnEditRoute.Click += delegate
+                {
+                    if (!s_isInteractiveShopActive)
+                        SendShopCmd("_AIENGSHOPEDIT ");
                 };
                 _btnBoxLamp.Click += delegate { TriggerBoxFromBar("lamp_box", "_AIENGSHOPBOX_LAMP "); };
                 _btnBoxAc.Click += delegate { TriggerBoxFromBar("ac_box", "_AIENGSHOPBOX_AC "); };
@@ -1273,6 +1640,7 @@ namespace AIEngineer.AutoCAD
                 row2.Controls.Add(_btnBoxSock);
                 row2.Controls.Add(_btnBoxAc);
                 row2.Controls.Add(_btnBoxLamp);
+                row2.Controls.Add(_btnEditRoute);
                 row2.Controls.Add(_btnDrawRoute);
 
                 outer.Controls.Add(row1);
@@ -1786,16 +2154,21 @@ namespace AIEngineer.AutoCAD
         {
             ToolStripMenuItem root = new ToolStripMenuItem("3. الأسلاك أو الكابل (" + cfg.FormatConductorSummary() + ")");
 
-            ToolStripMenuItem wPresets = new ToolStripMenuItem("تشكيلات أسلاك إنارة ومخارج سريعة");
+            ToolStripMenuItem wPresets = new ToolStripMenuItem("تشكيلات أسلاك قياسية سريعة (L / N / R / PE / 2L / 3L)");
             string[,] presets = new string[,]
             {
-                { "P+N+E", "إنارة/بريزة قياسي: باور (L) + نيوترال (N) + إيرث (PE)" },
-                { "P+R+E", "نازل مفتاح: باور (L) + راجع (R) + إيرث (PE)" },
-                { "P+R+N+E", "مسار إنارة كامل: باور (L) + راجع (R) + نيوترال (N) + إيرث (PE)" },
-                { "R+N+E", "تغذية لمبات من المفتاح: راجع (R) + نيوترال (N) + إيرث (PE)" },
-                { "P+2R+N+E", "مفتاحين إنارة (2-Gang): باور + 2 راجع + نيوترال + إيرث" }
+                { "P+N+E", "تغذية لوحة/مفتاح/بريزة: لاين (L) + نيوترال (N) + إيرث (E)" },
+                { "P+R+E", "مسار للمبة/مفتاح: كهرباء (L) + راجع (R) + إيرث (E)" },
+                { "R+N+E", "تغذية لمبات من المفتاح: راجع (R) + نيوترال (N) + إيرث (E)" },
+                { "P+R+N+E", "مسار إنارة كامل: لاين (L) + راجع (R) + نيوترال (N) + إيرث (E)" },
+                { "P+2R+N+E", "مفتاحين (2-Gang): لاين (L) + 2 راجع (2R) + نيوترال (N) + إيرث (E)" },
+                { "2L+N", "2 فاز + نيوترال (2L+N)" },
+                { "2L+N+E", "2 فاز + نيوترال + إيرث (2L+N+E)" },
+                { "3L", "3 فاز فقط (3L)" },
+                { "3L+N", "3 فاز + نيوترال (3L+N)" },
+                { "3L+N+E", "3 فاز + نيوترال + إيرث (3L+N+E)" }
             };
-            double[] wSizes = new double[] { 1.5, 2.5, 4.0, 6.0, 10.0 };
+            double[] wSizes = new double[] { 1.5, 2.5, 4.0, 6.0, 10.0, 16.0 };
             for (int pi = 0; pi < presets.GetLength(0); pi++)
             {
                 string key = presets[pi, 0];
@@ -1804,7 +2177,7 @@ namespace AIEngineer.AutoCAD
                 for (int si = 0; si < wSizes.Length; si++)
                 {
                     double sz = wSizes[si];
-                    ToolStripMenuItem sm = new ToolStripMenuItem("مقاس " + sz.ToString("0.##", CultureInfo.InvariantCulture) + " mm2");
+                    ToolStripMenuItem sm = new ToolStripMenuItem("مقاس " + sz.ToString("0.##", CultureInfo.InvariantCulture) + " mm²");
                     sm.Click += delegate { CadToolExecutor.ApplyWirePreset(cfg, key, sz); };
                     pm.DropDownItems.Add(sm);
                 }
@@ -1812,39 +2185,45 @@ namespace AIEngineer.AutoCAD
             }
             root.DropDownItems.Add(wPresets);
 
-            ToolStripMenuItem wCustom = new ToolStripMenuItem("تشكيلة أسلاك مخصصة (اختيار P / N / R / E يدوياً)...");
+            ToolStripMenuItem wCustom = new ToolStripMenuItem("نافذة توصيف السلك والكابل (L / R / N / PE / 2L / 3L)...");
             wCustom.Click += delegate { PromptCustomWiresDialog(cfg); };
             root.DropDownItems.Add(wCustom);
 
             root.DropDownItems.Add(new ToolStripSeparator());
 
             string[] cabTypes = new string[] { "Cu/XLPE/PVC", "Cu/XLPE/SWA/PVC", "Cu/PVC", "LSZH Fire-Rated" };
-            string[] cores = new string[] { "2C", "3C", "4C", "3.5C", "4C+E", "5C" };
+            string[] phaseSpecs = new string[] { "L+N+E", "2L+N", "2L+N+E", "3L", "3L+N", "3L+N+E" };
             double[] cabSizes = new double[] { 1.5, 2.5, 4, 6, 10, 16, 25, 35, 50, 70, 95, 120, 150, 185, 240 };
 
-            ToolStripMenuItem cableRoot = new ToolStripMenuItem("كابل متعدد الأطراف (Cable)");
+            ToolStripMenuItem cableRoot = new ToolStripMenuItem("كابل متعدد الأطراف (Multi-Core Cable)");
             for (int ct = 0; ct < cabTypes.Length; ct++)
             {
                 string cType = cabTypes[ct];
                 ToolStripMenuItem ctMenu = new ToolStripMenuItem(cType);
-                for (int cr = 0; cr < cores.Length; cr++)
+                for (int cr = 0; cr < phaseSpecs.Length; cr++)
                 {
-                    string cCore = cores[cr];
-                    ToolStripMenuItem crMenu = new ToolStripMenuItem(cCore);
+                    string cSpec = phaseSpecs[cr];
+                    string cCore = cSpec == "L+N+E" || cSpec == "2L+N" || cSpec == "3L" ? "3C"
+                        : (cSpec == "2L+N+E" || cSpec == "3L+N" ? "4C" : "5C");
+                    ToolStripMenuItem crMenu = new ToolStripMenuItem(cSpec + " (" + cCore + ")");
                     for (int cs = 0; cs < cabSizes.Length; cs++)
                     {
                         double cSz = cabSizes[cs];
-                        ToolStripMenuItem szItem = new ToolStripMenuItem(cCore + " x " + cSz.ToString("0.##", CultureInfo.InvariantCulture) + " mm2");
+                        int nCores = cCore == "3C" ? 3 : (cCore == "4C" ? 4 : 5);
+                        ToolStripMenuItem szItem = new ToolStripMenuItem(nCores + "x" + cSz.ToString("0.##", CultureInfo.InvariantCulture) + "mm² (" + cSpec + ")");
                         szItem.Checked = cfg.ConductorMode == "cable" &&
                                          string.Equals(cfg.CableType, cType, StringComparison.OrdinalIgnoreCase) &&
-                                         string.Equals(cfg.CableCores, cCore, StringComparison.OrdinalIgnoreCase) &&
+                                         string.Equals(cfg.CablePhaseSpec, cSpec, StringComparison.OrdinalIgnoreCase) &&
                                          Math.Abs(cfg.CableSizeMm2 - cSz) < 0.05;
                         szItem.Click += delegate
                         {
                             cfg.ConductorMode = "cable";
+                            cfg.WorkMode = "cable";
                             cfg.CableType = cType;
                             cfg.CableCores = cCore;
+                            cfg.CablePhaseSpec = cSpec;
                             cfg.CableSizeMm2 = cSz;
+                            cfg.CableEarthSizeMm2 = 0.0;
                         };
                         crMenu.DropDownItems.Add(szItem);
                     }
@@ -1912,28 +2291,69 @@ namespace AIEngineer.AutoCAD
         {
             using (Form f = new Form())
             {
-                f.Text = "تحديد الأسلاك والمقاسات للمسار";
+                f.Text = "توصيف الأسلاك والكابلات (IEC Shop Drawing Composer)";
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.StartPosition = FormStartPosition.Manual;
-                f.Location = Cursor.Position;
-                f.Width = 420;
-                f.Height = 250;
+                Point loc = Cursor.Position;
+                f.Location = new Point(Math.Max(20, loc.X - 240), Math.Max(20, loc.Y - 120));
+                f.Width = 520;
+                f.Height = 385;
                 f.RightToLeft = RightToLeft.Yes;
                 f.MinimizeBox = false;
                 f.MaximizeBox = false;
+                f.BackColor = Color.FromArgb(28, 32, 40);
+                f.ForeColor = Color.White;
 
-                string[] roles = new string[] { "Power", "Neutral", "Return", "Earth" };
-                string[] labels = new string[] { "باور / فاز (Power - L)", "نيوترال (Neutral - N)", "راجع لمبة/مفتاح (Return - R)", "أرضي / إيرث (Earth - PE)" };
+                Label previewLbl = new Label
+                {
+                    Text = "التوصيف الحالي: " + cfg.FormatConductorSummary(),
+                    Left = 14,
+                    Top = 10,
+                    Width = 476,
+                    Height = 28,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    BackColor = Color.FromArgb(17, 68, 94),
+                    ForeColor = Color.White,
+                    Font = new WinFont("Segoe UI", 9.5f, FontStyle.Bold)
+                };
+                f.Controls.Add(previewLbl);
+
+                RadioButton rbWires = new RadioButton { Text = "أسلاك منفردة داخل ماسورة (Wires)", Left = 260, Top = 46, Width = 225, Checked = !string.Equals(cfg.ConductorMode, "cable", StringComparison.OrdinalIgnoreCase) };
+                RadioButton rbCable = new RadioButton { Text = "كابل متعدد الأطراف (Multi-Core Cable)", Left = 20, Top = 46, Width = 230, Checked = string.Equals(cfg.ConductorMode, "cable", StringComparison.OrdinalIgnoreCase) };
+                f.Controls.AddRange(new Control[] { rbWires, rbCable });
+
+                // Quick IEC Preset Pills
+                FlowLayoutPanel presetRow = new FlowLayoutPanel { Left = 14, Top = 74, Width = 476, Height = 32, FlowDirection = WinFlowDirection.RightToLeft, WrapContents = false };
+                string[,] qPresets = new string[,]
+                {
+                    { "P+N+E|1.5", "سويتش L+N+E" },
+                    { "P+R+E|1.5", "لمبة L+R+E" },
+                    { "R+N+E|1.5", "لمبة R+N+E" },
+                    { "P+R+N+E|1.5", "إنارة L+R+N+E" },
+                    { "P+N+E|2.5", "برايز 3x2.5" },
+                    { "2L+N|4.0", "2 فاز 2L+N" },
+                    { "3L+N+E|6.0", "3 فاز 3L+N+E" }
+                };
+
+                string[] roles = new string[] { "Power", "Return", "Neutral", "Earth" };
+                string[] labels = new string[]
+                {
+                    "باور / فازات (L / 2L / 3L)",
+                    "راجع لمبة / سويتش (Return - R)",
+                    "نيوترال (Neutral - N)",
+                    "أرضي / إيرث (Earth - E / PE)"
+                };
                 CheckBox[] cbs = new CheckBox[4];
                 NumericUpDown[] cnts = new NumericUpDown[4];
                 ComboBox[] szs = new ComboBox[4];
+                double[] wireSizeOpts = new double[] { 1.5, 2.5, 4.0, 6.0, 10.0, 16.0, 25.0, 35.0 };
 
                 for (int i = 0; i < 4; i++)
                 {
-                    int y = 16 + i * 36;
+                    int y = 114 + i * 36;
                     bool curEn = false;
                     int curCnt = 1;
-                    double curSz = 2.5;
+                    double curSz = 1.5;
                     for (int wi = 0; wi < cfg.Wires.Count; wi++)
                     {
                         if (string.Equals(cfg.Wires[wi].Role, roles[i], StringComparison.OrdinalIgnoreCase) && cfg.Wires[wi].Count > 0)
@@ -1944,40 +2364,166 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    cbs[i] = new CheckBox { Text = labels[i], Checked = curEn, Left = 210, Top = y + 3, Width = 185 };
-                    cnts[i] = new NumericUpDown { Minimum = 1, Maximum = 12, Value = Math.Max(1, curCnt), Left = 145, Top = y, Width = 55 };
-                    szs[i] = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 15, Top = y, Width = 120 };
-                    foreach (double s in new double[] { 1.5, 2.5, 4.0, 6.0, 10.0, 16.0 })
-                        szs[i].Items.Add(s.ToString("0.##", CultureInfo.InvariantCulture) + " mm2");
-                    string targetTxt = curSz.ToString("0.##", CultureInfo.InvariantCulture) + " mm2";
+                    cbs[i] = new CheckBox { Text = labels[i], Checked = curEn, Left = 260, Top = y + 3, Width = 228 };
+                    cnts[i] = new NumericUpDown { Minimum = 1, Maximum = 12, Value = Math.Max(1, curCnt), Left = 190, Top = y, Width = 60, BackColor = Color.FromArgb(40, 44, 54), ForeColor = Color.White };
+                    szs[i] = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 18, Top = y, Width = 160, BackColor = Color.FromArgb(40, 44, 54), ForeColor = Color.White };
+                    for (int si = 0; si < wireSizeOpts.Length; si++)
+                        szs[i].Items.Add(wireSizeOpts[si].ToString("0.##", CultureInfo.InvariantCulture) + " mm²");
+                    string targetTxt = curSz.ToString("0.##", CultureInfo.InvariantCulture) + " mm²";
                     szs[i].SelectedIndex = Math.Max(0, szs[i].Items.IndexOf(targetTxt));
                     f.Controls.AddRange(new Control[] { cbs[i], cnts[i], szs[i] });
                 }
 
-                Button ok = new Button { Text = "تطبيق على المسار", Left = 15, Top = 168, Width = 130, DialogResult = DialogResult.OK };
-                f.Controls.Add(ok);
-                f.AcceptButton = ok;
+                // Multi-Core Cable Row
+                Label cabLbl = new Label { Text = "إعداد الكابل:", Left = 405, Top = 264, Width = 80 };
+                ComboBox cbCabType = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 285, Top = 260, Width = 115 };
+                cbCabType.Items.AddRange(new object[] { "Cu/XLPE/PVC", "Cu/XLPE/SWA/PVC", "Cu/PVC", "LSZH Fire-Rated" });
+                cbCabType.SelectedIndex = Math.Max(0, cbCabType.Items.IndexOf(cfg.CableType ?? "Cu/XLPE/PVC"));
 
+                ComboBox cbCabPhase = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 190, Top = 260, Width = 90 };
+                cbCabPhase.Items.AddRange(new object[] { "L+N+E", "2L+N", "2L+N+E", "3L", "3L+N", "3L+N+E" });
+                cbCabPhase.SelectedIndex = Math.Max(0, cbCabPhase.Items.IndexOf(cfg.CablePhaseSpec ?? "3L+N+E"));
+
+                ComboBox cbCabSz = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 102, Top = 260, Width = 82 };
+                foreach (double s in new double[] { 1.5, 2.5, 4, 6, 10, 16, 25, 35, 50, 70, 95, 120 })
+                    cbCabSz.Items.Add(s.ToString("0.##", CultureInfo.InvariantCulture) + " mm²");
+                cbCabSz.SelectedIndex = Math.Max(0, cbCabSz.Items.IndexOf(cfg.CableSizeMm2.ToString("0.##", CultureInfo.InvariantCulture) + " mm²"));
+
+                ComboBox cbCabEarth = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Left = 18, Top = 260, Width = 80 };
+                cbCabEarth.Items.Add("E مساوي");
+                foreach (double es in new double[] { 2.5, 4, 6, 10, 16, 25 })
+                    cbCabEarth.Items.Add("E=" + es.ToString("0.##", CultureInfo.InvariantCulture));
+                cbCabEarth.SelectedIndex = cfg.CableEarthSizeMm2 > 0.1
+                    ? Math.Max(0, cbCabEarth.Items.IndexOf("E=" + cfg.CableEarthSizeMm2.ToString("0.##", CultureInfo.InvariantCulture)))
+                    : 0;
+                f.Controls.AddRange(new Control[] { cabLbl, cbCabType, cbCabPhase, cbCabSz, cbCabEarth });
+
+                Action applyToCfg = delegate
+                {
+                    if (rbCable.Checked)
+                    {
+                        cfg.ConductorMode = "cable";
+                        cfg.WorkMode = "cable";
+                        cfg.CableType = cbCabType.SelectedItem != null ? cbCabType.SelectedItem.ToString() : "Cu/XLPE/PVC";
+                        string pSpec = cbCabPhase.SelectedItem != null ? cbCabPhase.SelectedItem.ToString() : "3L+N+E";
+                        cfg.CablePhaseSpec = pSpec;
+                        cfg.CableCores = (pSpec == "L+N+E" || pSpec == "2L+N" || pSpec == "3L") ? "3C" : ((pSpec == "2L+N+E" || pSpec == "3L+N") ? "4C" : "5C");
+                        string szT = cbCabSz.SelectedItem != null ? cbCabSz.SelectedItem.ToString().Replace(" mm²", "") : "16";
+                        double parsedC = 16.0;
+                        double.TryParse(szT, NumberStyles.Any, CultureInfo.InvariantCulture, out parsedC);
+                        cfg.CableSizeMm2 = parsedC;
+                        string eT = cbCabEarth.SelectedItem != null ? cbCabEarth.SelectedItem.ToString() : "E مساوي";
+                        double parsedE = 0.0;
+                        if (eT.StartsWith("E=")) double.TryParse(eT.Substring(2), NumberStyles.Any, CultureInfo.InvariantCulture, out parsedE);
+                        cfg.CableEarthSizeMm2 = parsedE;
+                    }
+                    else
+                    {
+                        cfg.ConductorMode = "wires";
+                        cfg.WorkMode = "wires";
+                        cfg.Wires.Clear();
+                        for (int i = 0; i < 4; i++)
+                        {
+                            if (!cbs[i].Checked) continue;
+                            string sTxt = szs[i].SelectedItem != null ? szs[i].SelectedItem.ToString().Replace(" mm²", "") : "1.5";
+                            double parsedSz = 1.5;
+                            double.TryParse(sTxt, NumberStyles.Any, CultureInfo.InvariantCulture, out parsedSz);
+                            cfg.Wires.Add(new CadToolExecutor.ShopWireSpec
+                            {
+                                Role = roles[i],
+                                LabelAr = CadToolExecutor.DefaultWireLabelAr(roles[i]),
+                                ColorName = CadToolExecutor.DefaultWireColorAr(roles[i]),
+                                Count = (int)cnts[i].Value,
+                                SizeMm2 = parsedSz,
+                                Insulation = "Cu/PVC"
+                            });
+                        }
+                    }
+                    previewLbl.Text = "المعاينة: " + cfg.FormatConductorSummary();
+                };
+
+                for (int qi = 0; qi < qPresets.GetLength(0); qi++)
+                {
+                    string[] spec = qPresets[qi, 0].Split('|');
+                    string pKey = spec[0];
+                    double pSz = double.Parse(spec[1], CultureInfo.InvariantCulture);
+                    Button qb = new Button
+                    {
+                        Text = qPresets[qi, 1],
+                        AutoSize = true,
+                        FlatStyle = FlatStyle.Flat,
+                        BackColor = Color.FromArgb(48, 62, 82),
+                        ForeColor = Color.White,
+                        Font = new WinFont("Segoe UI", 7.5f, FontStyle.Bold),
+                        Margin = new Padding(2)
+                    };
+                    qb.FlatAppearance.BorderSize = 0;
+                    qb.Click += delegate
+                    {
+                        rbWires.Checked = true;
+                        CadToolExecutor.ApplyWirePreset(cfg, pKey, pSz);
+                        for (int i = 0; i < 4; i++)
+                        {
+                            bool en = false;
+                            int cnt = 1;
+                            double sz = pSz;
+                            for (int wi = 0; wi < cfg.Wires.Count; wi++)
+                            {
+                                if (string.Equals(cfg.Wires[wi].Role, roles[i], StringComparison.OrdinalIgnoreCase))
+                                {
+                                    en = true;
+                                    cnt = cfg.Wires[wi].Count;
+                                    sz = cfg.Wires[wi].SizeMm2;
+                                }
+                            }
+                            cbs[i].Checked = en;
+                            cnts[i].Value = Math.Max(1, cnt);
+                            string tTxt = sz.ToString("0.##", CultureInfo.InvariantCulture) + " mm²";
+                            szs[i].SelectedIndex = Math.Max(0, szs[i].Items.IndexOf(tTxt));
+                        }
+                        applyToCfg();
+                    };
+                    presetRow.Controls.Add(qb);
+                }
+                f.Controls.Add(presetRow);
+
+                EventHandler refreshPrev = delegate { applyToCfg(); };
+                rbWires.CheckedChanged += refreshPrev;
+                rbCable.CheckedChanged += refreshPrev;
+                cbCabType.SelectedIndexChanged += refreshPrev;
+                cbCabPhase.SelectedIndexChanged += refreshPrev;
+                cbCabSz.SelectedIndexChanged += refreshPrev;
+                cbCabEarth.SelectedIndexChanged += refreshPrev;
+                for (int i = 0; i < 4; i++)
+                {
+                    cbs[i].CheckedChanged += refreshPrev;
+                    cnts[i].ValueChanged += refreshPrev;
+                    szs[i].SelectedIndexChanged += refreshPrev;
+                }
+
+                Button ok = new Button { Text = "✓ اعتماد التوصيف", Left = 18, Top = 304, Width = 145, Height = 30, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(36, 130, 74), ForeColor = Color.White };
+                Button cancel = new Button { Text = "إلغاء", Left = 172, Top = 304, Width = 85, Height = 30, DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(88, 46, 46), ForeColor = Color.White };
+                f.Controls.Add(ok);
+                f.Controls.Add(cancel);
+                f.AcceptButton = ok;
+                f.CancelButton = cancel;
+
+                CadToolExecutor.ShopRouteConfig snapshot = cfg.Clone();
                 if (f.ShowDialog(new AcadMainWindowOwner()) == DialogResult.OK)
                 {
-                    cfg.ConductorMode = "wires";
+                    applyToCfg();
+                }
+                else
+                {
+                    cfg.ConductorMode = snapshot.ConductorMode;
+                    cfg.WorkMode = snapshot.WorkMode;
+                    cfg.CableType = snapshot.CableType;
+                    cfg.CableCores = snapshot.CableCores;
+                    cfg.CablePhaseSpec = snapshot.CablePhaseSpec;
+                    cfg.CableSizeMm2 = snapshot.CableSizeMm2;
+                    cfg.CableEarthSizeMm2 = snapshot.CableEarthSizeMm2;
                     cfg.Wires.Clear();
-                    for (int i = 0; i < 4; i++)
-                    {
-                        if (!cbs[i].Checked) continue;
-                        string sTxt = szs[i].SelectedItem != null ? szs[i].SelectedItem.ToString().Replace(" mm2", "") : "2.5";
-                        double parsedSz = 2.5;
-                        double.TryParse(sTxt, NumberStyles.Any, CultureInfo.InvariantCulture, out parsedSz);
-                        cfg.Wires.Add(new CadToolExecutor.ShopWireSpec
-                        {
-                            Role = roles[i],
-                            LabelAr = CadToolExecutor.DefaultWireLabelAr(roles[i]),
-                            ColorName = CadToolExecutor.DefaultWireColorAr(roles[i]),
-                            Count = (int)cnts[i].Value,
-                            SizeMm2 = parsedSz,
-                            Insulation = "Cu/PVC"
-                        });
-                    }
+                    for (int i = 0; i < snapshot.Wires.Count; i++) cfg.Wires.Add(snapshot.Wires[i]);
                 }
             }
         }

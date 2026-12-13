@@ -2735,8 +2735,8 @@ namespace AIEngineer.AutoCAD
             double hingeSign = doorOp.FlipHinge ? 1.0 : -1.0;
             double latchSign = -hingeSign;
             bool isClearInterior = string.Equals(state.SnapMode, "clear_interior", StringComparison.OrdinalIgnoreCase);
-            double clearMargin = (isClearInterior ? 0.0 : halfT) + 0.06;
-            double wallInset = (isClearInterior ? 0.12 : (halfT + 0.12));
+            double clearMargin = (isClearInterior ? 0.0 : halfT) + 0.035;
+            double wallInset = (isClearInterior ? 0.055 : (halfT + 0.055));
 
             double swingDir = doorOp.FlipSwing ? -1.0 : 1.0;
             double leafVx = vx * swingDir;
