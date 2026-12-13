@@ -197,6 +197,18 @@ namespace AIEngineer.AutoCAD
             RunEditOrBranchRouteSession();
         }
 
+        [CommandMethod("AIENGSHOPOFFSET", CommandFlags.Session)]
+        public void AutoOffsetAndFilletCommand()
+        {
+            RunOffsetAndFilletToLampsSession();
+        }
+
+        [CommandMethod("AIENGSHOPCONVERT", CommandFlags.Session)]
+        public void ConvertCadLinesToShopCommand()
+        {
+            RunConvertCadLinesToShopSession();
+        }
+
         [CommandMethod("AIENGSHOPBOX", CommandFlags.Session)]
         public void PlaceBoxOnRouteCommand()
         {
@@ -657,6 +669,10 @@ namespace AIEngineer.AutoCAD
                 miRoute.Click += delegate { SendShopCmd("_AIENGSHOP "); };
                 AcadMenuItem miEdit = new AcadMenuItem("+ إضافة نقطة / تعديل أو تفريع مسار");
                 miEdit.Click += delegate { SendShopCmd("_AIENGSHOPEDIT "); };
+                AcadMenuItem miOffsetFillet = new AcadMenuItem("🔀 أوفست + فيليت تلقائي للكشافات");
+                miOffsetFillet.Click += delegate { SendShopCmd("_AIENGSHOPOFFSET "); };
+                AcadMenuItem miConvertCad = new AcadMenuItem("✨ تحويل خطوط/أوفست لشوب دروينج");
+                miConvertCad.Click += delegate { SendShopCmd("_AIENGSHOPCONVERT "); };
                 AcadMenuItem miLamp = new AcadMenuItem("+ إضافة بوكس لمبة (Lamp Box)");
                 miLamp.Click += delegate { SendShopCmd("_AIENGSHOPBOX_LAMP "); };
                 AcadMenuItem miAc = new AcadMenuItem("+ إضافة بوكس تكييف (AC Box)");
@@ -675,6 +691,8 @@ namespace AIEngineer.AutoCAD
                 rootExt.MenuItems.Add(miBar);
                 rootExt.MenuItems.Add(miRoute);
                 rootExt.MenuItems.Add(miEdit);
+                rootExt.MenuItems.Add(miOffsetFillet);
+                rootExt.MenuItems.Add(miConvertCad);
                 rootExt.MenuItems.Add(new AcadMenuItem("-"));
                 rootExt.MenuItems.Add(miLamp);
                 rootExt.MenuItems.Add(miAc);
@@ -741,14 +759,20 @@ namespace AIEngineer.AutoCAD
         private sealed class ShopSnapCandidate
         {
             public Point2d Point;
-            public string Kind = ""; // lamp_box | switch_box | ac_box | socket_box | panel
+            public string Kind = ""; // lamp_box | switch_box | ac_box | socket_box | panel | box_port
             public string Tag = "";
+            public double RadiusU = 0.13;
         }
 
+        // Single-transaction fast snap index (0 nested DB reads!) + box perimeter ports (no forced center lock!)
         private static List<ShopSnapCandidate> BuildShopSnapCache(Database db, double unitsPerM)
         {
             List<ShopSnapCandidate> items = new List<ShopSnapCandidate>();
             if (db == null) return items;
+            double upm = Math.Max(1e-6, unitsPerM);
+            double tightR = 0.13 * upm;
+            List<Point2d[]> wallSegs = new List<Point2d[]>();
+            List<Point2d> rawSwitches = new List<Point2d>();
             try
             {
                 using (Transaction tr = db.TransactionManager.StartTransaction())
@@ -760,10 +784,29 @@ namespace AIEngineer.AutoCAD
                         Entity ent = tr.GetObject(oid, OpenMode.ForRead, false) as Entity;
                         if (ent == null || ent.IsErased) continue;
                         string lyr = (ent.Layer ?? "").ToUpperInvariant();
-                        string kind = null;
-                        string tag = "";
-                        Point2d pos = Point2d.Origin;
-                        bool hasPos = false;
+
+                        if (lyr == "A-WALLS" || lyr == "A-WALL" || lyr.StartsWith("A-WALL") || lyr.StartsWith("I-WALL") || lyr == "WALL" || lyr == "WALLS")
+                        {
+                            if (ent is Line)
+                            {
+                                Line ln = (Line)ent;
+                                Point2d a = new Point2d(ln.StartPoint.X, ln.StartPoint.Y);
+                                Point2d b = new Point2d(ln.EndPoint.X, ln.EndPoint.Y);
+                                if (a.GetDistanceTo(b) >= 0.12 * upm) wallSegs.Add(new Point2d[] { a, b });
+                            }
+                            else if (ent is AcadPolyline)
+                            {
+                                AcadPolyline pl = (AcadPolyline)ent;
+                                int sc = pl.Closed ? pl.NumberOfVertices : pl.NumberOfVertices - 1;
+                                for (int i = 0; i < sc; i++)
+                                {
+                                    Point2d a = pl.GetPoint2dAt(i);
+                                    Point2d b = pl.GetPoint2dAt((i + 1) % pl.NumberOfVertices);
+                                    if (a.GetDistanceTo(b) >= 0.12 * upm) wallSegs.Add(new Point2d[] { a, b });
+                                }
+                            }
+                            continue;
+                        }
 
                         if (ent is BlockReference)
                         {
@@ -771,61 +814,111 @@ namespace AIEngineer.AutoCAD
                             string bName = (br.Name ?? "").ToUpperInvariant();
                             if (lyr == "E-LTG-FIXT" || bName.Contains("LAMP") || bName.Contains("DOWNLIGHT") || bName.Contains("SPOT") || bName.Contains("LED_"))
                             {
-                                kind = "lamp_box";
-                                tag = "⊕ سنتر لمبة";
-                                pos = new Point2d(br.Position.X, br.Position.Y);
+                                Point2d pos = new Point2d(br.Position.X, br.Position.Y);
                                 try
                                 {
                                     Extents3d ex = br.GeometricExtents;
                                     pos = new Point2d((ex.MinPoint.X + ex.MaxPoint.X) * 0.5, (ex.MinPoint.Y + ex.MaxPoint.Y) * 0.5);
                                 }
                                 catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.LampExt", ex); }
-                                hasPos = true;
+                                items.Add(new ShopSnapCandidate { Point = pos, Kind = "lamp_box", Tag = "⊕ سنتر لمبة", RadiusU = tightR });
                             }
                             else if (lyr == "E-LTG-SW" || lyr == "E-LTG-SW-BOX")
                             {
-                                kind = "switch_box";
-                                tag = "⊕ مفتاح (جوه الحائط)";
-                                pos = new Point2d(br.Position.X, br.Position.Y);
-                                hasPos = true;
+                                rawSwitches.Add(new Point2d(br.Position.X, br.Position.Y));
                             }
                             else if (lyr == "E-PWR-SOCK")
                             {
-                                kind = bName.Contains("AC") ? "ac_box" : "socket_box";
-                                tag = kind == "ac_box" ? "⊕ بوكس تكييف" : "⊕ علبة فيش";
-                                pos = new Point2d(br.Position.X, br.Position.Y);
-                                hasPos = true;
+                                string k = bName.Contains("AC") ? "ac_box" : "socket_box";
+                                items.Add(new ShopSnapCandidate
+                                {
+                                    Point = new Point2d(br.Position.X, br.Position.Y),
+                                    Kind = k,
+                                    Tag = k == "ac_box" ? "⊕ بوكس تكييف" : "⊕ علبة فيش",
+                                    RadiusU = tightR
+                                });
                             }
                             else if (lyr == "E-PANEL")
                             {
-                                kind = "panel";
-                                tag = "⊕ لوحة كهرباء";
-                                pos = new Point2d(br.Position.X, br.Position.Y);
-                                hasPos = true;
+                                items.Add(new ShopSnapCandidate
+                                {
+                                    Point = new Point2d(br.Position.X, br.Position.Y),
+                                    Kind = "panel",
+                                    Tag = "⊕ لوحة كهرباء",
+                                    RadiusU = 0.20 * upm
+                                });
                             }
                         }
                         else if (ent is Circle && lyr == "E-LTG-FIXT")
                         {
                             Circle c = (Circle)ent;
-                            kind = "lamp_box";
-                            tag = "⊕ سنتر لمبة";
-                            pos = new Point2d(c.Center.X, c.Center.Y);
-                            hasPos = true;
-                        }
-
-                        if (hasPos && !string.IsNullOrEmpty(kind))
-                        {
-                            if (kind == "switch_box")
+                            items.Add(new ShopSnapCandidate
                             {
-                                Point2d wRecess, wFace, wNorm;
-                                double wAng;
-                                if (CadToolExecutor.ResolveNearestWallAlignment(db, pos, unitsPerM, 0.65, out wRecess, out wFace, out wAng, out wNorm))
-                                    pos = wRecess;
+                                Point = new Point2d(c.Center.X, c.Center.Y),
+                                Kind = "lamp_box",
+                                Tag = "⊕ سنتر لمبة",
+                                RadiusU = tightR
+                            });
+                        }
+                    }
+
+                    // Add 4 perimeter edge ports around existing Shop Boxes so conduits enter edges cleanly without center-lock
+                    CadToolExecutor.ShopDynamicNetworkState st = CadToolExecutor.GetOrLoadShopState(db);
+                    if (st != null && st.Routes != null)
+                    {
+                        double portR = 0.09 * upm;
+                        for (int ri = 0; ri < st.Routes.Count; ri++)
+                        {
+                            CadToolExecutor.ShopRouteRecord r = st.Routes[ri];
+                            if (r.Boxes == null) continue;
+                            for (int bi = 0; bi < r.Boxes.Count; bi++)
+                            {
+                                CadToolExecutor.ShopBoxNodeRecord bx = r.Boxes[bi];
+                                double hw = Math.Max(0.06 * upm, bx.WidthUnits * 0.52);
+                                double hh = Math.Max(0.05 * upm, bx.HeightUnits * 0.52);
+                                Point2d[] ports = new Point2d[]
+                                {
+                                    new Point2d(bx.X + hw, bx.Y),
+                                    new Point2d(bx.X - hw, bx.Y),
+                                    new Point2d(bx.X, bx.Y + hh),
+                                    new Point2d(bx.X, bx.Y - hh)
+                                };
+                                for (int pi = 0; pi < ports.Length; pi++)
+                                {
+                                    items.Add(new ShopSnapCandidate { Point = ports[pi], Kind = "box_port", Tag = "⊕ طرف علبة", RadiusU = portR });
+                                }
                             }
-                            items.Add(new ShopSnapCandidate { Point = pos, Kind = kind, Tag = tag });
                         }
                     }
                     tr.Commit();
+                }
+
+                // Resolve switch wall centers in memory (0 extra transactions)
+                for (int si = 0; si < rawSwitches.Count; si++)
+                {
+                    Point2d sp = rawSwitches[si];
+                    double bestD = 0.55 * upm;
+                    Point2d wallPos = sp;
+                    for (int wi = 0; wi < wallSegs.Count; wi++)
+                    {
+                        Point2d a = wallSegs[wi][0], b = wallSegs[wi][1];
+                        double dx = b.X - a.X, dy = b.Y - a.Y, l2 = dx * dx + dy * dy;
+                        if (l2 < 1e-8) continue;
+                        double t = Math.Max(0.0, Math.Min(1.0, ((sp.X - a.X) * dx + (sp.Y - a.Y) * dy) / l2));
+                        Point2d pr = new Point2d(a.X + t * dx, a.Y + t * dy);
+                        double d = pr.GetDistanceTo(sp);
+                        if (d < bestD)
+                        {
+                            bestD = d;
+                            double vx = sp.X - pr.X, vy = sp.Y - pr.Y;
+                            double vl = Math.Sqrt(vx * vx + vy * vy);
+                            if (vl > 1e-5)
+                                wallPos = new Point2d(pr.X - (vx / vl) * (0.045 * upm), pr.Y - (vy / vl) * (0.045 * upm));
+                            else
+                                wallPos = pr;
+                        }
+                    }
+                    items.Add(new ShopSnapCandidate { Point = wallPos, Kind = "switch_box", Tag = "⊕ مفتاح بالحائط", RadiusU = tightR });
                 }
             }
             catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.SnapCache", ex); }
@@ -842,18 +935,15 @@ namespace AIEngineer.AutoCAD
             snappedPt = rawPt;
             detectedBoxKind = null;
             if (cache == null || cache.Count == 0) return "";
-            double tol = 0.24 * Math.Max(1e-6, unitsPerM);
-            double bestD2 = tol * tol;
+            double bestDist = double.MaxValue;
             string bestTag = "";
             for (int i = 0; i < cache.Count; i++)
             {
                 ShopSnapCandidate c = cache[i];
-                double dx = c.Point.X - rawPt.X;
-                double dy = c.Point.Y - rawPt.Y;
-                double d2 = dx * dx + dy * dy;
-                if (d2 < bestD2)
+                double d = Math.Sqrt(Math.Pow(c.Point.X - rawPt.X, 2.0) + Math.Pow(c.Point.Y - rawPt.Y, 2.0));
+                if (d <= c.RadiusU && d < bestDist)
                 {
-                    bestD2 = d2;
+                    bestDist = d;
                     snappedPt = c.Point;
                     detectedBoxKind = c.Kind;
                     bestTag = c.Tag;
@@ -1006,6 +1096,12 @@ namespace AIEngineer.AutoCAD
                         if (kw == "lamp") { pendingBoxInsertKind = "lamp_box"; continue; }
                         if (kw == "socket") { pendingBoxInsertKind = "socket_box"; continue; }
                         if (kw == "ac") { pendingBoxInsertKind = "ac_box"; continue; }
+                        if (kw == "ortho")
+                        {
+                            cfg.OrthoLock = !cfg.OrthoLock;
+                            if (bar != null && !bar.IsDisposed) bar.RefreshLabels();
+                            continue;
+                        }
                         if (kw == "undo")
                         {
                             if (verts.Count > 0) verts.RemoveAt(verts.Count - 1);
@@ -1033,15 +1129,23 @@ namespace AIEngineer.AutoCAD
                         Point2d rawPicked = new Point2d(jig.CurrentPoint.X, jig.CurrentPoint.Y);
                         Point2d picked;
                         string detectedKind;
-                        MatchFromSnapCache(snapCache, rawPicked, unitsPerM, out picked, out detectedKind);
+                        string sTag = MatchFromSnapCache(snapCache, rawPicked, unitsPerM, out picked, out detectedKind);
+                        if (string.IsNullOrEmpty(sTag) && cfg.OrthoLock && verts.Count > 0)
+                        {
+                            Point2d prev = verts[verts.Count - 1];
+                            double dx = Math.Abs(rawPicked.X - prev.X);
+                            double dy = Math.Abs(rawPicked.Y - prev.Y);
+                            picked = (dx >= dy) ? new Point2d(rawPicked.X, prev.Y) : new Point2d(prev.X, rawPicked.Y);
+                        }
 
+                        // Auto-assign lamp_box / switch_box / ac_box / socket_box IMMEDIATELY without interrupting with popup menus!
+                        // Menu only opens on explicit Right-Click (Menu/M).
                         if (string.IsNullOrEmpty(pendingBoxInsertKind) &&
                             !string.IsNullOrEmpty(detectedKind) &&
-                            detectedKind != "panel")
+                            detectedKind != "panel" &&
+                            detectedKind != "box_port")
                         {
-                            string userBoxPick = PromptBoxChoiceAtDeviceCursor(detectedKind);
-                            if (!string.IsNullOrEmpty(userBoxPick))
-                                pendingBoxInsertKind = userBoxPick;
+                            pendingBoxInsertKind = detectedKind;
                         }
 
                         if (verts.Count == 0 || verts[verts.Count - 1].GetDistanceTo(picked) > 1e-4)
@@ -1238,6 +1342,139 @@ namespace AIEngineer.AutoCAD
             }
         }
 
+        private void RunOffsetAndFilletToLampsSession()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            EnsureDynamicBoxReactor(doc);
+            Editor ed = doc.Editor;
+            Database db = doc.Database;
+            double unitsPerM = CadToolExecutor.GetShopUnitsPerMeters(db);
+
+            PromptSelectionOptions pso = new PromptSelectionOptions();
+            pso.MessageForAdding = "\n[أوفست + فيليت للكشافات] حدد الكشافات المطلوب توصيلها (أو اضغط Enter لاستخدام كل الكشافات باللوحة): ";
+            pso.AllowDuplicates = false;
+            PromptSelectionResult sel = ed.GetSelection(pso);
+
+            List<Point2d> lampPts = new List<Point2d>();
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                if (sel.Status == PromptStatus.OK && sel.Value != null && sel.Value.Count > 0)
+                {
+                    foreach (SelectedObject so in sel.Value)
+                    {
+                        if (so == null) continue;
+                        Entity e = tr.GetObject(so.ObjectId, OpenMode.ForRead, false) as Entity;
+                        if (e == null || e.IsErased) continue;
+                        if (e is Circle)
+                            lampPts.Add(new Point2d(((Circle)e).Center.X, ((Circle)e).Center.Y));
+                        else if (e is BlockReference)
+                        {
+                            try
+                            {
+                                Extents3d ex = ((BlockReference)e).GeometricExtents;
+                                lampPts.Add(new Point2d((ex.MinPoint.X + ex.MaxPoint.X) * 0.5, (ex.MinPoint.Y + ex.MaxPoint.Y) * 0.5));
+                            }
+                            catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.OffLampExt", ex); }
+                        }
+                    }
+                }
+                else
+                {
+                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in ms)
+                    {
+                        Entity e = tr.GetObject(oid, OpenMode.ForRead, false) as Entity;
+                        if (e == null || e.IsErased) continue;
+                        if (!string.Equals(e.Layer, "E-LTG-FIXT", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (e is Circle) lampPts.Add(new Point2d(((Circle)e).Center.X, ((Circle)e).Center.Y));
+                        else if (e is BlockReference)
+                        {
+                            try
+                            {
+                                Extents3d ex = ((BlockReference)e).GeometricExtents;
+                                lampPts.Add(new Point2d((ex.MinPoint.X + ex.MaxPoint.X) * 0.5, (ex.MinPoint.Y + ex.MaxPoint.Y) * 0.5));
+                            }
+                            catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.OffLampAllExt", ex); }
+                        }
+                    }
+                }
+                tr.Commit();
+            }
+
+            if (lampPts.Count < 1)
+            {
+                ed.WriteMessage("\n[AI-Engineer] لم يتم العثور على كشافات أو دوائر إنارة لتوصيلها.\n");
+                return;
+            }
+
+            PromptPointOptions p1Opt = new PromptPointOptions("\n[أوفست + فيليت] حدد النقطة الأولى لخط السنتر / المحور: ");
+            PromptPointResult p1Res = ed.GetPoint(p1Opt);
+            if (p1Res.Status != PromptStatus.OK) return;
+
+            PromptPointOptions p2Opt = new PromptPointOptions("\n[أوفست + فيليت] حدد النقطة الثانية لخط السنتر / المحور: ");
+            p2Opt.UseBasePoint = true;
+            p2Opt.BasePoint = p1Res.Value;
+            PromptPointResult p2Res = ed.GetPoint(p2Opt);
+            if (p2Res.Status != PromptStatus.OK) return;
+
+            PromptDoubleOptions pOff = new PromptDoubleOptions("\nأدخل مسافة الأوفست بالمتر عن المحور (مثلاً 0 للمسار المباشر أو 0.35 للتفريع بالفيليت): ");
+            pOff.AllowNegative = false;
+            pOff.AllowZero = true;
+            pOff.DefaultValue = 0.35;
+            PromptDoubleResult rOff = ed.GetDouble(pOff);
+            double offM = (rOff.Status == PromptStatus.OK) ? rOff.Value : 0.35;
+
+            using (doc.LockDocument())
+            {
+                s_syncInProgress = true;
+                try
+                {
+                    string msg;
+                    CadToolExecutor.ExecuteOffsetAndFilletToLamps(
+                        doc,
+                        new Point2d(p1Res.Value.X, p1Res.Value.Y),
+                        new Point2d(p2Res.Value.X, p2Res.Value.Y),
+                        lampPts,
+                        offM,
+                        s_sharedShopCfg,
+                        out msg);
+                    ed.WriteMessage("\n[AI-Engineer Shop] " + msg + "\n");
+                }
+                finally { s_syncInProgress = false; }
+            }
+        }
+
+        private void RunConvertCadLinesToShopSession()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            EnsureDynamicBoxReactor(doc);
+            Editor ed = doc.Editor;
+
+            PromptSelectionOptions pso = new PromptSelectionOptions();
+            pso.MessageForAdding = "\n[تحويل لشوب دروينج] حدد الخطوط أو الأوفست والفيليت المرسومة (Lines/Polylines/Arcs) واضغط Enter: ";
+            PromptSelectionResult sel = ed.GetSelection(pso);
+            if (sel.Status != PromptStatus.OK || sel.Value == null || sel.Value.Count == 0)
+            {
+                ed.WriteMessage("\n[AI-Engineer] لم يتم اختيار عناصر للتحويل.\n");
+                return;
+            }
+
+            using (doc.LockDocument())
+            {
+                s_syncInProgress = true;
+                try
+                {
+                    string msg;
+                    CadToolExecutor.ConvertCadSelectionToShopRoutes(doc, sel.Value.GetObjectIds(), s_sharedShopCfg, out msg);
+                    ed.WriteMessage("\n[AI-Engineer Shop] " + msg + "\n");
+                }
+                finally { s_syncInProgress = false; }
+            }
+        }
+
         private sealed class AcadMainWindowOwner : IWin32Window
         {
             public IntPtr Handle
@@ -1293,11 +1530,12 @@ namespace AIEngineer.AutoCAD
                     : "\n[وضع " + CadToolExecutor.DefaultBoxLabelAr(_pendingBoxKind) + "] حدد الموضع على المسار";
 
                 JigPromptPointOptions opts = new JigPromptPointOptions(prefix +
-                    " [Menu/Panel/Conduit/Wire/Lamp/AC/Socket/Switch/Box/Pullbox/Undo/Finish]: ");
+                    " [Menu/Panel/Conduit/Wire/Ortho/Lamp/AC/Socket/Switch/Box/Pullbox/Undo/Finish]: ");
                 opts.Keywords.Add("Menu", "M", "قائمة الماوس (M)");
                 opts.Keywords.Add("Panel", "P", "اللوحة واللينيا (P)");
                 opts.Keywords.Add("Conduit", "C", "ماسورة/مقاس (C)");
                 opts.Keywords.Add("Wire", "W", "سلك/كيبل (W)");
+                opts.Keywords.Add("Ortho", "O", "تعامد (O)");
                 opts.Keywords.Add("Lamp", "L", "بوكس لمبة (L)");
                 opts.Keywords.Add("AC", "A", "بوكس تكييف (A)");
                 opts.Keywords.Add("Socket", "K", "علبة فيش (K)");
@@ -1344,6 +1582,13 @@ namespace AIEngineer.AutoCAD
                         Point2d snapPt;
                         string detKind;
                         _cachedSnapTag = MatchFromSnapCache(_snapCache, cur2d, _unitsPerM, out snapPt, out detKind);
+                        if (string.IsNullOrEmpty(_cachedSnapTag) && _cfg.OrthoLock && _fixedVertices.Count > 0)
+                        {
+                            Point2d prev = _fixedVertices[_fixedVertices.Count - 1];
+                            double dx = Math.Abs(cur2d.X - prev.X);
+                            double dy = Math.Abs(cur2d.Y - prev.Y);
+                            snapPt = (dx >= dy) ? new Point2d(cur2d.X, prev.Y) : new Point2d(prev.X, cur2d.Y);
+                        }
                         _cachedTarget2d = snapPt;
 
                         if (_cachedPl != null) { _cachedPl.Dispose(); _cachedPl = null; }
@@ -1522,8 +1767,11 @@ namespace AIEngineer.AutoCAD
             private readonly Button _btnConductor;
             private readonly Button _btnColor;
             private readonly Button _btnCrossing;
+            private readonly Button _btnOrtho;
             private readonly Button _btnDrawRoute;
             private readonly Button _btnEditRoute;
+            private readonly Button _btnOffsetFillet;
+            private readonly Button _btnConvertCad;
             private readonly Button _btnBoxLamp;
             private readonly Button _btnBoxAc;
             private readonly Button _btnBoxSock;
@@ -1552,7 +1800,7 @@ namespace AIEngineer.AutoCAD
                 ForeColor = Color.White;
                 AutoSize = true;
                 AutoSizeMode = AutoSizeMode.GrowAndShrink;
-                MaximumSize = new Size(1340, 145);
+                MaximumSize = new Size(1460, 145);
                 Padding = new Padding(4);
 
                 FlowLayoutPanel outer = new FlowLayoutPanel();
@@ -1574,6 +1822,7 @@ namespace AIEngineer.AutoCAD
                 _btnConductor = MakeTabBtn("سلك/مقاس ▾", Color.FromArgb(142, 92, 38));
                 _btnColor = MakeTabBtn("لون: تلقائي ▾", Color.FromArgb(92, 74, 140));
                 _btnCrossing = MakeTabBtn("تقاطع: الأكبر يتقطع ▾", Color.FromArgb(62, 78, 102));
+                _btnOrtho = MakeTabBtn("⊥ تعامد: ON", Color.FromArgb(34, 106, 94));
 
                 _btnModeConduit.Click += delegate { _cfg.WorkMode = "conduit"; RefreshLabels(); };
                 _btnModeWires.Click += delegate { _cfg.WorkMode = "wires"; if (string.Equals(_cfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase)) _cfg.ConductorMode = "wires"; RefreshLabels(); };
@@ -1583,7 +1832,9 @@ namespace AIEngineer.AutoCAD
                 _btnConductor.Click += delegate { _cfg.WorkMode = _cfg.ConductorMode == "cable" ? "cable" : "wires"; PromptCustomWiresDialog(_cfg); RefreshLabels(); };
                 _btnColor.Click += delegate { ShowColorMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
                 _btnCrossing.Click += delegate { ShowCrossingMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
+                _btnOrtho.Click += delegate { _cfg.OrthoLock = !_cfg.OrthoLock; RefreshLabels(); };
 
+                row1.Controls.Add(_btnOrtho);
                 row1.Controls.Add(_btnCrossing);
                 row1.Controls.Add(_btnColor);
                 row1.Controls.Add(_btnConductor);
@@ -1601,6 +1852,8 @@ namespace AIEngineer.AutoCAD
 
                 _btnDrawRoute = MakeTabBtn("▶ رسم مسار (ماوس)", Color.FromArgb(38, 132, 74));
                 _btnEditRoute = MakeTabBtn("+ نقطة/تفريع", Color.FromArgb(24, 128, 132));
+                _btnOffsetFillet = MakeTabBtn("🔀 أوفست+فيليت", Color.FromArgb(52, 92, 136));
+                _btnConvertCad = MakeTabBtn("✨ تحويل خطوط", Color.FromArgb(84, 72, 134));
                 _btnBoxLamp = MakeTabBtn("+ بوكس لمبة", Color.FromArgb(136, 98, 36));
                 _btnBoxAc = MakeTabBtn("+ بوكس تكييف", Color.FromArgb(156, 68, 58));
                 _btnBoxSock = MakeTabBtn("+ علبة فيش", Color.FromArgb(42, 118, 146));
@@ -1621,6 +1874,16 @@ namespace AIEngineer.AutoCAD
                     if (!s_isInteractiveShopActive)
                         SendShopCmd("_AIENGSHOPEDIT ");
                 };
+                _btnOffsetFillet.Click += delegate
+                {
+                    if (!s_isInteractiveShopActive)
+                        SendShopCmd("_AIENGSHOPOFFSET ");
+                };
+                _btnConvertCad.Click += delegate
+                {
+                    if (!s_isInteractiveShopActive)
+                        SendShopCmd("_AIENGSHOPCONVERT ");
+                };
                 _btnBoxLamp.Click += delegate { TriggerBoxFromBar("lamp_box", "_AIENGSHOPBOX_LAMP "); };
                 _btnBoxAc.Click += delegate { TriggerBoxFromBar("ac_box", "_AIENGSHOPBOX_AC "); };
                 _btnBoxSock.Click += delegate { TriggerBoxFromBar("socket_box", "_AIENGSHOPBOX_SOCK "); };
@@ -1640,6 +1903,8 @@ namespace AIEngineer.AutoCAD
                 row2.Controls.Add(_btnBoxSock);
                 row2.Controls.Add(_btnBoxAc);
                 row2.Controls.Add(_btnBoxLamp);
+                row2.Controls.Add(_btnConvertCad);
+                row2.Controls.Add(_btnOffsetFillet);
                 row2.Controls.Add(_btnEditRoute);
                 row2.Controls.Add(_btnDrawRoute);
 
@@ -1676,6 +1941,8 @@ namespace AIEngineer.AutoCAD
                 _btnConductor.Text = _cfg.FormatConductorSummary() + " ▾";
                 _btnColor.Text = "لون: " + FormatColorLabelAr(_cfg.CustomColorIndex) + " ▾";
                 _btnCrossing.Text = "تقاطع: " + FormatCrossingLabelAr(_cfg.CrossingMode) + " ▾";
+                _btnOrtho.Text = _cfg.OrthoLock ? "⊥ تعامد: ON" : "⊥ تعامد: حر";
+                _btnOrtho.BackColor = _cfg.OrthoLock ? Color.FromArgb(34, 106, 94) : Color.FromArgb(68, 72, 84);
             }
 
             private static Button MakeTabBtn(string text, Color bg)

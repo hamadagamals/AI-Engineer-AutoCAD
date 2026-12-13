@@ -3833,7 +3833,24 @@ namespace AcCoreRegressionHarness
                 });
                 AssertTrue(GetBoolVal(r25WallSw, "ok"), "Test 25 wall switch_box placement failed");
 
-                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO|SINGLE_LINE_CLR_CROSS|AC_BOX|IEC_WALL_SW\n");
+                Dictionary<string, object> r25OffFil = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "offset_fillet_lamps" },
+                        { "offset_m", 0.35 },
+                        { "axis_start", new List<object> { 50.0, 2.0 } },
+                        { "axis_end", new List<object> { 56.0, 2.0 } },
+                        { "lamp_points", new List<object> {
+                            new List<object> { 51.0, 3.2 },
+                            new List<object> { 54.0, 3.2 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25OffFil, "ok") && GetIntVal(r25OffFil, "routes_created") >= 2,
+                    "Test 25 offset_fillet_lamps failed: " + jss.Serialize(r25OffFil));
+
+                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO|SINGLE_LINE_CLR_CROSS|AC_BOX|IEC_WALL_SW|OFFSET_FILLET\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

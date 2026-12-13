@@ -95,7 +95,8 @@ namespace AIEngineer.AutoCAD
             public double SlackPerTerminationM = 0.35;
             public bool ReuseCutOffcuts = true;
             public string CrossingMode = "larger_group_cuts"; // larger_group_cuts | active_cuts_existing | existing_cuts_active | jumper_arc | none
-            public double CrossingGapM = 0.18;
+            public double CrossingGapM = 0.09;
+            public bool OrthoLock = true;
             public int CustomColorIndex = 0; // 0 = auto distinct contrasting color
             public double SlabHeightM = 3.60;
             public double MountElevationM = 3.00;
@@ -647,7 +648,8 @@ namespace AIEngineer.AutoCAD
             cfg.SlackPerTerminationM = Math.Max(0.0, GetDouble(d, "slack_m", cfg.SlackPerTerminationM));
             cfg.ReuseCutOffcuts = GetBool(d, "reuse_offcuts", cfg.ReuseCutOffcuts);
             cfg.CrossingMode = GetStr(d, "crossing_mode") ?? cfg.CrossingMode;
-            cfg.CrossingGapM = Math.Max(0.05, Math.Min(0.60, GetDouble(d, "crossing_gap_m", cfg.CrossingGapM)));
+            cfg.CrossingGapM = Math.Max(0.04, Math.Min(0.60, GetDouble(d, "crossing_gap_m", cfg.CrossingGapM)));
+            cfg.OrthoLock = GetBool(d, "ortho_lock", cfg.OrthoLock);
             cfg.CustomColorIndex = Math.Max(0, Math.Min(255, GetInt(d, "custom_color_index", cfg.CustomColorIndex)));
             cfg.SlabHeightM = Math.Max(2.2, GetDouble(d, "slab_height_m", cfg.SlabHeightM));
             cfg.MountElevationM = Math.Max(0.5, GetDouble(d, "mount_elevation_m", cfg.MountElevationM));
@@ -2396,20 +2398,7 @@ namespace AIEngineer.AutoCAD
                 double bendUnits = defaultBendM * unitsPerM;
 
                 // Do not fillet sharp corner vertices where a box sits so pipes terminate cleanly straight into the box walls
-                HashSet<int> skipFilletVerts = new HashSet<int>();
-                for (int vi = 1; vi < route.Vertices.Count - 1; vi++)
-                {
-                    Point2d vp = route.Vertices[vi];
-                    for (int bi = 0; bi < route.Boxes.Count; bi++)
-                    {
-                        ShopBoxNodeRecord bx = route.Boxes[bi];
-                        if (Math.Sqrt((bx.X - vp.X) * (bx.X - vp.X) + (bx.Y - vp.Y) * (bx.Y - vp.Y)) <= 0.16 * unitsPerM)
-                        {
-                            skipFilletVerts.Add(vi);
-                            break;
-                        }
-                    }
-                }
+                HashSet<int> skipFilletVerts = BuildCornerBoxSkipSet(route, unitsPerM);
 
                 // Ensure master filleted polyline temporarily to partition seamlessly across inserted boxes
                 int tmpE90, tmpE45, tmpEOth;
@@ -2601,6 +2590,26 @@ namespace AIEngineer.AutoCAD
             }
 
             return route;
+        }
+
+        internal static HashSet<int> BuildCornerBoxSkipSet(ShopRouteRecord route, double unitsPerM)
+        {
+            HashSet<int> skipFilletVerts = new HashSet<int>();
+            if (route == null || route.Vertices == null || route.Boxes == null) return skipFilletVerts;
+            for (int vi = 1; vi < route.Vertices.Count - 1; vi++)
+            {
+                Point2d vp = route.Vertices[vi];
+                for (int bi = 0; bi < route.Boxes.Count; bi++)
+                {
+                    ShopBoxNodeRecord bx = route.Boxes[bi];
+                    if (Math.Sqrt((bx.X - vp.X) * (bx.X - vp.X) + (bx.Y - vp.Y) * (bx.Y - vp.Y)) <= 0.16 * unitsPerM)
+                    {
+                        skipFilletVerts.Add(vi);
+                        break;
+                    }
+                }
+            }
+            return skipFilletVerts;
         }
 
         private static Polyline ExtractSubPolylineByDistance(Polyline src, double d0, double d1)
@@ -4674,6 +4683,12 @@ namespace AIEngineer.AutoCAD
 
             if (action == "add_tray_vertical_drop")
                 return ExecuteAddTrayVerticalDrop(doc, args);
+
+            if (action == "offset_fillet_lamps")
+                return ExecuteOffsetAndFilletToLampsAction(doc, args);
+
+            if (action == "convert_cad_lines")
+                return ExecuteConvertCadLinesAction(doc, args);
 
             // Default: status
             ShopDynamicNetworkState st = GetOrLoadShopState(db);

@@ -232,6 +232,39 @@ namespace AIEngineer.AutoCAD
                     DrawTraySideRails(db, ms, tr, subPl, route.Config.TrayWidthMm / 1000.0 * unitsPerM, carrierLayer, route.RouteId, route.SpanHandles, createdIds);
             }
 
+            // Crisp perpendicular end-cap ticks at each crossing cut (when not jumper_arc)
+            if (!string.Equals(route.Config.CrossingMode, "jumper_arc", StringComparison.OrdinalIgnoreCase))
+            {
+                double capHalf = Math.Max(0.018 * unitsPerM, singleWidthU * 1.35 + 0.014 * unitsPerM);
+                for (int gi = 0; gi < gapsU.Count; gi++)
+                {
+                    foreach (double edgeD in new double[] { gapsU[gi][0], gapsU[gi][1] })
+                    {
+                        try
+                        {
+                            if (edgeD <= spanD0U + 0.004 * unitsPerM || edgeD >= spanD1U - 0.004 * unitsPerM) continue;
+                            Point3d pEdge = masterPl.GetPointAtDist(edgeD);
+                            Vector3d dv = masterPl.GetFirstDerivative(pEdge);
+                            double ang = Math.Atan2(dv.Y, dv.X);
+                            double nx = -Math.Sin(ang) * capHalf;
+                            double ny = Math.Cos(ang) * capHalf;
+                            Line cap = new Line(
+                                new Point3d(pEdge.X - nx, pEdge.Y - ny, 0.0),
+                                new Point3d(pEdge.X + nx, pEdge.Y + ny, 0.0));
+                            cap.Layer = carrierLayer;
+                            cap.ColorIndex = ClampColor(carrierColor);
+                            cap.LineWeight = LineWeight.LineWeight018;
+                            ms.AppendEntity(cap);
+                            tr.AddNewlyCreatedDBObject(cap, true);
+                            if (createdIds != null) createdIds.Add(cap.ObjectId);
+                            route.CrossingArcHandles.Add(cap.Handle.ToString());
+                            AttachShopXData(db, tr, cap, ShopRouteRegApp, route.RouteId + ":crosstick");
+                        }
+                        catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.CrossTick", ex); }
+                    }
+                }
+            }
+
             // Optional jumper bridge Arc across each crossing break when CrossingMode == "jumper_arc"
             if (string.Equals(route.Config.CrossingMode, "jumper_arc", StringComparison.OrdinalIgnoreCase))
             {
@@ -351,6 +384,84 @@ namespace AIEngineer.AutoCAD
             return cnt;
         }
 
+        // Exact intersection distance along FILLETED polylines (no elbow-arc offset shift!)
+        private static List<RouteCrossingHit> FindFilletedRouteCrossings(
+            ShopRouteRecord routeA,
+            ShopRouteRecord routeB,
+            double unitsPerM,
+            double minEndClearanceM)
+        {
+            List<RouteCrossingHit> hits = new List<RouteCrossingHit>();
+            if (routeA == null || routeB == null || routeA.Vertices.Count < 2 || routeB.Vertices.Count < 2)
+                return hits;
+            double upm = Math.Max(1e-6, unitsPerM);
+            double endTolM = Math.Max(0.05, minEndClearanceM);
+
+            bool trayA = IsCarrierTrayOrLadder(routeA.Config.CarrierKind);
+            bool trayB = IsCarrierTrayOrLadder(routeB.Config.CarrierKind);
+            double bendUA = (trayA ? Math.Max(0.25, routeA.Config.TrayWidthMm / 1000.0 + 0.12) : Math.Max(0.12, routeA.Config.ElbowRadiusM)) * upm;
+            double bendUB = (trayB ? Math.Max(0.25, routeB.Config.TrayWidthMm / 1000.0 + 0.12) : Math.Max(0.12, routeB.Config.ElbowRadiusM)) * upm;
+
+            int e90, e45, eO; List<Point2d> ec; List<double> ea;
+            using (Polyline plA = BuildFilletedRoutePolyline(routeA.Vertices, bendUA, "0", 30, BuildCornerBoxSkipSet(routeA, upm), out e90, out e45, out eO, out ec, out ea))
+            using (Polyline plB = BuildFilletedRoutePolyline(routeB.Vertices, bendUB, "0", 30, BuildCornerBoxSkipSet(routeB, upm), out e90, out e45, out eO, out ec, out ea))
+            {
+                if (plA.NumberOfVertices < 2 || plB.NumberOfVertices < 2) return hits;
+                double totalAM = 0.0, totalBM = 0.0;
+                try
+                {
+                    totalAM = plA.GetDistanceAtParameter(plA.EndParam) / upm;
+                    totalBM = plB.GetDistanceAtParameter(plB.EndParam) / upm;
+                }
+                catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.CrossLen", ex); return hits; }
+
+                Point3dCollection pts = new Point3dCollection();
+                try
+                {
+                    plA.IntersectWith(plB, Intersect.OnBothOperands, pts, IntPtr.Zero, IntPtr.Zero);
+                }
+                catch (Exception ex)
+                {
+                    CadDiagnosticLog.Warn("ShopDrawing.FilletIntersect", ex);
+                    return FindRouteCrossings(routeA.Vertices, routeB.Vertices, unitsPerM, minEndClearanceM);
+                }
+
+                for (int pi = 0; pi < pts.Count; pi++)
+                {
+                    Point3d p = pts[pi];
+                    double dAM = 0.0, dBM = 0.0;
+                    try
+                    {
+                        Point3d pA = plA.GetClosestPointTo(p, false);
+                        Point3d pB = plB.GetClosestPointTo(p, false);
+                        dAM = plA.GetDistAtPoint(pA) / upm;
+                        dBM = plB.GetDistAtPoint(pB) / upm;
+                    }
+                    catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.CrossDist", ex); continue; }
+
+                    if (dAM < endTolM || dAM > totalAM - endTolM || dBM < endTolM || dBM > totalBM - endTolM)
+                        continue;
+
+                    Point2d p2 = new Point2d(p.X, p.Y);
+                    bool dup = false;
+                    for (int hi = 0; hi < hits.Count; hi++)
+                    {
+                        if (hits[hi].Point.GetDistanceTo(p2) / upm < 0.05) { dup = true; break; }
+                    }
+                    if (!dup)
+                    {
+                        hits.Add(new RouteCrossingHit
+                        {
+                            Point = p2,
+                            DistAlongAM = Math.Round(dAM, 4),
+                            DistAlongBM = Math.Round(dBM, 4)
+                        });
+                    }
+                }
+            }
+            return hits;
+        }
+
         private static void ResolveRouteCrossingsAndTrayJunctions(
             Document doc,
             ShopRouteRecord activeRoute,
@@ -364,7 +475,8 @@ namespace AIEngineer.AutoCAD
             ShopDynamicNetworkState state = GetOrLoadShopState(db);
 
             string cMode = (activeRoute.Config.CrossingMode ?? "larger_group_cuts").Trim().ToLowerInvariant();
-            double halfGap = Math.Max(0.04, activeRoute.Config.CrossingGapM * 0.5);
+            double gapM = activeRoute.Config.CrossingGapM > 0.14 ? 0.09 : activeRoute.Config.CrossingGapM;
+            double halfGap = Math.Max(0.035, gapM * 0.5);
             bool activeIsTray = IsCarrierTrayOrLadder(activeRoute.Config.CarrierKind);
 
             List<ShopRouteRecord> dirtyExisting = new List<ShopRouteRecord>();
@@ -393,7 +505,7 @@ namespace AIEngineer.AutoCAD
 
                 if (cMode == "none") continue;
 
-                List<RouteCrossingHit> hits = FindRouteCrossings(activeRoute.Vertices, other.Vertices, unitsPerM, 0.08);
+                List<RouteCrossingHit> hits = FindFilletedRouteCrossings(activeRoute, other, unitsPerM, 0.08);
                 if (hits.Count == 0) continue;
 
                 for (int hi = 0; hi < hits.Count; hi++)
@@ -475,7 +587,7 @@ namespace AIEngineer.AutoCAD
             ShopDynamicNetworkState state = GetOrLoadShopState(db);
             string routeId = GetStr(args, "route_id");
             string crossingMode = (GetStr(args, "crossing_mode") ?? "active_cuts_existing").Trim().ToLowerInvariant();
-            double gapM = Math.Max(0.05, Math.Min(0.60, GetDouble(args, "crossing_gap_m", 0.18)));
+            double gapM = Math.Max(0.04, Math.Min(0.60, GetDouble(args, "crossing_gap_m", 0.09)));
 
             Point2d? nearPt = null;
             if (args.ContainsKey("x") && args.ContainsKey("y"))
@@ -1332,6 +1444,458 @@ namespace AIEngineer.AutoCAD
                 r.HangerStationsCount = clamps;
                 r.FischerAnchorsCount = clamps * 2;
             }
+        }
+
+        // ==================== Auto Offset + Fillet Trunk to Lamps & Native CAD Line Converter ====================
+
+        internal static List<ShopRouteRecord> ExecuteOffsetAndFilletToLamps(
+            Document doc,
+            Point2d axisStart,
+            Point2d axisEnd,
+            List<Point2d> lampPts,
+            double offsetDistM,
+            ShopRouteConfig baseCfg,
+            out string statusMsg)
+        {
+            List<ShopRouteRecord> generated = new List<ShopRouteRecord>();
+            statusMsg = "";
+            if (doc == null || doc.Database == null || lampPts == null || lampPts.Count == 0)
+            {
+                statusMsg = "لم يتم تحديد كشافات لعمل أوفست وفيليت لها.";
+                return generated;
+            }
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            double dx = axisEnd.X - axisStart.X;
+            double dy = axisEnd.Y - axisStart.Y;
+            double axLen = Math.Sqrt(dx * dx + dy * dy);
+            if (axLen < 1e-4 * unitsPerM)
+            {
+                statusMsg = "طول خط المحور قصير جداً.";
+                return generated;
+            }
+            double ux = dx / axLen, uy = dy / axLen;
+            double nx = -uy, ny = ux;
+
+            // Project all lamps into (along axis tU, signed perp sU) and cluster parallel offset lanes
+            List<KeyValuePair<double, Point2d>> posSide = new List<KeyValuePair<double, Point2d>>();
+            List<KeyValuePair<double, Point2d>> negSide = new List<KeyValuePair<double, Point2d>>();
+            List<KeyValuePair<double, Point2d>> centerLamps = new List<KeyValuePair<double, Point2d>>();
+            double centerTolU = Math.Max(0.18, Math.Abs(offsetDistM) * 0.45) * unitsPerM;
+
+            for (int i = 0; i < lampPts.Count; i++)
+            {
+                Point2d lp = lampPts[i];
+                double vx = lp.X - axisStart.X, vy = lp.Y - axisStart.Y;
+                double tU = vx * ux + vy * uy;
+                double sU = vx * nx + vy * ny;
+                if (Math.Abs(sU) <= centerTolU || Math.Abs(offsetDistM) < 1e-4)
+                    centerLamps.Add(new KeyValuePair<double, Point2d>(tU, lp));
+                else if (sU > 0.0)
+                    posSide.Add(new KeyValuePair<double, Point2d>(tU, lp));
+                else
+                    negSide.Add(new KeyValuePair<double, Point2d>(tU, lp));
+            }
+
+            List<List<KeyValuePair<double, Point2d>>> laneGroups = new List<List<KeyValuePair<double, Point2d>>>();
+            List<double> laneSignedOffsetsU = new List<double>();
+            double offU = Math.Abs(offsetDistM) * unitsPerM;
+
+            if (centerLamps.Count > 0)
+            {
+                laneGroups.Add(centerLamps);
+                laneSignedOffsetsU.Add(0.0);
+            }
+            if (posSide.Count > 0)
+            {
+                laneGroups.Add(posSide);
+                laneSignedOffsetsU.Add(offU);
+            }
+            if (negSide.Count > 0)
+            {
+                laneGroups.Add(negSide);
+                laneSignedOffsetsU.Add(-offU);
+            }
+
+            List<ObjectId> allCreated = new List<ObjectId>();
+            List<ObjectId> allErased = new List<ObjectId>();
+            ShopRouteConfig cfgBase = (baseCfg ?? ShopRouteConfig.CreateDefault()).Clone();
+
+            for (int li = 0; li < laneGroups.Count; li++)
+            {
+                List<KeyValuePair<double, Point2d>> grp = laneGroups[li];
+                grp.Sort(delegate(KeyValuePair<double, Point2d> a, KeyValuePair<double, Point2d> b) { return a.Key.CompareTo(b.Key); });
+                double sOff = laneSignedOffsetsU[li];
+
+                if (Math.Abs(sOff) < 1e-4)
+                {
+                    // Centerline straight route through every center lamp
+                    List<Point2d> verts = new List<Point2d>();
+                    List<ShopBoxNodeRecord> boxes = new List<ShopBoxNodeRecord>();
+                    for (int k = 0; k < grp.Count; k++)
+                    {
+                        Point2d lp = grp[k].Value;
+                        verts.Add(lp);
+                        ShopBoxNodeRecord bx = new ShopBoxNodeRecord();
+                        bx.BoxId = Guid.NewGuid().ToString("N").Substring(0, 6);
+                        bx.BoxKind = "lamp_box";
+                        bx.BoxLabelAr = DefaultBoxLabelAr("lamp_box");
+                        bx.X = lp.X;
+                        bx.Y = lp.Y;
+                        bx.AngleRad = 0.0;
+                        bx.VerticalDropM = ComputeVerticalDropForNodeM(cfgBase, "lamp_box");
+                        boxes.Add(bx);
+                    }
+                    if (verts.Count >= 2)
+                    {
+                        ShopRouteRecord rr = CommitShopRouteFromUI(doc, cfgBase, verts, boxes);
+                        generated.Add(rr);
+                    }
+                    continue;
+                }
+
+                // Parallel offset trunk line at sOff + clean 90-degree filleted peel-off branch to each lamp!
+                double minT = Math.Min(0.0, grp[0].Key);
+                double maxT = Math.Max(axLen, grp[grp.Count - 1].Key);
+                if (grp.Count >= 1)
+                {
+                    Point2d trunkA = new Point2d(axisStart.X + ux * grp[0].Key + nx * sOff, axisStart.Y + uy * grp[0].Key + ny * sOff);
+                    Point2d trunkB = new Point2d(axisStart.X + ux * grp[grp.Count - 1].Key + nx * sOff, axisStart.Y + uy * grp[grp.Count - 1].Key + ny * sOff);
+                    if (trunkA.GetDistanceTo(trunkB) > 0.05 * unitsPerM && grp.Count >= 2)
+                    {
+                        List<Point2d> tVerts = new List<Point2d> { trunkA, trunkB };
+                        List<ShopBoxNodeRecord> tBoxes = new List<ShopBoxNodeRecord>();
+                        for (int k = 0; k < grp.Count; k++)
+                        {
+                            Point2d tp = new Point2d(axisStart.X + ux * grp[k].Key + nx * sOff, axisStart.Y + uy * grp[k].Key + ny * sOff);
+                            if (k > 0 && k < grp.Count - 1)
+                            {
+                                ShopBoxNodeRecord jb = new ShopBoxNodeRecord();
+                                jb.BoxId = Guid.NewGuid().ToString("N").Substring(0, 6);
+                                jb.BoxKind = "junction_box";
+                                jb.BoxLabelAr = DefaultBoxLabelAr("junction_box");
+                                jb.X = tp.X;
+                                jb.Y = tp.Y;
+                                jb.VerticalDropM = ComputeVerticalDropForNodeM(cfgBase, "junction_box");
+                                tBoxes.Add(jb);
+                            }
+                        }
+                        ShopRouteRecord trunkR = CommitShopRouteFromUI(doc, cfgBase, tVerts, tBoxes);
+                        generated.Add(trunkR);
+                    }
+
+                    // Each lamp gets a crisp perpendicular filleted stub from trunk point tp -> lamp center lp
+                    for (int k = 0; k < grp.Count; k++)
+                    {
+                        Point2d tp = new Point2d(axisStart.X + ux * grp[k].Key + nx * sOff, axisStart.Y + uy * grp[k].Key + ny * sOff);
+                        Point2d lp = grp[k].Value;
+                        if (tp.GetDistanceTo(lp) <= 0.04 * unitsPerM) continue;
+
+                        List<Point2d> brVerts = new List<Point2d>();
+                        if (k == 0 && grp.Count == 1)
+                            brVerts.Add(axisStart);
+                        brVerts.Add(tp);
+                        brVerts.Add(lp);
+
+                        ShopBoxNodeRecord lBox = new ShopBoxNodeRecord();
+                        lBox.BoxId = Guid.NewGuid().ToString("N").Substring(0, 6);
+                        lBox.BoxKind = "lamp_box";
+                        lBox.BoxLabelAr = DefaultBoxLabelAr("lamp_box");
+                        lBox.X = lp.X;
+                        lBox.Y = lp.Y;
+                        lBox.AngleRad = 0.0;
+                        lBox.VerticalDropM = ComputeVerticalDropForNodeM(cfgBase, "lamp_box");
+
+                        ShopRouteRecord brR = CommitShopRouteFromUI(doc, cfgBase, brVerts, new List<ShopBoxNodeRecord> { lBox });
+                        generated.Add(brR);
+                    }
+                }
+            }
+
+            statusMsg = string.Format(CultureInfo.InvariantCulture,
+                "تم توليد {0} مسار بأوفست {1:0.##}م + فيليت وتوصيل {2} كشاف ببوكسات اللمبات وحساب الكميات.",
+                generated.Count, Math.Abs(offsetDistM), lampPts.Count);
+            return generated;
+        }
+
+        private static Dictionary<string, object> ExecuteOffsetAndFilletToLampsAction(Document doc, Dictionary<string, object> args)
+        {
+            double unitsPerM = GetShopUnitsPerMeters(doc.Database);
+            double offM = GetDouble(args, "offset_m", 0.35);
+            ShopRouteConfig cfg = DictToShopConfig(args);
+            List<Point2d> lPts = new List<Point2d>();
+            foreach (object po in AsListObj(args.ContainsKey("lamp_points") ? args["lamp_points"] : null))
+            {
+                List<object> xy = AsListObj(po);
+                if (xy.Count >= 2)
+                    lPts.Add(new Point2d(Convert.ToDouble(xy[0], CultureInfo.InvariantCulture), Convert.ToDouble(xy[1], CultureInfo.InvariantCulture)));
+            }
+            if (lPts.Count < 2)
+                return Err("offset_fillet_lamps requires at least 2 lamp_points.");
+            double sumX = 0.0, sumY = 0.0, minX = double.MaxValue, maxX = double.MinValue;
+            for (int i = 0; i < lPts.Count; i++)
+            {
+                sumX += lPts[i].X; sumY += lPts[i].Y;
+                if (lPts[i].X < minX) minX = lPts[i].X;
+                if (lPts[i].X > maxX) maxX = lPts[i].X;
+            }
+            Point2d a = new Point2d(minX, sumY / lPts.Count);
+            Point2d b = new Point2d(maxX, sumY / lPts.Count);
+            if (args.ContainsKey("axis_start") && args.ContainsKey("axis_end"))
+            {
+                List<object> sL = AsListObj(args["axis_start"]);
+                List<object> eL = AsListObj(args["axis_end"]);
+                if (sL.Count >= 2 && eL.Count >= 2)
+                {
+                    a = new Point2d(Convert.ToDouble(sL[0], CultureInfo.InvariantCulture), Convert.ToDouble(sL[1], CultureInfo.InvariantCulture));
+                    b = new Point2d(Convert.ToDouble(eL[0], CultureInfo.InvariantCulture), Convert.ToDouble(eL[1], CultureInfo.InvariantCulture));
+                }
+            }
+            string msg;
+            List<ShopRouteRecord> routes = ExecuteOffsetAndFilletToLamps(doc, a, b, lPts, offM, cfg, out msg);
+            return new Dictionary<string, object> { { "ok", routes.Count > 0 }, { "routes_created", routes.Count }, { "message", msg } };
+        }
+
+        // Convert selected native AutoCAD Lines/Polylines/Fillets/Offsets directly into tracked Shop Routes + BOQ
+        internal static int ConvertCadSelectionToShopRoutes(
+            Document doc,
+            ObjectId[] entIds,
+            ShopRouteConfig baseCfg,
+            out string statusMsg)
+        {
+            statusMsg = "";
+            if (doc == null || doc.Database == null || entIds == null || entIds.Length == 0)
+            {
+                statusMsg = "لم يتم تحديد أي خطوط أو بولي لاين لتحويلها.";
+                return 0;
+            }
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            double joinTol = 0.045 * unitsPerM;
+
+            List<List<Point2d>> polylinesRaw = new List<List<Point2d>>();
+            List<Point2d[]> segList = new List<Point2d[]>();
+            List<ObjectId> eraseAfter = new List<ObjectId>();
+
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                for (int i = 0; i < entIds.Length; i++)
+                {
+                    Entity ent = tr.GetObject(entIds[i], OpenMode.ForRead, false) as Entity;
+                    if (ent == null || ent.IsErased) continue;
+                    // Skip existing tracked shop entities & architectural layers
+                    if (ReadShopXData(ent, ShopRouteRegApp) != null || ReadShopXData(ent, ShopBoxRegApp) != null) continue;
+                    string lyr = (ent.Layer ?? "").ToUpperInvariant();
+                    if (lyr.StartsWith("A-")) continue;
+
+                    if (ent is Polyline)
+                    {
+                        Polyline pl = (Polyline)ent;
+                        if (pl.NumberOfVertices >= 2)
+                        {
+                            List<Point2d> verts = ExtractEditableSpineFromSpanPolyline(pl, unitsPerM);
+                            if (verts.Count >= 2)
+                            {
+                                polylinesRaw.Add(verts);
+                                eraseAfter.Add(ent.ObjectId);
+                            }
+                        }
+                    }
+                    else if (ent is Line)
+                    {
+                        Line ln = (Line)ent;
+                        Point2d p1 = new Point2d(ln.StartPoint.X, ln.StartPoint.Y);
+                        Point2d p2 = new Point2d(ln.EndPoint.X, ln.EndPoint.Y);
+                        if (p1.GetDistanceTo(p2) > 0.02 * unitsPerM)
+                        {
+                            segList.Add(new Point2d[] { p1, p2 });
+                            eraseAfter.Add(ent.ObjectId);
+                        }
+                    }
+                    else if (ent is Arc)
+                    {
+                        Arc arc = (Arc)ent;
+                        Point2d p1 = new Point2d(arc.StartPoint.X, arc.StartPoint.Y);
+                        Point2d p2 = new Point2d(arc.EndPoint.X, arc.EndPoint.Y);
+                        if (p1.GetDistanceTo(p2) > 0.01 * unitsPerM)
+                        {
+                            segList.Add(new Point2d[] { p1, p2 });
+                            eraseAfter.Add(ent.ObjectId);
+                        }
+                    }
+                }
+                tr.Commit();
+            }
+
+            // Chain connected Lines/Arcs into continuous multi-vertex paths
+            bool[] used = new bool[segList.Count];
+            for (int i = 0; i < segList.Count; i++)
+            {
+                if (used[i]) continue;
+                used[i] = true;
+                List<Point2d> chain = new List<Point2d> { segList[i][0], segList[i][1] };
+                bool grew = true;
+                while (grew)
+                {
+                    grew = false;
+                    Point2d tail = chain[chain.Count - 1];
+                    Point2d head = chain[0];
+                    for (int j = 0; j < segList.Count; j++)
+                    {
+                        if (used[j]) continue;
+                        Point2d a = segList[j][0];
+                        Point2d b = segList[j][1];
+                        if (a.GetDistanceTo(tail) <= joinTol)
+                        {
+                            chain.Add(b); used[j] = true; grew = true; break;
+                        }
+                        if (b.GetDistanceTo(tail) <= joinTol)
+                        {
+                            chain.Add(a); used[j] = true; grew = true; break;
+                        }
+                        if (b.GetDistanceTo(head) <= joinTol)
+                        {
+                            chain.Insert(0, a); used[j] = true; grew = true; break;
+                        }
+                        if (a.GetDistanceTo(head) <= joinTol)
+                        {
+                            chain.Insert(0, b); used[j] = true; grew = true; break;
+                        }
+                    }
+                }
+                if (chain.Count >= 2)
+                    polylinesRaw.Add(chain);
+            }
+
+            if (polylinesRaw.Count == 0)
+            {
+                statusMsg = "لم يتم العثور على خطوط أو بولي لاين صالحة للتحويل ضمن العناصر المختارة.";
+                return 0;
+            }
+
+            // Collect all scene luminaires/switches/sockets once to auto-drop Lamp Boxes & Wall Switch Boxes along converted chains
+            List<Point2d> lampCenters = new List<Point2d>();
+            List<Point2d> switchCenters = new List<Point2d>();
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                foreach (ObjectId oid in ms)
+                {
+                    Entity e = tr.GetObject(oid, OpenMode.ForRead, false) as Entity;
+                    if (e == null || e.IsErased) continue;
+                    string lyr = (e.Layer ?? "").ToUpperInvariant();
+                    if (lyr == "E-LTG-FIXT")
+                    {
+                        if (e is Circle) lampCenters.Add(new Point2d(((Circle)e).Center.X, ((Circle)e).Center.Y));
+                        else if (e is BlockReference)
+                        {
+                            try
+                            {
+                                Extents3d ex = ((BlockReference)e).GeometricExtents;
+                                lampCenters.Add(new Point2d((ex.MinPoint.X + ex.MaxPoint.X) * 0.5, (ex.MinPoint.Y + ex.MaxPoint.Y) * 0.5));
+                            }
+                            catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.ConvertLampEx", ex); }
+                        }
+                    }
+                    else if (lyr == "E-LTG-SW" && e is BlockReference)
+                    {
+                        Point3d sp = ((BlockReference)e).Position;
+                        switchCenters.Add(new Point2d(sp.X, sp.Y));
+                    }
+                }
+                tr.Commit();
+            }
+
+            // Remove original temporary CAD lines cleanly before drawing weighted Shop Conduits
+            if (eraseAfter.Count > 0)
+            {
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    for (int ei = 0; ei < eraseAfter.Count; ei++)
+                    {
+                        Entity ent = tr.GetObject(eraseAfter[ei], OpenMode.ForWrite, false) as Entity;
+                        if (ent != null && !ent.IsErased) ent.Erase(true);
+                    }
+                    tr.Commit();
+                }
+            }
+
+            int createdCount = 0;
+            ShopRouteConfig cfg = (baseCfg ?? ShopRouteConfig.CreateDefault()).Clone();
+            double attachTolU = 0.28 * unitsPerM;
+
+            for (int pi = 0; pi < polylinesRaw.Count; pi++)
+            {
+                List<Point2d> verts = polylinesRaw[pi];
+                List<ShopBoxNodeRecord> boxes = new List<ShopBoxNodeRecord>();
+                for (int li = 0; li < lampCenters.Count; li++)
+                {
+                    Point2d lc = lampCenters[li];
+                    if (IsPointNearPolylineVerts(verts, lc, attachTolU))
+                    {
+                        boxes.Add(new ShopBoxNodeRecord
+                        {
+                            BoxId = Guid.NewGuid().ToString("N").Substring(0, 6),
+                            BoxKind = "lamp_box",
+                            BoxLabelAr = DefaultBoxLabelAr("lamp_box"),
+                            X = lc.X,
+                            Y = lc.Y,
+                            AngleRad = 0.0,
+                            VerticalDropM = ComputeVerticalDropForNodeM(cfg, "lamp_box")
+                        });
+                    }
+                }
+                for (int si = 0; si < switchCenters.Count; si++)
+                {
+                    Point2d sc = switchCenters[si];
+                    if (IsPointNearPolylineVerts(verts, sc, attachTolU))
+                    {
+                        boxes.Add(new ShopBoxNodeRecord
+                        {
+                            BoxId = Guid.NewGuid().ToString("N").Substring(0, 6),
+                            BoxKind = "switch_box",
+                            BoxLabelAr = DefaultBoxLabelAr("switch_box"),
+                            X = sc.X,
+                            Y = sc.Y,
+                            VerticalDropM = ComputeVerticalDropForNodeM(cfg, "switch_box")
+                        });
+                    }
+                }
+
+                CommitShopRouteFromUI(doc, cfg, verts, boxes);
+                createdCount++;
+            }
+
+            statusMsg = string.Format(CultureInfo.InvariantCulture,
+                "تم تحويل {0} مسار من الخطوط/الأوفست والفيليت إلى شوب دروينج كامل بخصائص اللمبات والكميات والـ BOQ.",
+                createdCount);
+            return createdCount;
+        }
+
+        private static bool IsPointNearPolylineVerts(List<Point2d> verts, Point2d pt, double tolU)
+        {
+            for (int i = 0; i < verts.Count - 1; i++)
+            {
+                Point2d a = verts[i], b = verts[i + 1];
+                double dx = b.X - a.X, dy = b.Y - a.Y, l2 = dx * dx + dy * dy;
+                if (l2 < 1e-8) continue;
+                double t = Math.Max(0.0, Math.Min(1.0, ((pt.X - a.X) * dx + (pt.Y - a.Y) * dy) / l2));
+                double d = Math.Sqrt(Math.Pow(pt.X - (a.X + t * dx), 2.0) + Math.Pow(pt.Y - (a.Y + t * dy), 2.0));
+                if (d <= tolU) return true;
+            }
+            return false;
+        }
+
+        private static Dictionary<string, object> ExecuteConvertCadLinesAction(Document doc, Dictionary<string, object> args)
+        {
+            Autodesk.AutoCAD.EditorInput.PromptSelectionResult sel = doc.Editor.SelectImplied();
+            ObjectId[] ids = (sel != null && sel.Status == Autodesk.AutoCAD.EditorInput.PromptStatus.OK && sel.Value != null)
+                ? sel.Value.GetObjectIds()
+                : new ObjectId[0];
+            string msg;
+            int cnt = ConvertCadSelectionToShopRoutes(doc, ids, DictToShopConfig(args), out msg);
+            return new Dictionary<string, object> { { "ok", cnt > 0 }, { "routes_converted", cnt }, { "message", msg } };
         }
     }
 }
