@@ -3985,8 +3985,15 @@ namespace AIEngineer.AutoCAD
                 PhotometricProfile prof = def.Photometry;
                 string upName = (def.BlockName ?? "").ToUpperInvariant();
                 int stfShape = (upName.Contains("DOWNLIGHT") || upName.Contains("SPOT") || upName.Contains("DL_")) ? 0 : 1;
+                string catModel = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} ({1:0.#}W / {2:0}lm)",
+                    SanitizeStfValue(def.BlockName, "LED_Fixture"),
+                    def.Watt,
+                    def.Lumens);
                 sb.Append("[" + sec + "]\r\n");
                 sb.Append("Manufacturer=" + SanitizeStfValue(prof != null ? prof.Manufacturer : def.Manufacturer, "Generic") + "\r\n");
+                sb.Append("Model=" + catModel + "\r\n");
                 sb.Append("OrderNr=" + SanitizeStfValue(def.BlockName, "LED-36W") + "\r\n");
                 sb.Append("Name=" + SanitizeStfValue(def.BlockName, "LED_Fixture") + "\r\n");
                 if (!string.IsNullOrWhiteSpace(def.IesPath))
@@ -4055,6 +4062,160 @@ namespace AIEngineer.AutoCAD
             // MUST write UTF-8 WITHOUT BOM (or pure ASCII) because DIALux evo's StfManager.IsStfFile rejects files starting with EF BB BF BOM!
             File.WriteAllText(fullStf, sb.ToString(), new UTF8Encoding(false));
             return fullStf;
+        }
+
+        private static bool HasAnyXDataApp(Entity ent, params string[] appNames)
+        {
+            if (ent == null || appNames == null) return false;
+            for (int i = 0; i < appNames.Length; i++)
+            {
+                try
+                {
+                    using (ResultBuffer rb = ent.GetXDataForApplication(appNames[i]))
+                    {
+                        if (rb != null) return true;
+                    }
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:HasAnyXDataApp", ex); }
+            }
+            return false;
+        }
+
+        private static bool IsNonLuminaireMepOrShopBlock(
+            Transaction tr,
+            BlockReference br,
+            string blockName,
+            string layerName,
+            ProjectLegendSpecItem legSpec,
+            bool inLegendDb)
+        {
+            if (br == null) return true;
+
+            string lyrUp = (layerName ?? "").Trim().ToUpperInvariant();
+            string bnUp = (blockName ?? "").Trim().ToUpperInvariant();
+
+            if (HasAnyXDataApp(br,
+                "AIENG_SHOP_BOX", "AIENG_SHOP_ROUTE", "AIENG_SHOP_FITTING", "AIENG_SHOP_TAG",
+                "AIENG_DYN_ROOM", "AIENG_DYN_OPENING", "AIENG_DYN_WALL", "AIENG_DYN_COL"))
+                return true;
+
+            if (inLegendDb && legSpec != null && !string.IsNullOrWhiteSpace(legSpec.Category))
+            {
+                string catLow = legSpec.Category.Trim().ToLowerInvariant();
+                if (catLow == "switches" || catLow == "switch" ||
+                    catLow == "sockets" || catLow == "socket" || catLow == "power" ||
+                    catLow == "panel" || catLow == "panels" || catLow == "distribution" ||
+                    catLow == "conduit" || catLow == "box" || catLow == "boxes" || catLow == "cable")
+                    return true;
+            }
+
+            if (lyrUp.StartsWith("_AI_", StringComparison.Ordinal))
+            {
+                bool isExplicitShopLuminaire =
+                    lyrUp == "_AI_SHOP_DEVS" && bnUp == "AIENG_SHOP_DEV_LUMINAIRE";
+                if (!isExplicitShopLuminaire) return true;
+            }
+
+            if (lyrUp == "E-LTG-SW" || lyrUp == "E-LTG-SW-BOX" || lyrUp == "E-LTG-WIRE" ||
+                lyrUp == "E-PWR-SOCK" || lyrUp == "E-PWR-WIRE" || lyrUp == "E-PANEL" || lyrUp == "E-PWR-PANEL" ||
+                lyrUp == "A-ROOMS" || lyrUp == "A-WALL" || lyrUp == "A-WALLS" ||
+                lyrUp == "A-DOOR" || lyrUp == "A-DOORS" || lyrUp == "A-WIND" || lyrUp == "A-WINDOWS" ||
+                lyrUp == "A-FURN" || lyrUp == "DEFPOINTS" ||
+                lyrUp.Contains("-SW") || lyrUp.Contains("_SW") || lyrUp.Contains("SWITCH") ||
+                lyrUp.Contains("SOCK") || lyrUp.Contains("RECEPT") || lyrUp.Contains("OUTLET") ||
+                lyrUp.Contains("WIRE") || lyrUp.Contains("CABLE") || lyrUp.Contains("CONDUIT") ||
+                lyrUp.Contains("TRAY") || lyrUp.Contains("DUCT") ||
+                lyrUp.Contains("PANELBOARD") || lyrUp.Contains("DB_PANEL") || lyrUp.Contains("MDB") || lyrUp.Contains("SMDB"))
+                return true;
+
+            if (bnUp.StartsWith("AIENG_SHOP_DEV_", StringComparison.Ordinal))
+                return bnUp != "AIENG_SHOP_DEV_LUMINAIRE";
+
+            if (bnUp.StartsWith("AIENG_SHOP_", StringComparison.Ordinal) ||
+                bnUp.StartsWith("AIENG_DYN_", StringComparison.Ordinal) ||
+                bnUp.StartsWith("EL_SW", StringComparison.Ordinal) ||
+                bnUp.StartsWith("EL_SOCK", StringComparison.Ordinal) ||
+                bnUp.StartsWith("EL_DB", StringComparison.Ordinal) ||
+                bnUp.StartsWith("SW_", StringComparison.Ordinal) ||
+                bnUp.StartsWith("SOCK_", StringComparison.Ordinal) ||
+                bnUp.StartsWith("DB_", StringComparison.Ordinal) ||
+                bnUp.StartsWith("MDB", StringComparison.Ordinal) ||
+                bnUp.StartsWith("SMDB", StringComparison.Ordinal))
+                return true;
+
+            if (bnUp.Contains("SWITCH") || bnUp.Contains("SOCKET") || bnUp.Contains("RECEPT") ||
+                bnUp.Contains("OUTLET") || bnUp.Contains("DIMMER") ||
+                bnUp.Contains("LAMP_BOX") || bnUp.Contains("SWITCH_BOX") ||
+                bnUp.Contains("PULL_BOX") || bnUp.Contains("PULLBOX") ||
+                bnUp.Contains("BACK_BOX") || bnUp.Contains("BACKBOX") ||
+                bnUp.Contains("JUNCTION") || bnUp.Contains("CONDUIT") || bnUp.Contains("FLEX_WHIP") ||
+                bnUp.Contains("DB_PANEL") || bnUp.Contains("PANELBOARD") || bnUp.Contains("PANEL_BOARD") ||
+                bnUp.Contains("DISTRIBUTION") || bnUp.Contains("BREAKER") || bnUp.Contains("MCCB") ||
+                bnUp.EndsWith("_BOX", StringComparison.Ordinal) ||
+                bnUp.EndsWith("_SW", StringComparison.Ordinal))
+                return true;
+
+            return false;
+        }
+
+        private static void TryReadAttributeLuminaireWattsLumens(Transaction tr, BlockReference br, ref double wattOpt, ref double lumOpt)
+        {
+            if (tr == null || br == null || br.AttributeCollection == null) return;
+            foreach (ObjectId attId in br.AttributeCollection)
+            {
+                if (attId.IsErased) continue;
+                AttributeReference att = tr.GetObject(attId, OpenMode.ForRead) as AttributeReference;
+                if (att == null || att.IsErased) continue;
+                string tag = (att.Tag ?? "").Trim().ToUpperInvariant();
+                string val = (att.TextString ?? "").Trim();
+                if (string.IsNullOrEmpty(val)) continue;
+                Match m = Regex.Match(val, @"(\d{1,6}(?:\.\d+)?)");
+                if (!m.Success) continue;
+                double num;
+                if (!double.TryParse(m.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out num) || num <= 0.0) continue;
+                if (wattOpt <= 0.0 && (tag == "WATT" || tag == "WATTS" || tag == "W" || tag == "LOAD" || tag == "POWER"))
+                    wattOpt = num;
+                else if (lumOpt <= 0.0 && (tag == "LUMEN" || tag == "LUMENS" || tag == "FLUX" || tag == "LM"))
+                    lumOpt = num;
+            }
+        }
+
+        private static void CleanDialuxBackgroundDatabase(Database outDb)
+        {
+            if (outDb == null) return;
+            using (Transaction tr = outDb.TransactionManager.StartTransaction())
+            {
+                BlockTable bt = (BlockTable)tr.GetObject(outDb.BlockTableId, OpenMode.ForRead);
+                BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForWrite);
+                foreach (ObjectId id in ms)
+                {
+                    if (id.IsErased) continue;
+                    Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
+                    if (ent == null || ent.IsErased) continue;
+                    string lyr = (ent.Layer ?? "").Trim().ToUpperInvariant();
+                    bool remove = lyr.StartsWith("_AI_", StringComparison.Ordinal) ||
+                                  lyr == "E-LTG-SW" || lyr == "E-LTG-SW-BOX" || lyr == "E-LTG-WIRE" ||
+                                  lyr == "E-PWR-SOCK" || lyr == "E-PWR-WIRE" || lyr == "E-PANEL" || lyr == "E-PWR-PANEL" ||
+                                  HasAnyXDataApp(ent, "AIENG_SHOP_ROUTE", "AIENG_SHOP_BOX", "AIENG_SHOP_FITTING", "AIENG_SHOP_TAG");
+                    if (!remove && ent is BlockReference)
+                    {
+                        BlockReference br = (BlockReference)ent;
+                        string bn = ResolveBlockName(tr, br);
+                        if (IsNonLuminaireMepOrShopBlock(tr, br, bn, ent.Layer, null, false))
+                            remove = true;
+                    }
+                    if (remove)
+                    {
+                        try
+                        {
+                            ent.UpgradeOpen();
+                            ent.Erase(true);
+                        }
+                        catch (System.Exception ex) { CadDiagnosticLog.Warn("CadLightingAndDialuxTools:HasAnyXDataApp", ex); }
+                    }
+                }
+                tr.Commit();
+            }
         }
 
         private static Dictionary<string, object> ExportDialuxStf(Document doc, Dictionary<string, object> args)
@@ -4131,6 +4292,9 @@ namespace AIEngineer.AutoCAD
                     ProjectLegendSpecItem legSpec;
                     bool inLegendDb = TryGetProjectLegendSpec(doc, bn, out legSpec);
 
+                    if (IsNonLuminaireMepOrShopBlock(tr, br, bn, ent.Layer, legSpec, inLegendDb))
+                        continue;
+
                     if (!string.IsNullOrWhiteSpace(blockFilter))
                     {
                         if (!string.Equals(bn, blockFilter, StringComparison.OrdinalIgnoreCase) && !MatchesPatternOrSubstring(bn, blockFilter))
@@ -4147,7 +4311,9 @@ namespace AIEngineer.AutoCAD
                         bool looksLighting = lyrUp.Contains("LTG") || lyrUp.Contains("LIGHT") || lyrUp.Contains("LUMIN") ||
                                              bnUp.Contains("LED") || bnUp.Contains("LIGHT") || bnUp.Contains("LAMP") ||
                                              bnUp.Contains("LUMIN") || bnUp.Contains("FIXT") || bnUp.Contains("DOWNLIGHT") ||
-                                             bnUp.Contains("PANEL") ||
+                                             bnUp.Contains("SPOT") || bnUp.Contains("BATTEN") ||
+                                             bnUp.Contains("LED_PANEL") || bnUp.Contains("LIGHT_PANEL") || bnUp.Contains("FLAT_PANEL") ||
+                                             (bnUp.Contains("PANEL") && (bnUp.Contains("60") || bnUp.Contains("120") || bnUp.Contains("30"))) ||
                                              (inLegendDb && string.Equals(legSpec.Category, "lighting", StringComparison.OrdinalIgnoreCase));
                         if (!looksLighting) continue;
                     }
@@ -4178,6 +4344,25 @@ namespace AIEngineer.AutoCAD
                                     bn.IndexOf("DOWNLIGHT", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                     bn.IndexOf("PANEL", StringComparison.OrdinalIgnoreCase) >= 0;
                                 bool hasSpec = false;
+                                if (!inLegendDb)
+                                {
+                                    double attrW = 0.0, attrLm = 0.0;
+                                    TryReadAttributeLuminaireWattsLumens(tr, br, ref attrW, ref attrLm);
+                                    if (attrW > 0.1)
+                                    {
+                                        w = attrW;
+                                        lm = attrLm > 10.0 ? attrLm : Math.Round(attrW * 100.0, 0);
+                                        presetProf.Watts = w;
+                                        presetProf.TotalLumens = lm;
+                                        hasKnownPreset = true;
+                                    }
+                                    else if (attrLm > 10.0)
+                                    {
+                                        lm = attrLm;
+                                        presetProf.TotalLumens = lm;
+                                        hasKnownPreset = true;
+                                    }
+                                }
                                 if (inLegendDb && legSpec != null && ((legSpec.Watt.HasValue && legSpec.Watt.Value > 0.0) || (legSpec.Lumens.HasValue && legSpec.Lumens.Value > 10.0)))
                                 {
                                     presetProf = BuildPhotometricProfileFromLegendSpec(legSpec, presetProf, null, null);
@@ -4537,6 +4722,7 @@ namespace AIEngineer.AutoCAD
                 using (DocumentLock dl = doc.LockDocument())
                 using (Database outDb = db.Wblock())
                 {
+                    CleanDialuxBackgroundDatabase(outDb);
                     outDb.SaveAs(dwgCopy, DwgVersion.Current);
                 }
                 result["dwg_background_path"] = dwgCopy;
@@ -5174,10 +5360,16 @@ namespace AIEngineer.AutoCAD
                 {
                     if (id.IsErased) continue;
                     BlockReference br = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
-                    if (br == null) continue;
+                    if (br == null || IsAiAnnotationLayer(br.Layer)) continue;
                     string lyrUp = (br.Layer ?? "").ToUpperInvariant();
                     string bn = ResolveBlockName(tr, br);
-                    if (!lyrUp.Contains("LTG") && !lyrUp.Contains("LIGHT") && bn.ToUpperInvariant().IndexOf("LED_", StringComparison.Ordinal) < 0)
+                    ProjectLegendSpecItem reLeg;
+                    bool inReLeg = TryGetProjectLegendSpec(doc, bn, out reLeg);
+                    if (IsNonLuminaireMepOrShopBlock(tr, br, bn, br.Layer, reLeg, inReLeg))
+                        continue;
+                    if (!lyrUp.Contains("LTG") && !lyrUp.Contains("LIGHT") && !lyrUp.Contains("LUMIN") &&
+                        bn.ToUpperInvariant().IndexOf("LED_", StringComparison.Ordinal) < 0 &&
+                        !(inReLeg && reLeg != null && string.Equals(reLeg.Category, "lighting", StringComparison.OrdinalIgnoreCase)))
                         continue;
                     double fx = br.Position.X / unitsPerM;
                     double fy = br.Position.Y / unitsPerM;

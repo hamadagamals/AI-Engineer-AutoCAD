@@ -160,7 +160,7 @@
     "integrations/autocad_context_plugin/CadElectricalShopDrawingUI.cs": "5e4178876232120bdf1bdce9b2ed3789f45602c889064e358baaabff30f9d590",
     "integrations/autocad_context_plugin/CadGeometryQaAndLayoutTools.cs": "5b5ed3ad5a3efc22a0dda34dd2fdffbf1ac52b21fbb6f10032af068033837ac2",
     "integrations/autocad_context_plugin/CadGuidedInventoryTools.cs": "39f822b6a4814a5faa41dc5d58decb1adb8abd25e09e9661f7661753be80fd15",
-    "integrations/autocad_context_plugin/CadLightingAndDialuxTools.cs": "21dcdabfd6b195b73ac1a255b92a7d4f3e54fe49c0dfbfe468011dd158f30384",
+    "integrations/autocad_context_plugin/CadLightingAndDialuxTools.cs": "130ae59032aa0dc6a9eff5896586b2de47eb70eda0568e7ed56bf69f25e59334",
     "integrations/autocad_context_plugin/CadLiveBoqAndManpowerEngine.cs": "868ceb0d20f828c5bd505f3e50762ac7931890222444c7eaeac0f29b760aef50",
     "integrations/autocad_context_plugin/CadLvCalculationsTools.cs": "ad77e30d118fde830611f7f48ffd095d2bd5195ded05e05bc136413f06abb965",
     "integrations/autocad_context_plugin/CadMepAndTakeoffTools.cs": "48be030b9871f71ae9bacdefb8eac5bd492ea8438d709994133ebf4f8ceb0d06",

@@ -2585,6 +2585,30 @@ namespace AcCoreRegressionHarness
                 });
                 AssertTrue(GetBoolVal(r17jLtg, "ok"), "Test 17J lighting failed");
 
+                // Place switches, sockets, DB panel, and Shop Drawing lamp box to ensure DIALux STF export strictly excludes non-luminaires
+                Dictionary<string, object> r17jMep = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "design_electrical_floorplan",
+                    new Dictionary<string, object>
+                    {
+                        { "mode", "all" },
+                        { "draw_wires", false },
+                        { "replace_existing", true },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17jMep, "ok"), "Test 17J MEP switches/DB failed");
+
+                Dictionary<string, object> r17jShopBox = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "place_box" },
+                        { "box_kind", "lamp_box" },
+                        { "point", new double[] { 2.0, 2.0, 0.0 } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r17jShopBox, "ok"), "Test 17J shop lamp box place failed");
+
                 string stf17j = Path.Combine(Path.GetTempPath(), "ai_eng_test17j_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".stf");
                 Dictionary<string, object> r17jStf = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
                     doc, "export_dialux_stf",
@@ -2607,8 +2631,12 @@ namespace AcCoreRegressionHarness
                            stf17jText.IndexOf("Load=12", StringComparison.OrdinalIgnoreCase) >= 0 &&
                            stf17jText.IndexOf("Flux=1100", StringComparison.OrdinalIgnoreCase) >= 0 &&
                            stf17jText.IndexOf("Bedroom", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                           stf17jText.IndexOf("Height=3.000", StringComparison.OrdinalIgnoreCase) >= 0,
-                    "Test 17J STF missing true 15W/12W specs or clean ASCII room names");
+                           stf17jText.IndexOf("Height=3.000", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                           stf17jText.IndexOf("EL_SW_", StringComparison.OrdinalIgnoreCase) < 0 &&
+                           stf17jText.IndexOf("EL_DB_PANEL", StringComparison.OrdinalIgnoreCase) < 0 &&
+                           stf17jText.IndexOf("EL_SOCK_", StringComparison.OrdinalIgnoreCase) < 0 &&
+                           stf17jText.IndexOf("AIENG_SHOP_LAMP_BOX", StringComparison.OrdinalIgnoreCase) < 0,
+                    "Test 17J STF missing true specs or leaked switches/panels/boxes into DIALux STF");
                 string dwg17j = GetStrVal(r17jStf, "dwg_background_path");
                 AssertTrue(!string.IsNullOrEmpty(dwg17j) && File.Exists(dwg17j), "Test 17J expected clean DWG background export");
                 IList ies17jList = r17jStf.ContainsKey("ies_files") ? r17jStf["ies_files"] as IList : null;
