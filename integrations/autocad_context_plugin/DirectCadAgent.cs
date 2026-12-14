@@ -1274,6 +1274,7 @@ namespace AIEngineer.AutoCAD
                    n == "export_dialux_stf" ||
                    n == "calculate_lv_electrical" ||
                    n == "build_distribution_network_and_sld" ||
+                   n == "autolisp_assistant" ||
                    n == "design_panel_manufacturing_layout";
         }
 
@@ -2775,7 +2776,8 @@ namespace AIEngineer.AutoCAD
                 "- Full Project MV/LV Distribution, Cable Routing, Landscape & Master SLD (`build_distribution_network_and_sld`): build complete hierarchy (`RMU -> TX -> MDB -> GEN/ATS -> SMDB -> DB / Feeder Pillar / Landscape Pole`), hydrate DB demand loads from `project_database.json`, size transformers/generators/ATS/buried landscape feeders/bus Isc/cumulative VD%, draw `_AI_MASTER_SLD` + `_AI_FEEDER_SCHEDULE`, and export multi-sheet `.xlsx`.\n" +
                 "- Attributes, Text, Geometry, QA/Cleanup, Block Library & Layouts/PDF: `manage_attributes` (extract/update/sync block attributes via Excel), `text_tools` (batch find/replace, directional auto-numbering, text style/height standardize), `advanced_geometry_ops` (align, distribute, rectangular/polar array, offset, revision_cloud, explode), `drawing_qa_cleanup` (duplicate block detector, overkill duplicate lines, purge unused, standardize ByLayer, DWG revision compare with clouds + Excel diff, FILEDIA/PICKFIRST guard), `layout_and_plot_tools` (list/create scaled Layouts + Viewports + Title Block, batch plot PDF via DWG To PDF.pc3), `manage_block_library` (persistent Wblock save/list/insert company blocks across drawings)\n" +
                 "- Modify & Manage: `modify_entities`, `undo_last_action`, `copy_entities`, `delete_entities`, `manage_layers`, `duplicate_drawing`, `zoom_view`, `approve_or_rollback_preview`\n" +
-                "- Measure & Compare: `measure_and_compare` (distances, center-to-center vs clear edge-to-edge gap, overlap detection, entity group totals/areas/lengths/extents comparison)\n\n" +
+                "- Measure & Compare: `measure_and_compare` (distances, center-to-center vs clear edge-to-edge gap, overlap detection, entity group totals/areas/lengths/extents comparison)\n" +
+                "- Autonomous AutoLISP & Dynamic Block Studio: `autolisp_assistant` (write/validate/trial-test/auto-debug AutoLISP code inside AutoCAD, purge temporary LISP symbols from memory to keep AutoCAD lightweight, save lazy-loaded custom commands to library, convert selected shapes or multi-state specs into Dynamic/Parametric blocks, and switch/flip/resize native or AI dynamic blocks)\n\n" +
                 "MANDATORY ENGINEERING RULES:\n" +
                 "1. NEVER say 'I cannot draw', 'I am read-only', 'Switch to Project Agent', or 'I lack drawing access'. You HAVE full read/write/select CAD tools right here!\n" +
                 "2. CHECK UNITS & REAL DRAWING SPACE FIRST: Before drawing, selecting, or answering questions about an existing drawing, call `inspect_drawing` to read `insunits`, `units_per_cm`, `units_per_m`, `current_space`, `named_blocks_total`, `named_visible_blocks_total`, `anonymous_system_blocks_total`, `named_block_counts`, `anonymous_or_system_block_counts`, `paperspace_layouts`, `recent_tail_layer_counts`, `recent_tail_entities`, and `extents`. Convert metric units cleanly (`value_in_drawing_units = cm * units_per_cm` = `m * units_per_m`). Note: when `insunits` is `Undefined` (unitless, `code=0`), check existing extents/entities and mention the scale used!\n" +
@@ -2887,6 +2889,11 @@ namespace AIEngineer.AutoCAD
                 "   - BOTH `create_dynamic_room` and `dynamic_architecture` operate on the **unified interactive Dynamic Architecture Engine** (cyan push/pull directional arrows on ALL 4 walls + all 4 corners + movable/resizable Door & Window blocks with cyan width arrows & thickness control + auto light-gray dimensions)!\n" +
                 "   - For a single new room request ('غرفة 4 في 6 dynamic بباب وشباك'), call `create_dynamic_room(width_m: 6, depth_m: 4, has_door: true, has_window: true)` — then ANY follow-up change (making L-shape at ANY corner via `split_wall` or corner drag, adding ONE OR MORE U-notches anywhere via `add_notch_u`, curving any wall via `set_edge_curve`, changing wall thickness via `set_wall_thickness`, adding a 2nd/3rd window via `add_window`, deleting a window/door via `modify_opening_at(delete: true)`, changing door/window width or thickness via `modify_door`/`modify_window`) works directly on that exact room via `dynamic_architecture`!\n" +
                 "   - Tell the engineer clearly that ALL 4 walls and the door/window show live cyan arrows immediately when selected, and right-clicking (or hovering) ANY wall/corner/opening grip (or running `AIENGDYNARCH`) opens 1-click tools for L-shape in any corner, multiple U-notches anywhere, curves, wall thickness, door/window width & thickness, and adding extra windows!\n" +
+                "6y. AUTONOMOUS AUTOLISP CODER, SELF-TESTER & DYNAMIC/PARAMETRIC BLOCK STUDIO (`autolisp_assistant` + AutoCAD commands `AIENGLISP` / `AIENGLISPPURGE` / `AIENGBLOCK`):\n" +
+                "   - Whenever the engineer asks to program custom AutoLISP logic/commands, draw custom parametric/non-standard CAD geometry via LISP, test/fix a LISP routine automatically until verified, save commands to their lightweight command library, OR convert selected shapes/specs into a Dynamic/Parametric Block with states/flip/size switching: ALWAYS call `autolisp_assistant`!\n" +
+                "   - **MANDATORY SELF-TEST & ITERATE LOOP:** When authoring new AutoLISP code, ALWAYS write pure `(entmakex '((0 . \"...\") ...))` / `(entmod)` / ActiveX `(vla-*)` (AVOID `(command ...)` during synchronous `test_and_run` because AutoCAD rejects interactive commands inside API context!). Test it FIRST with `autolisp_assistant(action: 'test_and_run', trial_only: true, cleanup_memory: true, code: '...')` (or `trial_only: false` when drawing final result for the user). If `ok: false`, inspect the exact `error` and `hint`, fix the LISP code automatically in your next tool call, and re-test until `ok: true` and `created_count` / `lisp_result` / `capture_visual_view` verify it is 100% accurate BEFORE saving (`action: 'save_command'`)!\n" +
+                "   - **Lightweight RAM / Cache Discipline:** Keep `cleanup_memory: true` (default) on one-shot/trial runs and `lazy_load: true`, `unload_after_run: true` when saving commands so AutoCAD never slows down. Call `action: 'purge_memory'` or `'unload_command'` whenever asked to free LISP RAM.\n" +
+                "   - **Dynamic & Parametric Blocks:** To turn selected entities into a multi-state Dynamic/Parametric block (with flip/90°-rotate or custom states), call `autolisp_assistant(action: 'create_parametric_block', selected_only: true, block_name: '...', add_flip_state: true, ...)`. To inspect or switch states/dimensions/native properties of any Dynamic Block (`Visibility1`, `Distance1`, `state_name`, `next_state`, `flip_x`, `width_m`), call `inspect_dynamic_block` / `update_dynamic_block`!\n" +
                 "7. SAFE COPYING OUTSIDE LARGE DRAWINGS & FRAMING: Whenever asked to copy elements outside the drawing ('نسخة خارج المخطط') or put ONE frame/box around them ('مربع واحد'), use `copy_entities` with `entity_type: \"BlockReference\"` (or handles/filters), `auto_offset_outside: \"right\"`, `draw_frame: true` + concise `frame_label` if they want one bounding box around all copies, and `select_copied: true` / `zoom: true`.\n" +
                 "8. GEOMETRY PRECISION & SELF-VERIFICATION: When placing shapes side-by-side at a clear distance, inspect the exact `bounds` returned by `draw_entities` and call `measure_and_compare` (mode='distance'); if ANY coordinate or gap differs from what the engineer requested, IMMEDIATELY correct it using `modify_entities` BEFORE giving your final answer!\n" +
                 "9. STRICT TRUTH & NO HALLUCINATION: NEVER invent wattage/VA ratings or panel loads or claim you extracted/invented specs, coordinates/schedules/BOQ, built MV/LV SLD/feeder calculations, calculated/distributed lighting, exported `.stf`/Excel/PDF files, cleaned/purged/compared drawings, added arrows/tables/clouds, deleted, aligned, arrayed, separated, selected, renamed, converted into a block, or drew anything unless the corresponding tool (`build_distribution_network_and_sld`, `guided_circuit_inventory`, `lighting_design_engine`, `export_dialux_stf`, `extract_load_schedule`, `quantity_takeoff`, `manage_attributes`, `text_tools`, `advanced_geometry_ops`, `drawing_qa_cleanup`, `layout_and_plot_tools`, `manage_block_library`, `export_to_excel`, `import_excel_table`, `annotate_block_coordinates`, `draw_block_legend`, `draw_entities`, `delete_entities`, `copy_entities`, `modify_entities`, `create_block`, `convert_matching_shapes_to_block`, `select_entities`, `zoom_view`) ACTUALLY ran and returned `ok: true` in this turn! NEVER copy or write bracketed logs like `[Executed tools in AutoCAD: ...]` in your reply!\n" +
@@ -3090,6 +3097,18 @@ namespace AIEngineer.AutoCAD
                     "manage_layers", "measure_and_compare", "approve_or_rollback_preview", "duplicate_drawing");
                 if (ContainsAnyKeyword(low, "template", "قالب"))
                     AddToolNames(allowed, "execute_template");
+            }
+
+            if (ContainsAnyKeyword(low,
+                "ليسب", "لسب", "لسبات", "اوتوليسپ", "اتوليسپ", "أوتوليسپ", "اوتوليسب", "أوتوليسب", "اتوليسب", "سكريبت", "برمجة", "برمج", "كود",
+                "امر جديد", "أمر جديد", "اوامر مخصصة", "أوامر مخصصة", "مكتبة الاوامر", "مكتبة الأوامر", "تفريغ الذاكرة", "تفريغ الكاش", "خفف",
+                "بلوك ديناميك", "بلوك بارامتري", "تبديل حالة", "حالات البلوك", "اقلب البلوك",
+                "lisp", "autolisp", "vlisp", "defun", "entmake", "entmakex", "lsp", "dynamic block", "parametric block", "visibility", "purge lisp", "unload lisp", "custom command"))
+            {
+                matchedDomain = true;
+                AddToolNames(allowed,
+                    "autolisp_assistant", "create_block", "convert_matching_shapes_to_block", "modify_entities", "delete_entities",
+                    "capture_visual_view", "undo_last_action");
             }
 
             if (ContainsAnyKeyword(low,
@@ -4717,6 +4736,50 @@ namespace AIEngineer.AutoCAD
                     { "unit_price", Prop("number", "Optional unit price for estimated cost calculation.") },
                     { "export_excel", Prop("boolean", "Export full unified Shop + Arch + Manpower workbook to .xlsx.") }
                 })));
+
+            tools.Add(Tool("autolisp_assistant",
+                "Autonomous AutoLISP Self-Testing Sandbox, Lightweight Command Library & Dynamic/Parametric Block Studio: validates & executes AutoLISP synchronously inside AutoCAD with full error capture and Undo rollback (action='test_and_run' / 'trial_run' — ALWAYS prefer entmakex/vla-* over interactive (command)), automatically purges temporary LISP symbols & runs (gc) so AutoCAD stays lightweight (cleanup_memory=true, purge_memory, unload_command), saves verified lazy-loaded commands to library (save_command, run_saved_command, list_commands, delete_command), inspects native AutoCAD Dynamic Blocks (inspect_dynamic_block), converts selected shapes or multi-state definitions into Parametric/Dynamic blocks (create_parametric_block), and updates visibility states, flip, scale/width/height, or native DynamicBlockReferenceProperty values (update_dynamic_block).",
+                ObjSchema(new Dictionary<string, object>
+                {
+                    { "action", Prop("string", "Action: 'validate', 'test_and_run', 'trial_run', 'execute', 'save_command', 'run_saved_command', 'list_commands', 'unload_command', 'purge_memory', 'delete_command', 'inspect_dynamic_block', 'create_parametric_block', 'update_dynamic_block', or 'status'.") },
+                    { "code", Prop("string", "AutoLISP source code to validate, trial-test, execute, or save. Prefer (entmakex ...) / (vla-*) for synchronous verification.") },
+                    { "invoke_expr", Prop("string", "Optional LISP call expression to evaluate right after loading code (e.g. '(c:MY_CMD)' or '(draw_custom 2.5)').") },
+                    { "trial_only", Prop("boolean", "If true, runs test live inside AutoCAD, captures result/created entity preview, then automatically rolls back all test entities.") },
+                    { "cleanup_memory", Prop("boolean", "Unbind loaded temporary LISP symbols via (setq sym nil) + (gc) after running so AutoCAD RAM stays clean (default true).") },
+                    { "sync_command_guard", Prop("boolean", "Reject bare interactive (command ...) during synchronous API trial runs with a rewrite hint (default true).") },
+                    { "verify_before_save", Prop("boolean", "Run an isolated trial verification automatically before saving a pure-LISP command (default true).") },
+                    { "command_name", Prop("string", "Uppercase saved command identifier (e.g. 'MY_CUSTOM_TRAY') for save_command, run_saved_command, unload_command, or delete_command.") },
+                    { "title_ar", Prop("string", "Arabic display title for saved command.") },
+                    { "description", Prop("string", "Technical description of what the saved command does.") },
+                    { "category", Prop("string", "'geometry', 'dynamic_block', 'shop_drawing', 'calculation', or 'utility'.") },
+                    { "params_hint", Prop("string", "Usage/parameter hint for saved command.") },
+                    { "lazy_load", Prop("boolean", "Keep saved command unloaded on disk and load on demand only (default true).") },
+                    { "unload_after_run", Prop("boolean", "Automatically free LISP symbols from RAM after running saved command (default true).") },
+                    { "block_name", Prop("string", "Target or new block name for inspect_dynamic_block, create_parametric_block, or update_dynamic_block.") },
+                    { "handle", Prop("string", "Specific BlockReference hex handle for inspect_dynamic_block or update_dynamic_block.") },
+                    { "handles", ArrProp("string", "Explicit entity handles to convert via create_parametric_block.") },
+                    { "selected_only", Prop("boolean", "Use currently selected AutoCAD objects (default true).") },
+                    { "replace_selection", Prop("boolean", "Replace selected source entities with the newly created parametric block (default true).") },
+                    { "default_state_name", Prop("string", "Display name for initial state when creating parametric block from selection (default 'قياسي').") },
+                    { "add_flip_state", Prop("boolean", "Automatically add a mirrored 'معكوس (Flip)' visibility state when converting selected shapes.") },
+                    { "add_rotate_90_state", Prop("boolean", "Automatically add a 90-deg rotated visibility state when converting selected shapes.") },
+                    { "states", new Dictionary<string, object> { { "type", "array" }, { "description", "Optional array of state objects [{name, entities}] when building multi-state parametric blocks from scratch." }, { "items", new Dictionary<string, object> { { "type", "object" } } } } },
+                    { "entities", new Dictionary<string, object> { { "type", "array" }, { "description", "Single-state entity specs when not using selected_only or states[]." }, { "items", new Dictionary<string, object> { { "type", "object" } } } } },
+                    { "base_point", ArrProp("number", "Optional [x, y] or [x, y, z] origin for create_parametric_block.") },
+                    { "insert_at", ArrProp("number", "Optional [x, y] placement coordinates for create_parametric_block.") },
+                    { "state_name", Prop("string", "Target visibility state name for update_dynamic_block.") },
+                    { "state_index", Prop("integer", "Target zero-based state index for update_dynamic_block.") },
+                    { "next_state", Prop("boolean", "Cycle to the next visibility state on the target parametric block.") },
+                    { "flip_x", Prop("boolean", "Mirror flip along X axis for update_dynamic_block.") },
+                    { "flip_y", Prop("boolean", "Mirror flip along Y axis for update_dynamic_block.") },
+                    { "width_m", Prop("number", "Parametric width reference/target in meters.") },
+                    { "height_m", Prop("number", "Parametric height reference/target in meters.") },
+                    { "scale_x", Prop("number", "Explicit X scale multiplier for update_dynamic_block.") },
+                    { "scale_y", Prop("number", "Explicit Y scale multiplier for update_dynamic_block.") },
+                    { "rotation_deg", Prop("number", "Block rotation angle in degrees for update_dynamic_block.") },
+                    { "lisp_generator", Prop("string", "Optional saved LISP command name associated with a parametric block.") },
+                    { "properties", new Dictionary<string, object> { { "type", "object" }, { "description", "Native AutoCAD Dynamic Block property map (e.g. {'Visibility1': 'Open', 'Distance1': 2.0})." } } }
+                }, new string[] { "action" })));
 
             return tools;
         }

@@ -168,7 +168,7 @@ namespace AcCoreRegressionHarness
                     }
                 }
                 ed.WriteMessage("\nAUTOCAD_TOOLS=" + specs.Count + "|SCHEMA_ERRORS=" + (coreSchemaErrors + newToolDescErrors) + "\n");
-                AssertTrue(specs.Count == 50, "Expected 50 tools, got " + specs.Count);
+                AssertTrue(specs.Count == 51, "Expected 51 tools, got " + specs.Count);
                 AssertTrue(coreSchemaErrors == 0 && newToolDescErrors == 0, "Schema errors found");
 
                 MethodInfo selectSpecs = agentType.GetMethod("SelectRelevantToolSpecs", flags);
@@ -4076,6 +4076,131 @@ namespace AcCoreRegressionHarness
                     "Test 25 route_boq_and_select failed: " + jss.Serialize(r25CircBoq));
 
                 ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO|SINGLE_LINE_CLR_CROSS|AC_BOX|IEC_WALL_SW|OFFSET_FILLET|SMALL_CUT_MERGE|FILLET_RENUM|TRAY_BLOCK_JUNCT|ROUTE_BOQ_SELECT\n");
+
+                // TEST26: Autonomous AutoLISP Sandbox, Self-Test Rollback, Lightweight Library & Parametric Dynamic Block Studio
+                Dictionary<string, object> r26BadSyntax = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "autolisp_assistant",
+                    new Dictionary<string, object> { { "action", "validate" }, { "code", "(defun c:BAD () (+ 1 2" } }
+                });
+                AssertTrue(!GetBoolVal(r26BadSyntax, "ok") && GetStrVal(r26BadSyntax, "stage") == "syntax_check", "Test 26 unbalanced paren check failed");
+
+                Dictionary<string, object> r26Sec = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "autolisp_assistant",
+                    new Dictionary<string, object> { { "action", "validate" }, { "code", "(startapp \"notepad.exe\")" } }
+                });
+                AssertTrue(!GetBoolVal(r26Sec, "ok") && GetStrVal(r26Sec, "stage") == "security_check", "Test 26 security blocklist check failed");
+
+                Dictionary<string, object> r26CmdGuard = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "autolisp_assistant",
+                    new Dictionary<string, object> { { "action", "test_and_run" }, { "code", "(command \"._LINE\" \"0,0\" \"1,1\" \"\")" } }
+                });
+                AssertTrue(!GetBoolVal(r26CmdGuard, "ok") && GetStrVal(r26CmdGuard, "stage") == "sync_command_hint", "Test 26 sync command guard failed");
+
+                Dictionary<string, object> r26RuntimeRollback = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "autolisp_assistant",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "test_and_run" },
+                        { "code", "(progn (entmakex '((0 . \"CIRCLE\") (10 80.0 10.0 0.0) (40 . 1.0))) (/ 1 0))" }
+                    }
+                });
+                AssertTrue(!GetBoolVal(r26RuntimeRollback, "ok") && GetStrVal(r26RuntimeRollback, "stage") == "runtime_error" && GetBoolVal(r26RuntimeRollback, "rollback_applied"),
+                    "Test 26 runtime error rollback failed: " + jss.Serialize(r26RuntimeRollback));
+
+                Dictionary<string, object> r26Trial = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "autolisp_assistant",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "test_and_run" },
+                        { "trial_only", true },
+                        { "cleanup_memory", true },
+                        { "code", "(entmakex '((0 . \"CIRCLE\") (10 82.0 10.0 0.0) (40 . 1.25)))" }
+                    }
+                });
+                AssertTrue(GetBoolVal(r26Trial, "ok") && GetIntVal(r26Trial, "created_count") == 1 && GetBoolVal(r26Trial, "rollback_applied") && GetBoolVal(r26Trial, "memory_cleaned"),
+                    "Test 26 LISP trial_only verification failed: " + jss.Serialize(r26Trial));
+
+                string t26LispCode = "(defun c:AI_TEST_BOX () (entmakex '((0 . \"LWPOLYLINE\") (100 . \"AcDbEntity\") (100 . \"AcDbPolyline\") (90 . 4) (70 . 1) (10 85.0 10.0) (10 87.0 10.0) (10 87.0 12.0) (10 85.0 12.0))))";
+                Dictionary<string, object> r26Save = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "autolisp_assistant",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "save_command" },
+                        { "command_name", "AI_TEST_BOX" },
+                        { "title_ar", "مربع اختبار" },
+                        { "category", "geometry" },
+                        { "verify_before_save", true },
+                        { "lazy_load", true },
+                        { "unload_after_run", true },
+                        { "code", t26LispCode }
+                    }
+                });
+                AssertTrue(GetBoolVal(r26Save, "ok") && GetBoolVal(r26Save, "verified"), "Test 26 save_command failed: " + jss.Serialize(r26Save));
+
+                Dictionary<string, object> r26RunSaved = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "autolisp_assistant",
+                    new Dictionary<string, object> { { "action", "run_saved_command" }, { "command_name", "AI_TEST_BOX" } }
+                });
+                AssertTrue(GetBoolVal(r26RunSaved, "ok") && GetIntVal(r26RunSaved, "created_count") == 1 && GetBoolVal(r26RunSaved, "memory_cleaned"),
+                    "Test 26 run_saved_command failed: " + jss.Serialize(r26RunSaved));
+
+                Dictionary<string, object> r26DelCmd = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "autolisp_assistant",
+                    new Dictionary<string, object> { { "action", "delete_command" }, { "command_name", "AI_TEST_BOX" } }
+                });
+                AssertTrue(GetBoolVal(r26DelCmd, "ok"), "Test 26 delete_command cleanup failed");
+
+                // Parametric Multi-State Dynamic Block conversion & state switching
+                List<string> pBlkHandles = new List<string>();
+                using (Transaction trP26 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTableRecord msP26 = (BlockTableRecord)trP26.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                    Line pl1 = new Line(new Point3d(88.0, 10.0, 0.0), new Point3d(89.0, 10.0, 0.0));
+                    Line pl2 = new Line(new Point3d(88.0, 10.0, 0.0), new Point3d(88.0, 11.0, 0.0));
+                    msP26.AppendEntity(pl1); trP26.AddNewlyCreatedDBObject(pl1, true);
+                    msP26.AppendEntity(pl2); trP26.AddNewlyCreatedDBObject(pl2, true);
+                    pBlkHandles.Add(pl1.Handle.ToString());
+                    pBlkHandles.Add(pl2.Handle.ToString());
+                    trP26.Commit();
+                }
+
+                Dictionary<string, object> r26MkBlk = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "autolisp_assistant",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "create_parametric_block" },
+                        { "block_name", "T26_VALVE" },
+                        { "handles", pBlkHandles },
+                        { "add_flip_state", true },
+                        { "add_rotate_90_state", true },
+                        { "replace_selection", true }
+                    }
+                });
+                AssertTrue(GetBoolVal(r26MkBlk, "ok") && GetIntVal(r26MkBlk, "states_count") == 3 && GetIntVal(r26MkBlk, "created_count") == 1,
+                    "Test 26 create_parametric_block failed: " + jss.Serialize(r26MkBlk));
+                string pBlkH = GetStrVal(r26MkBlk, "handle");
+
+                Dictionary<string, object> r26UpdBlk = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "autolisp_assistant",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "update_dynamic_block" },
+                        { "handle", pBlkH },
+                        { "next_state", true },
+                        { "flip_x", true },
+                        { "width_m", 1.5 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r26UpdBlk, "ok") && GetIntVal(r26UpdBlk, "updated_count") == 1,
+                    "Test 26 update_dynamic_block failed: " + jss.Serialize(r26UpdBlk));
+
+                Dictionary<string, object> r26Insp = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "autolisp_assistant",
+                    new Dictionary<string, object> { { "action", "inspect_dynamic_block" }, { "handle", pBlkH } }
+                });
+                AssertTrue(GetBoolVal(r26Insp, "ok") && GetIntVal(r26Insp, "count") == 1, "Test 26 inspect_dynamic_block failed");
+
+                ed.WriteMessage("\nTEST26=OK|SYNTAX_SEC|SYNC_GUARD|ERR_ROLLBACK|TRIAL_GC|SAVE_RUN_LAZY|PARAM_DYN_BLOCK|STATE_SWITCH\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

@@ -476,6 +476,8 @@ namespace AIEngineer.AutoCAD
                         return ExecuteElectricalShopDrawing(doc, args);
                     case "project_boq_and_manpower":
                         return ExecuteProjectBoqAndManpower(doc, args);
+                    case "autolisp_assistant":
+                        return ExecuteAutoLispAssistant(doc, args);
                     case "capture_visual_view":
                         return CaptureVisualView(doc, args);
                     case "manage_attributes":
@@ -580,7 +582,7 @@ namespace AIEngineer.AutoCAD
                 "extract_load_schedule", "quantity_takeoff", "find_blocks_along_path", "manage_attributes", "text_tools",
                 "advanced_geometry_ops", "drawing_qa_cleanup", "layout_and_plot_tools", "manage_block_library",
                 "lighting_design_engine", "rebalance_lighting_from_dialux", "export_dialux_stf", "calculate_lv_electrical", "build_distribution_network_and_sld",
-                "electrical_shop_drawing", "dynamic_architecture", "project_boq_and_manpower",
+                "electrical_shop_drawing", "dynamic_architecture", "project_boq_and_manpower", "autolisp_assistant",
                 "manage_layers", "measure_and_compare", "duplicate_drawing", "zoom_view", "execute_template",
                 "approve_or_rollback_preview", "get_plugin_diagnostics"
             };

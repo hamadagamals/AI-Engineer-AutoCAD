@@ -197,6 +197,7 @@ $contextSources = @(
     (Join-Path $pluginRoot "CadMepDistributionTools.cs"),
     (Join-Path $pluginRoot "CadLvCalculationsTools.cs"),
     (Join-Path $pluginRoot "CadDistributionNetworkTools.cs"),
+    (Join-Path $pluginRoot "CadAutoLispAssistantEngine.cs"),
     (Join-Path $pluginRoot "VoiceAssistant.cs"),
     (Join-Path $pluginRoot "DirectCadAgent.cs"),
     (Join-Path $pluginRoot "PaletteCommands.cs")
@@ -251,6 +252,7 @@ $panelSources = @(
     (Join-Path $pluginRoot "CadMepDistributionTools.cs"),
     (Join-Path $pluginRoot "CadLvCalculationsTools.cs"),
     (Join-Path $pluginRoot "CadDistributionNetworkTools.cs"),
+    (Join-Path $pluginRoot "CadAutoLispAssistantEngine.cs"),
     (Join-Path $pluginRoot "VoiceAssistant.cs"),
     (Join-Path $pluginRoot "DirectCadAgent.cs")
 )
