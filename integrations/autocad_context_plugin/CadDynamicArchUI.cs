@@ -1612,7 +1612,7 @@ namespace AIEngineer.AutoCAD
 
         private static void MarkEntityDatabaseDirty(DBObject dbObj)
         {
-            if (s_dynSyncInProgress || dbObj == null) return;
+            if (s_dynSyncInProgress || s_isQuitting || dbObj == null) return;
             lock (s_dynLock)
             {
                 if (s_dynSuppressDepth > 0) return;
@@ -1620,7 +1620,15 @@ namespace AIEngineer.AutoCAD
             try
             {
                 Entity ent = dbObj as Entity;
-                if (ent == null || ent.Database == null) return;
+                if (ent == null || ent.IsDisposed || ent.Database == null || ent.Database.IsDisposed) return;
+                if (!ent.IsErased)
+                {
+                    string lyr = ent.Layer ?? "";
+                    if (!lyr.StartsWith("A-", StringComparison.OrdinalIgnoreCase) &&
+                        !lyr.StartsWith("_AI_DYN", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(lyr, "0", StringComparison.OrdinalIgnoreCase))
+                        return;
+                }
                 if (!HasDynamicArchXData(ent)) return;
                 lock (s_dynLock)
                 {
@@ -2295,15 +2303,44 @@ namespace AIEngineer.AutoCAD
 
         // ==================== Interactive AutoCAD Commands ====================
 
+        internal static void CloseQuickBarIfOpen()
+        {
+            bool hasBar = s_quickBarInstance != null && !s_quickBarInstance.IsDisposed;
+            bool hasHook;
+            lock (s_dynLock) { hasHook = s_dynHookedDbs.Count > 0; }
+            if (!hasBar && !hasHook) return;
+            try
+            {
+                if (s_quickBarInstance != null && !s_quickBarInstance.IsDisposed)
+                {
+                    s_quickBarInstance.Close();
+                    s_quickBarInstance = null;
+                }
+                Document active = AcadApp.DocumentManager.MdiActiveDocument;
+                if (active != null) DisableDynamicArchReactor(active);
+            }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.CloseQuickBar", ex); }
+        }
+
         internal static void ShowQuickBarIfInteractive(Document doc)
         {
             if (s_isQuitting || !Environment.UserInteractive || doc == null || doc.IsDisposed) return;
             try
             {
                 if (AcadApp.MainWindow == null || AcadApp.MainWindow.Handle == IntPtr.Zero) return;
+                ShopDrawingCommands.CloseShopBarAndHooksIfOpen();
                 if (s_quickBarInstance != null && !s_quickBarInstance.IsDisposed) return;
                 DynArchQuickBarForm bar = new DynArchQuickBarForm(doc);
-                bar.FormClosed += delegate { s_quickBarInstance = null; };
+                bar.FormClosed += delegate
+                {
+                    s_quickBarInstance = null;
+                    try
+                    {
+                        Document active = AcadApp.DocumentManager.MdiActiveDocument;
+                        if (active != null) DisableDynamicArchReactor(active);
+                    }
+                    catch (System.Exception ex) { CadDiagnosticLog.Warn("DynArchUI.ClosedDisable", ex); }
+                };
                 s_quickBarInstance = bar;
                 bar.Show(new AcadWindowOwner());
             }

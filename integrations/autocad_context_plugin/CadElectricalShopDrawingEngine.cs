@@ -79,6 +79,11 @@ namespace AIEngineer.AutoCAD
             public double StandardStickLengthM = 3.0;
             public double ClampSpacingM = 1.2;
             public double ElbowRadiusM = 0.18;
+            public double ConduitLineWidthMm = 0.0; // 0 = auto by diameter; >0 = custom visual stroke width in mm
+            public string ElbowStyle = "arc";       // arc | chamfer | sharp
+            public double TrayBendFactor = 1.0;     // elbow radius/throat multiplier relative to TrayWidthMm (e.g. 0.5x, 1.0x, 1.5x, 2.0x)
+            public bool CustomElbowRadius = false;  // true = always honor ElbowRadiusM even for Cable Tray
+            public double SnapAngleStepDeg = 90.0;  // interactive draw angle lock: 90, 45, 30, 15, or 0 (free)
             public string ConductorMode = "wires"; // wires | cable | empty
             public List<ShopWireSpec> Wires = new List<ShopWireSpec>();
             public string CableType = "Cu/XLPE/PVC";
@@ -306,6 +311,8 @@ namespace AIEngineer.AutoCAD
             public double BranchWidthMm = 150.0;
             public double HeightMm = 50.0;
             public double ElevationDeltaM = 0.0;
+            public double BranchAngleDeg = 90.0;
+            public double BendFactor = 1.0;
             public double X;
             public double Y;
             public double AngleRad;
@@ -476,6 +483,8 @@ namespace AIEngineer.AutoCAD
                     { "branch_width_mm", tf.BranchWidthMm },
                     { "height_mm", tf.HeightMm },
                     { "elevation_delta_m", Math.Round(tf.ElevationDeltaM, 3) },
+                    { "branch_angle_deg", Math.Round(tf.BranchAngleDeg, 2) },
+                    { "bend_factor", Math.Round(tf.BendFactor, 3) },
                     { "x", Math.Round(tf.X, 4) },
                     { "y", Math.Round(tf.Y, 4) },
                     { "angle_rad", Math.Round(tf.AngleRad, 5) },
@@ -533,6 +542,8 @@ namespace AIEngineer.AutoCAD
                 tf.BranchWidthMm = GetDouble(fd, "branch_width_mm", 150.0);
                 tf.HeightMm = GetDouble(fd, "height_mm", 50.0);
                 tf.ElevationDeltaM = GetDouble(fd, "elevation_delta_m", 0.0);
+                tf.BranchAngleDeg = GetDouble(fd, "branch_angle_deg", 90.0);
+                tf.BendFactor = Math.Max(0.25, GetDouble(fd, "bend_factor", 1.0));
                 tf.X = GetDouble(fd, "x", 0.0);
                 tf.Y = GetDouble(fd, "y", 0.0);
                 tf.AngleRad = GetDouble(fd, "angle_rad", 0.0);
@@ -588,6 +599,11 @@ namespace AIEngineer.AutoCAD
                 { "standard_stick_m", cfg.StandardStickLengthM },
                 { "clamp_spacing_m", cfg.ClampSpacingM },
                 { "elbow_radius_m", cfg.ElbowRadiusM },
+                { "conduit_line_width_mm", cfg.ConduitLineWidthMm },
+                { "elbow_style", cfg.ElbowStyle },
+                { "tray_bend_factor", cfg.TrayBendFactor },
+                { "custom_elbow_radius", cfg.CustomElbowRadius },
+                { "snap_angle_step_deg", cfg.SnapAngleStepDeg },
                 { "conductor_mode", cfg.ConductorMode },
                 { "wires", wiresList },
                 { "cable_type", cfg.CableType },
@@ -632,7 +648,13 @@ namespace AIEngineer.AutoCAD
             cfg.TrayHeightMm = Math.Max(25.0, GetDouble(d, "tray_height_mm", cfg.TrayHeightMm));
             cfg.StandardStickLengthM = Math.Max(0.5, GetDouble(d, "standard_stick_m", cfg.StandardStickLengthM));
             cfg.ClampSpacingM = Math.Max(0.3, GetDouble(d, "clamp_spacing_m", cfg.ClampSpacingM));
-            cfg.ElbowRadiusM = Math.Max(0.05, GetDouble(d, "elbow_radius_m", cfg.ElbowRadiusM));
+            bool hasExplicitR = d.ContainsKey("elbow_radius_m") && d["elbow_radius_m"] != null;
+            cfg.ElbowRadiusM = Math.Max(0.01, GetDouble(d, "elbow_radius_m", cfg.ElbowRadiusM));
+            cfg.ConduitLineWidthMm = Math.Max(0.0, Math.Min(500.0, GetDouble(d, "conduit_line_width_mm", cfg.ConduitLineWidthMm)));
+            cfg.ElbowStyle = GetStr(d, "elbow_style") ?? cfg.ElbowStyle;
+            cfg.TrayBendFactor = Math.Max(0.25, Math.Min(4.0, GetDouble(d, "tray_bend_factor", cfg.TrayBendFactor)));
+            cfg.CustomElbowRadius = GetBool(d, "custom_elbow_radius", hasExplicitR ? true : cfg.CustomElbowRadius);
+            cfg.SnapAngleStepDeg = Math.Max(0.0, Math.Min(90.0, GetDouble(d, "snap_angle_step_deg", cfg.SnapAngleStepDeg)));
             cfg.ConductorMode = GetStr(d, "conductor_mode") ?? cfg.ConductorMode;
             cfg.CableType = GetStr(d, "cable_type") ?? cfg.CableType;
             cfg.CableCores = GetStr(d, "cable_cores") ?? cfg.CableCores;
@@ -1174,7 +1196,7 @@ namespace AIEngineer.AutoCAD
             out List<double> elbowAnglesDeg)
         {
             return BuildFilletedRoutePolyline(
-                vertices, bendRadiusUnits, layerName, colorIndex, null,
+                vertices, bendRadiusUnits, layerName, colorIndex, null, "arc",
                 out elbow90Count, out elbow45Count, out bendOtherCount, out elbowCenters, out elbowAnglesDeg);
         }
 
@@ -1184,6 +1206,24 @@ namespace AIEngineer.AutoCAD
             string layerName,
             int colorIndex,
             HashSet<int> skipFilletVertexIndices,
+            out int elbow90Count,
+            out int elbow45Count,
+            out int bendOtherCount,
+            out List<Point2d> elbowCenters,
+            out List<double> elbowAnglesDeg)
+        {
+            return BuildFilletedRoutePolyline(
+                vertices, bendRadiusUnits, layerName, colorIndex, skipFilletVertexIndices, "arc",
+                out elbow90Count, out elbow45Count, out bendOtherCount, out elbowCenters, out elbowAnglesDeg);
+        }
+
+        internal static Polyline BuildFilletedRoutePolyline(
+            List<Point2d> vertices,
+            double bendRadiusUnits,
+            string layerName,
+            int colorIndex,
+            HashSet<int> skipFilletVertexIndices,
+            string elbowStyle,
             out int elbow90Count,
             out int elbow45Count,
             out int bendOtherCount,
@@ -1207,6 +1247,9 @@ namespace AIEngineer.AutoCAD
             }
             if (clean.Count < 2) return pl;
 
+            string style = (elbowStyle ?? "arc").Trim().ToLowerInvariant();
+            bool isSharp = style == "sharp" || style == "none";
+            bool isChamfer = style == "chamfer" || style == "miter" || style == "miter_45" || style == "chamfer_45";
             double requestedR = Math.Max(1e-4, bendRadiusUnits);
             int vIdx = 0;
             pl.AddVertexAt(vIdx++, clean[0], 0.0, 0.0, 0.0);
@@ -1230,9 +1273,17 @@ namespace AIEngineer.AutoCAD
                 double turnRad = Math.Acos(dot);
                 double turnDeg = turnRad * (180.0 / Math.PI);
 
-                if (turnDeg < 4.0 || turnDeg > 178.0 || (skipFilletVertexIndices != null && skipFilletVertexIndices.Contains(i)))
+                if (turnDeg < 4.0 || turnDeg > 178.0 || isSharp || (skipFilletVertexIndices != null && skipFilletVertexIndices.Contains(i)))
                 {
                     pl.AddVertexAt(vIdx++, curr, 0.0, 0.0, 0.0);
+                    if (turnDeg >= 4.0 && turnDeg <= 178.0)
+                    {
+                        elbowCenters.Add(curr);
+                        elbowAnglesDeg.Add(turnDeg);
+                        if (Math.Abs(turnDeg - 90.0) <= 12.0) elbow90Count++;
+                        else if (Math.Abs(turnDeg - 45.0) <= 12.0) elbow45Count++;
+                        else bendOtherCount++;
+                    }
                     continue;
                 }
 
@@ -1251,16 +1302,23 @@ namespace AIEngineer.AutoCAD
                 Point2d t2 = curr + uOut * trimDist;
 
                 double cross = uIn.X * uOut.Y - uIn.Y * uOut.X;
-                double bulge = Math.Tan(turnRad * 0.25) * (cross >= 0.0 ? 1.0 : -1.0);
+                double bulge = isChamfer ? 0.0 : (Math.Tan(turnRad * 0.25) * (cross >= 0.0 ? 1.0 : -1.0));
 
                 pl.AddVertexAt(vIdx++, t1, bulge, 0.0, 0.0);
                 pl.AddVertexAt(vIdx++, t2, 0.0, 0.0, 0.0);
 
                 elbowCenters.Add(curr);
-                elbowAnglesDeg.Add(turnDeg);
-                if (Math.Abs(turnDeg - 90.0) <= 12.0) elbow90Count++;
-                else if (Math.Abs(turnDeg - 45.0) <= 12.0) elbow45Count++;
-                else bendOtherCount++;
+                elbowAnglesDeg.Add(isChamfer ? (turnDeg * 0.5) : turnDeg);
+                if (isChamfer)
+                {
+                    elbow45Count += 2;
+                }
+                else
+                {
+                    if (Math.Abs(turnDeg - 90.0) <= 12.0) elbow90Count++;
+                    else if (Math.Abs(turnDeg - 45.0) <= 12.0) elbow45Count++;
+                    else bendOtherCount++;
+                }
             }
 
             pl.AddVertexAt(vIdx++, clean[clean.Count - 1], 0.0, 0.0, 0.0);
@@ -1401,8 +1459,20 @@ namespace AIEngineer.AutoCAD
 
         private static readonly int[] s_shopDistinctColors = new int[] { 30, 4, 3, 6, 2, 5, 1, 40, 140, 210 };
 
+        internal static double GetEffectiveRouteBendM(ShopRouteConfig cfg, bool isTray)
+        {
+            if (cfg == null) return isTray ? 0.25 : 0.18;
+            if (cfg.CustomElbowRadius && cfg.ElbowRadiusM > 0.005)
+                return cfg.ElbowRadiusM;
+            if (isTray)
+                return Math.Max(0.08, (Math.Max(50.0, cfg.TrayWidthMm) / 1000.0) * Math.Max(0.25, cfg.TrayBendFactor));
+            return Math.Max(0.02, cfg.ElbowRadiusM);
+        }
+
         internal static double GetConduitVisualWidthUnits(ShopRouteConfig cfg, double unitsPerM)
         {
+            if (cfg != null && cfg.ConduitLineWidthMm > 0.5)
+                return (cfg.ConduitLineWidthMm / 1000.0) * Math.Max(1e-6, unitsPerM);
             double dia = cfg != null ? cfg.ConduitDiameterMm : 20.0;
             double wM = dia <= 16.5 ? 0.018 : (dia <= 21.0 ? 0.025 : (dia <= 26.0 ? 0.032 : (dia <= 35.0 ? 0.042 : 0.052)));
             return wM * Math.Max(1e-6, unitsPerM);
@@ -2394,7 +2464,7 @@ namespace AIEngineer.AutoCAD
                 int carrierColor = ResolveRouteColorIndex(preState, route, isTray, unitsPerM);
                 if (!isTray && route.Config.CustomColorIndex <= 0)
                     route.Config.CustomColorIndex = carrierColor;
-                double defaultBendM = isTray ? Math.Max(0.25, route.Config.TrayWidthMm / 1000.0 + 0.12) : Math.Max(0.12, route.Config.ElbowRadiusM);
+                double defaultBendM = GetEffectiveRouteBendM(route.Config, isTray);
                 double bendUnits = defaultBendM * unitsPerM;
 
                 // Do not fillet sharp corner vertices where a box sits so pipes terminate cleanly straight into the box walls
@@ -2405,7 +2475,7 @@ namespace AIEngineer.AutoCAD
                 List<Point2d> eCenters;
                 List<double> eAngles;
                 Polyline masterPl = BuildFilletedRoutePolyline(
-                    route.Vertices, bendUnits, carrierLayer, carrierColor, skipFilletVerts,
+                    route.Vertices, bendUnits, carrierLayer, carrierColor, skipFilletVerts, route.Config.ElbowStyle,
                     out tmpE90, out tmpE45, out tmpEOth, out eCenters, out eAngles);
 
                 double totalMasterDist = 0.0;
@@ -2677,10 +2747,36 @@ namespace AIEngineer.AutoCAD
             List<string> handleBag,
             List<ObjectId> createdIds)
         {
+            DrawTraySideRails(db, ms, tr, centerPl, widthUnits, layer, 5, "tray", 1.0, routeId, handleBag, createdIds);
+        }
+
+        // Lightweight realistic Cable Tray / Ladder / Trunking vector renderer (outer rails + inner folded lip + capped rungs/ribs)
+        private static void DrawTraySideRails(
+            Database db,
+            BlockTableRecord ms,
+            Transaction tr,
+            Polyline centerPl,
+            double widthUnits,
+            string layer,
+            int carrierColor,
+            string carrierKind,
+            double unitsPerM,
+            string routeId,
+            List<string> handleBag,
+            List<ObjectId> createdIds)
+        {
             double halfW = widthUnits * 0.5;
             if (halfW <= 1e-4) return;
-            foreach (double off in new double[] { -halfW, halfW })
+            int mainClr = ClampColor(carrierColor > 0 ? carrierColor : 5);
+            int lipClr = mainClr == 5 ? 141 : mainClr;
+            double flangeU = Math.Min(halfW * 0.22, Math.Max(0.008 * Math.Max(1e-6, unitsPerM), halfW * 0.12));
+
+            // Outer side rails + inner C-channel lip
+            double[] offsets = new double[] { -halfW, halfW, -(halfW - flangeU), (halfW - flangeU) };
+            for (int oi = 0; oi < offsets.Length; oi++)
             {
+                double off = offsets[oi];
+                bool isOuter = oi < 2;
                 try
                 {
                     DBObjectCollection col = centerPl.GetOffsetCurves(off);
@@ -2690,16 +2786,59 @@ namespace AIEngineer.AutoCAD
                         Entity ent = obj as Entity;
                         if (ent == null) continue;
                         ent.Layer = layer;
-                        ent.ColorIndex = 5;
+                        ent.ColorIndex = isOuter ? mainClr : lipClr;
+                        try
+                        {
+                            ent.LineWeight = isOuter ? LineWeight.LineWeight035 : LineWeight.LineWeight015;
+                        }
+                        catch (Exception lwEx) { CadDiagnosticLog.Warn("ShopDrawing.TrayLw", lwEx); }
                         ms.AppendEntity(ent);
                         tr.AddNewlyCreatedDBObject(ent, true);
-                        AttachShopXData(db, tr, ent, ShopRouteRegApp, routeId + ":rail");
+                        AttachShopXData(db, tr, ent, ShopRouteRegApp, routeId + (isOuter ? ":rail" : ":lip"));
                         handleBag.Add(ent.Handle.ToString());
                         if (createdIds != null) createdIds.Add(ent.ObjectId);
                     }
                 }
                 catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.TrayOffset", ex); }
             }
+
+            // Lightweight perpendicular rungs (Cable Ladder) or cross-stiffeners (Perforated Tray)
+            string ck = (carrierKind ?? "tray").Trim().ToLowerInvariant();
+            if (ck == "trunking") return;
+            try
+            {
+                double totalLenU = centerPl.GetDistanceAtParameter(centerPl.EndParam);
+                double safeUpm = Math.Max(1e-6, unitsPerM);
+                double baseStepU = ck == "ladder"
+                    ? Math.Max(0.28 * safeUpm, widthUnits * 1.25)
+                    : Math.Max(0.45 * safeUpm, widthUnits * 1.80);
+                double stepU = Math.Max(baseStepU, totalLenU / 40.0);
+                double rungHalfU = ck == "ladder" ? Math.Max(1e-4, halfW - flangeU * 0.45) : Math.Max(1e-4, halfW * 0.68);
+                int rungClr = ck == "ladder" ? mainClr : 9;
+                if (totalLenU > stepU * 0.8)
+                {
+                    for (double d = stepU * 0.55; d <= totalLenU - stepU * 0.35; d += stepU)
+                    {
+                        Point3d pt = centerPl.GetPointAtDist(d);
+                        Vector3d dv = centerPl.GetFirstDerivative(pt);
+                        double vl = Math.Sqrt(dv.X * dv.X + dv.Y * dv.Y);
+                        if (vl < 1e-6) continue;
+                        double nx = -dv.Y / vl;
+                        double ny = dv.X / vl;
+                        Line rung = new Line(
+                            new Point3d(pt.X - nx * rungHalfU, pt.Y - ny * rungHalfU, 0.0),
+                            new Point3d(pt.X + nx * rungHalfU, pt.Y + ny * rungHalfU, 0.0));
+                        rung.Layer = layer;
+                        rung.ColorIndex = rungClr;
+                        ms.AppendEntity(rung);
+                        tr.AddNewlyCreatedDBObject(rung, true);
+                        AttachShopXData(db, tr, rung, ShopRouteRegApp, routeId + ":rung");
+                        handleBag.Add(rung.Handle.ToString());
+                        if (createdIds != null) createdIds.Add(rung.ObjectId);
+                    }
+                }
+            }
+            catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.TrayRungs", ex); }
         }
 
         private static void CreateSmartTagForRoute(
@@ -2843,9 +2982,10 @@ namespace AIEngineer.AutoCAD
                 for (int ri = 0; ri < state.Routes.Count; ri++)
                 {
                     ShopRouteRecord r = state.Routes[ri];
-                    double bendU = Math.Max(0.12, r.Config.ElbowRadiusM) * unitsPerM;
+                    bool rIsTray = IsCarrierTrayOrLadder(r.Config.CarrierKind);
+                    double bendU = GetEffectiveRouteBendM(r.Config, rIsTray) * unitsPerM;
                     int e90, e45, eO; List<Point2d> ec; List<double> ea;
-                    using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, out e90, out e45, out eO, out ec, out ea))
+                    using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, null, r.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
                     {
                         if (tempPl.NumberOfVertices < 2) continue;
                         Point3d p3 = tempPl.GetClosestPointTo(new Point3d(clickPt.X, clickPt.Y, 0.0), false);
@@ -2974,9 +3114,10 @@ namespace AIEngineer.AutoCAD
                 {
                     ShopRouteRecord r = state.Routes[ri];
                     if (r.Vertices == null || r.Vertices.Count < 2) continue;
-                    double bendU = Math.Max(0.12, r.Config.ElbowRadiusM) * unitsPerM;
+                    bool rIsTray = IsCarrierTrayOrLadder(r.Config.CarrierKind);
+                    double bendU = GetEffectiveRouteBendM(r.Config, rIsTray) * unitsPerM;
                     int e90, e45, eO; List<Point2d> ec; List<double> ea;
-                    using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, out e90, out e45, out eO, out ec, out ea))
+                    using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, null, r.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
                     {
                         if (tempPl.NumberOfVertices < 2) continue;
                         Point3d p3 = tempPl.GetClosestPointTo(new Point3d(targetPt.X, targetPt.Y, 0.0), false);
@@ -3736,9 +3877,10 @@ namespace AIEngineer.AutoCAD
                     for (int ri = 0; ri < state.Routes.Count; ri++)
                     {
                         ShopRouteRecord r = state.Routes[ri];
-                        double bendU = Math.Max(0.12, r.Config.ElbowRadiusM) * unitsPerM;
+                        bool rIsTray = IsCarrierTrayOrLadder(r.Config.CarrierKind);
+                        double bendU = GetEffectiveRouteBendM(r.Config, rIsTray) * unitsPerM;
                         int e90, e45, eO; List<Point2d> ec; List<double> ea;
-                        using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, out e90, out e45, out eO, out ec, out ea))
+                        using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, null, r.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
                         {
                             if (tempPl.NumberOfVertices < 2) continue;
                             Point3d p3 = tempPl.GetClosestPointTo(new Point3d(nearPt.Value.X, nearPt.Value.Y, 0.0), false);
@@ -4753,6 +4895,54 @@ namespace AIEngineer.AutoCAD
                     { "created_count", created.Count },
                     { "erased_count", erased.Count }
                 };
+            }
+
+            if (action == "update_route_style")
+            {
+                Point2d? nearPt = null;
+                if (args.ContainsKey("x") && args.ContainsKey("y"))
+                    nearPt = new Point2d(GetDouble(args, "x", 0.0), GetDouble(args, "y", 0.0));
+                ShopDynamicNetworkState styleSt = GetOrLoadShopState(db);
+                ShopRouteRecord target = FindBestShopRouteTarget(db, styleSt, GetStr(args, "route_id"), nearPt, GetStr(args, "panel_name"), GetStr(args, "circuit_name"));
+                if (target == null)
+                    return Err("لم يتم العثور على المسار المطلوب تحديث شكله أو سمكه.");
+
+                if (args.ContainsKey("conduit_line_width_mm") && args["conduit_line_width_mm"] != null)
+                    target.Config.ConduitLineWidthMm = Math.Max(0.0, Math.Min(500.0, GetDouble(args, "conduit_line_width_mm", target.Config.ConduitLineWidthMm)));
+                if (args.ContainsKey("elbow_radius_m") && args["elbow_radius_m"] != null)
+                {
+                    target.Config.ElbowRadiusM = Math.Max(0.005, GetDouble(args, "elbow_radius_m", target.Config.ElbowRadiusM));
+                    target.Config.CustomElbowRadius = GetBool(args, "custom_elbow_radius", true);
+                }
+                else if (args.ContainsKey("custom_elbow_radius"))
+                {
+                    target.Config.CustomElbowRadius = GetBool(args, "custom_elbow_radius", target.Config.CustomElbowRadius);
+                }
+                if (args.ContainsKey("elbow_style") && args["elbow_style"] != null)
+                    target.Config.ElbowStyle = GetStr(args, "elbow_style") ?? target.Config.ElbowStyle;
+                if (args.ContainsKey("tray_bend_factor") && args["tray_bend_factor"] != null)
+                {
+                    target.Config.TrayBendFactor = Math.Max(0.25, Math.Min(4.0, GetDouble(args, "tray_bend_factor", target.Config.TrayBendFactor)));
+                    if (!args.ContainsKey("custom_elbow_radius") && !args.ContainsKey("elbow_radius_m"))
+                        target.Config.CustomElbowRadius = false;
+                }
+                if (args.ContainsKey("custom_color_index") && args["custom_color_index"] != null)
+                    target.Config.CustomColorIndex = Math.Max(0, Math.Min(255, GetInt(args, "custom_color_index", target.Config.CustomColorIndex)));
+
+                target.VisualBreakIntervalsM.Clear();
+                List<ObjectId> created = new List<ObjectId>();
+                List<ObjectId> erased = new List<ObjectId>();
+                MaterializeShopRouteInDwg(doc, target, true, true, created, erased, true);
+                PushUndoEntry(doc, new CadUndoEntry
+                {
+                    ToolName = "electrical_shop_drawing",
+                    Summary = "Update Shop Route Style (" + target.Config.PanelName + "/" + target.Config.CircuitName + ")",
+                    CreatedIds = created,
+                    ErasedIds = erased
+                });
+                Dictionary<string, object> res = ShopRouteToDict(target);
+                res["ok"] = true;
+                return res;
             }
 
             if (action == "update_boq" || action == "export_excel")

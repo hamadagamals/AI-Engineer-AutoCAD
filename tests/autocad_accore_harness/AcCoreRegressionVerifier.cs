@@ -3436,7 +3436,60 @@ namespace AcCoreRegressionHarness
                     }
                 });
                 AssertTrue(GetBoolVal(r24Drop, "ok"), "Test 24 add_tray_vertical_drop failed");
-                ed.WriteMessage("\nTEST24=OK|TRAY_TEE_REDUCER|VERTICAL_DROP|UNISTRUT_ROD_BOQ\n");
+
+                Dictionary<string, object> r24LBend = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "add_tray_branch" },
+                        { "main_route_id", r24Tray["route_id"] },
+                        { "fitting_kind", "elbow" },
+                        { "branch_angle_deg", 45.0 },
+                        { "tray_bend_factor", 1.5 },
+                        { "points", new List<object> {
+                            new List<object> { 12.0, 12.0 },
+                            new List<object> { 15.0, 15.0 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r24LBend, "ok") && GetStrVal(r24LBend, "fitting_kind") == "elbow_45",
+                    "Test 24 angled L-bend 45 failed: " + jss.Serialize(r24LBend));
+
+                Dictionary<string, object> r24StyleCond = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_path" },
+                        { "panel_name", "MDP-T12" },
+                        { "circuit_name", "C24-CHAMFER" },
+                        { "carrier_kind", "conduit" },
+                        { "conduit_diameter_mm", 20.0 },
+                        { "conduit_line_width_mm", 65.0 },
+                        { "elbow_radius_m", 0.30 },
+                        { "elbow_style", "chamfer" },
+                        { "conductor_mode", "empty" },
+                        { "points", new List<object> {
+                            new List<object> { 0.0, 20.0 },
+                            new List<object> { 4.0, 20.0 },
+                            new List<object> { 4.0, 24.0 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r24StyleCond, "ok"), "Test 24 custom chamfer/width conduit failed");
+                Dictionary<string, object> r24StyleUpd = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "update_route_style" },
+                        { "route_id", r24StyleCond["route_id"] },
+                        { "conduit_line_width_mm", 80.0 },
+                        { "elbow_radius_m", 0.40 },
+                        { "elbow_style", "arc" }
+                    }
+                });
+                AssertTrue(GetBoolVal(r24StyleUpd, "ok"), "Test 24 update_route_style failed");
+
+                ed.WriteMessage("\nTEST24=OK|TRAY_TEE_REDUCER|VERTICAL_DROP|UNISTRUT_ROD_BOQ|TRAY_L_ANGLE_WIDTH|CHAMFER_CUSTOM_WIDTH\n");
 
                 // TEST25: Phase 8.3 Merged Dynamic Room Block (create_dynamic_room / AIENGROOM)
                 Dictionary<string, object> r25Create = (Dictionary<string, object>)execTool.Invoke(null, new object[] {

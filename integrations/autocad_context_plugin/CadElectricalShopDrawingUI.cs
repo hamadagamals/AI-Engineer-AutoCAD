@@ -31,6 +31,7 @@ namespace AIEngineer.AutoCAD
         private static bool s_syncInProgress = false;
         private static bool s_isInteractiveShopActive = false;
         private static bool s_contextMenuRegistered = false;
+        private static object s_shopContextMenuExt = null;
         private static ShopQuickBarForm s_shopQuickBar = null;
         private static CadToolExecutor.ShopRouteConfig s_sharedShopCfg = CadToolExecutor.ShopRouteConfig.CreateDefault();
 
@@ -96,6 +97,16 @@ namespace AIEngineer.AutoCAD
             return false;
         }
 
+        private static bool HasShopTrackedXDataFast(Entity ent)
+        {
+            if (ent == null) return false;
+            string lyr = ent.Layer ?? "";
+            if (!lyr.StartsWith("_AI_SHOP_", StringComparison.OrdinalIgnoreCase) &&
+                !lyr.StartsWith("E-", StringComparison.OrdinalIgnoreCase))
+                return false;
+            return HasShopTrackedXData(ent);
+        }
+
         private static void OnDatabaseObjectModified(object sender, ObjectEventArgs e)
         {
             if (s_syncInProgress || e == null || e.DBObject == null) return;
@@ -103,7 +114,7 @@ namespace AIEngineer.AutoCAD
             {
                 Entity ent = e.DBObject as Entity;
                 if (ent == null || ent.IsErased || ent.Database == null) return;
-                if (!HasShopTrackedXData(ent)) return;
+                if (!HasShopTrackedXDataFast(ent)) return;
                 lock (s_reactorLock)
                 {
                     s_dirtyBoxDbs.Add(ent.Database.UnmanagedObject);
@@ -119,7 +130,7 @@ namespace AIEngineer.AutoCAD
             {
                 Entity ent = e.DBObject as Entity;
                 if (ent == null || ent.Database == null) return;
-                if (!HasShopTrackedXData(ent)) return;
+                if (!HasShopTrackedXDataFast(ent)) return;
                 lock (s_reactorLock)
                 {
                     s_dirtyBoxDbs.Add(ent.Database.UnmanagedObject);
@@ -169,6 +180,27 @@ namespace AIEngineer.AutoCAD
             }
         }
 
+        [CommandMethod("AIENGSHOPTRAY", CommandFlags.Session)]
+        public void TrayFittingInteractiveCommand()
+        {
+            RunInteractiveTrayFittingSession();
+        }
+
+        [CommandMethod("AIENGSHOPSTYLE", CommandFlags.Session)]
+        public void ApplyStyleToSelectedCommand()
+        {
+            RunApplyStyleToSelectedSession();
+        }
+
+        [CommandMethod("AIENGSHOPCLOSE", CommandFlags.Session)]
+        public void CloseShopToolsCommand()
+        {
+            CloseShopBarAndHooksIfOpen();
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc != null)
+                doc.Editor.WriteMessage("\n[AI-Engineer Shop] تم إغلاق أدوات الشوب دروينج وفصل المراقبات لتخفيف الأداء.\n");
+        }
+
         [CommandMethod("AIENGSHOP", CommandFlags.Session)]
         public void RunShopDrawingCommand()
         {
@@ -180,6 +212,7 @@ namespace AIEngineer.AutoCAD
         {
             Document doc = AcadApp.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
+            DynamicArchCommands.CloseQuickBarIfOpen();
             EnsureDynamicBoxReactor(doc);
             EnsureShopContextMenu();
             OpenOrRefreshShopQuickBar(doc);
@@ -721,11 +754,94 @@ namespace AIEngineer.AutoCAD
                 rootExt.MenuItems.Add(miWire);
                 rootExt.MenuItems.Add(miBoq);
                 AcadApp.AddDefaultContextMenuExtension(rootExt);
+                s_shopContextMenuExt = rootExt;
             }
             catch (System.Exception ex)
             {
                 CadDiagnosticLog.Warn("ShopDrawingUI.ContextMenu", ex);
             }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void RemoveShopContextMenuCore(object extObj)
+        {
+            AcadContextMenuExtension ext = extObj as AcadContextMenuExtension;
+            if (ext != null)
+                AcadApp.RemoveDefaultContextMenuExtension(ext);
+        }
+
+        internal static void RemoveShopContextMenu()
+        {
+            try
+            {
+                if (s_shopContextMenuExt != null)
+                {
+                    RemoveShopContextMenuCore(s_shopContextMenuExt);
+                    s_shopContextMenuExt = null;
+                }
+            }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.RemoveContextMenu", ex); }
+            s_contextMenuRegistered = false;
+        }
+
+        internal static void CloseShopBarAndHooksIfOpen()
+        {
+            bool hasBar = s_shopQuickBar != null && !s_shopQuickBar.IsDisposed;
+            bool hasHooks;
+            lock (s_reactorLock) { hasHooks = s_hookedDbs.Count > 0; }
+            if (!hasBar && !hasHooks && !s_contextMenuRegistered && s_shopContextMenuExt == null)
+            {
+                s_isInteractiveShopActive = false;
+                _pendingBoxKindFromBar = null;
+                return;
+            }
+            s_isInteractiveShopActive = false;
+            _pendingBoxKindFromBar = null;
+            try
+            {
+                if (s_shopQuickBar != null && !s_shopQuickBar.IsDisposed)
+                {
+                    ShopQuickBarForm bar = s_shopQuickBar;
+                    s_shopQuickBar = null;
+                    bar.Close();
+                    bar.Dispose();
+                }
+            }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.CloseBar", ex); }
+            try
+            {
+                DocumentCollection dm = AcadApp.DocumentManager;
+                if (dm != null)
+                {
+                    foreach (Document d in dm)
+                    {
+                        if (d != null) OnDocumentDestroyed(d);
+                    }
+                }
+            }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.DetachAllDocs", ex); }
+            lock (s_reactorLock)
+            {
+                s_hookedDbs.Clear();
+                s_dirtyBoxDbs.Clear();
+            }
+            RemoveShopContextMenu();
+        }
+
+        private static Point2d SnapPointByAngleStep(Point2d prev, Point2d cur, CadToolExecutor.ShopRouteConfig cfg)
+        {
+            if (cfg == null || !cfg.OrthoLock || cfg.SnapAngleStepDeg < 1.0)
+                return cur;
+            double dx = cur.X - prev.X;
+            double dy = cur.Y - prev.Y;
+            double dist = Math.Sqrt(dx * dx + dy * dy);
+            if (dist < 1e-6) return cur;
+            double stepRad = cfg.SnapAngleStepDeg * (Math.PI / 180.0);
+            if (Math.Abs(cfg.SnapAngleStepDeg - 90.0) < 0.5)
+                return (Math.Abs(dx) >= Math.Abs(dy)) ? new Point2d(cur.X, prev.Y) : new Point2d(prev.X, cur.Y);
+            double ang = Math.Atan2(dy, dx);
+            double snapped = Math.Round(ang / stepRad) * stepRad;
+            return new Point2d(prev.X + dist * Math.Cos(snapped), prev.Y + dist * Math.Sin(snapped));
         }
 
         private static void SendShopCmd(string cmdText)
@@ -746,6 +862,7 @@ namespace AIEngineer.AutoCAD
         private static ShopQuickBarForm OpenOrRefreshShopQuickBar(Document doc)
         {
             if (doc == null || doc.Database == null) return null;
+            DynamicArchCommands.CloseQuickBarIfOpen();
             Database db = doc.Database;
             Dictionary<string, List<string>> panels = CadToolExecutor.DiscoverPanelsAndCircuitsFromDrawing(db);
             if (string.IsNullOrEmpty(s_sharedShopCfg.PanelName))
@@ -1148,13 +1265,8 @@ namespace AIEngineer.AutoCAD
                         Point2d picked;
                         string detectedKind;
                         string sTag = MatchFromSnapCache(snapCache, rawPicked, unitsPerM, out picked, out detectedKind);
-                        if (string.IsNullOrEmpty(sTag) && cfg.OrthoLock && verts.Count > 0)
-                        {
-                            Point2d prev = verts[verts.Count - 1];
-                            double dx = Math.Abs(rawPicked.X - prev.X);
-                            double dy = Math.Abs(rawPicked.Y - prev.Y);
-                            picked = (dx >= dy) ? new Point2d(rawPicked.X, prev.Y) : new Point2d(prev.X, rawPicked.Y);
-                        }
+                        if (string.IsNullOrEmpty(sTag) && verts.Count > 0)
+                            picked = SnapPointByAngleStep(verts[verts.Count - 1], rawPicked, cfg);
 
                         // Auto-assign lamp_box / switch_box / ac_box / socket_box IMMEDIATELY without interrupting with popup menus!
                         // Menu only opens on explicit Right-Click (Menu/M).
@@ -1644,13 +1756,8 @@ namespace AIEngineer.AutoCAD
                         Point2d snapPt;
                         string detKind;
                         _cachedSnapTag = MatchFromSnapCache(_snapCache, cur2d, _unitsPerM, out snapPt, out detKind);
-                        if (string.IsNullOrEmpty(_cachedSnapTag) && _cfg.OrthoLock && _fixedVertices.Count > 0)
-                        {
-                            Point2d prev = _fixedVertices[_fixedVertices.Count - 1];
-                            double dx = Math.Abs(cur2d.X - prev.X);
-                            double dy = Math.Abs(cur2d.Y - prev.Y);
-                            snapPt = (dx >= dy) ? new Point2d(cur2d.X, prev.Y) : new Point2d(prev.X, cur2d.Y);
-                        }
+                        if (string.IsNullOrEmpty(_cachedSnapTag) && _fixedVertices.Count > 0)
+                            snapPt = SnapPointByAngleStep(_fixedVertices[_fixedVertices.Count - 1], cur2d, _cfg);
                         _cachedTarget2d = snapPt;
 
                         if (_cachedPl != null) { _cachedPl.Dispose(); _cachedPl = null; }
@@ -1665,12 +1772,12 @@ namespace AIEngineer.AutoCAD
                         if (previewVerts.Count >= 2)
                         {
                             bool isTray = _cfg.CarrierKind == "tray" || _cfg.CarrierKind == "ladder" || _cfg.CarrierKind == "trunking";
-                            double bendU = (isTray ? Math.Max(0.25, _cfg.TrayWidthMm / 1000.0 + 0.12) : Math.Max(0.12, _cfg.ElbowRadiusM)) * _unitsPerM;
+                            double bendU = CadToolExecutor.GetEffectiveRouteBendM(_cfg, isTray) * _unitsPerM;
                             int e90, e45, eOth;
                             List<Point2d> ec;
                             List<double> ea;
                             _cachedPl = CadToolExecutor.BuildFilletedRoutePolyline(
-                                previewVerts, bendU, "0", isTray ? 5 : 30,
+                                previewVerts, bendU, "0", isTray ? 5 : 30, null, _cfg.ElbowStyle,
                                 out e90, out e45, out eOth, out ec, out ea);
 
                             if (_cachedPl.NumberOfVertices >= 2)
@@ -1724,8 +1831,24 @@ namespace AIEngineer.AutoCAD
                     if (_cachedPl != null && _cachedPl.NumberOfVertices >= 2)
                     {
                         bool isTray = _cfg.CarrierKind == "tray" || _cfg.CarrierKind == "ladder" || _cfg.CarrierKind == "trunking";
-                        draw.SubEntityTraits.Color = (short)(isTray ? 5 : 30);
+                        draw.SubEntityTraits.Color = (short)(isTray ? 8 : 30);
                         draw.Geometry.Draw(_cachedPl);
+                        if (isTray)
+                        {
+                            double halfW = Math.Max(0.025, (_cfg.TrayWidthMm / 1000.0) * 0.5) * _unitsPerM;
+                            draw.SubEntityTraits.Color = 5;
+                            for (int pi = 0; pi < _cachedPl.NumberOfVertices - 1; pi++)
+                            {
+                                Point3d a = _cachedPl.GetPoint3dAt(pi);
+                                Point3d b = _cachedPl.GetPoint3dAt(pi + 1);
+                                double dx = b.X - a.X, dy = b.Y - a.Y;
+                                double ln = Math.Sqrt(dx * dx + dy * dy);
+                                if (ln < 1e-5) continue;
+                                Vector3d nrm = new Vector3d(-dy / ln * halfW, dx / ln * halfW, 0.0);
+                                draw.Geometry.WorldLine(a - nrm, b - nrm);
+                                draw.Geometry.WorldLine(a + nrm, b + nrm);
+                            }
+                        }
 
                         draw.SubEntityTraits.Color = 1;
                         double tickH = 0.08 * _unitsPerM;
@@ -1880,6 +2003,303 @@ namespace AIEngineer.AutoCAD
             if (s_shopQuickBar != null && !s_shopQuickBar.IsDisposed) s_shopQuickBar.RefreshLabels();
         }
 
+        private static void ExecuteShopToolFromUiAndSync(Document doc, Dictionary<string, object> args)
+        {
+            if (doc == null || args == null) return;
+            using (doc.LockDocument())
+            {
+                s_syncInProgress = true;
+                try
+                {
+                    Dictionary<string, object> res = CadToolExecutor.ExecuteTool(doc, "electrical_shop_drawing", args);
+                    string msg = (res != null && res.ContainsKey("fitting_label_ar") && res["fitting_label_ar"] != null)
+                        ? ("تمت إضافة: " + res["fitting_label_ar"])
+                        : ((res != null && res.ContainsKey("error") && res["error"] != null)
+                            ? res["error"].ToString()
+                            : "تم التنفيذ.");
+                    doc.Editor.WriteMessage("\n[AI-Engineer Shop] " + msg + "\n");
+                }
+                finally { s_syncInProgress = false; }
+            }
+            if (s_shopQuickBar != null && !s_shopQuickBar.IsDisposed) s_shopQuickBar.RefreshLabels();
+        }
+
+        private void RunApplyStyleToSelectedSession()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            Editor ed = doc.Editor;
+            PromptEntityOptions peo = new PromptEntityOptions("\nاختر مسار الشوب دروينج المراد تطبيق إعدادات السمك والكوع واللون عليه: ");
+            PromptEntityResult per = ed.GetEntity(peo);
+            if (per.Status != PromptStatus.OK) return;
+
+            Dictionary<string, object> args = new Dictionary<string, object>
+            {
+                { "action", "update_route_style" },
+                { "x", per.PickedPoint.X },
+                { "y", per.PickedPoint.Y },
+                { "conduit_line_width_mm", s_sharedShopCfg.ConduitLineWidthMm },
+                { "elbow_radius_m", s_sharedShopCfg.ElbowRadiusM },
+                { "custom_elbow_radius", s_sharedShopCfg.CustomElbowRadius },
+                { "elbow_style", s_sharedShopCfg.ElbowStyle },
+                { "tray_bend_factor", s_sharedShopCfg.TrayBendFactor },
+                { "custom_color_index", s_sharedShopCfg.CustomColorIndex }
+            };
+            using (doc.LockDocument())
+            {
+                s_syncInProgress = true;
+                try
+                {
+                    Dictionary<string, object> res = CadToolExecutor.ExecuteTool(doc, "electrical_shop_drawing", args);
+                    ed.WriteMessage(res.ContainsKey("ok") && Convert.ToBoolean(res["ok"])
+                        ? "\n[AI-Engineer Shop] تم تحديث سمك الخط ونصف قطر وزاوية الكوع للمسار بنجاح.\n"
+                        : ("\n[AI-Engineer Shop] " + (res.ContainsKey("error") ? Convert.ToString(res["error"]) : "فشل التحديث") + "\n"));
+                }
+                finally { s_syncInProgress = false; }
+            }
+            if (s_shopQuickBar != null && !s_shopQuickBar.IsDisposed) s_shopQuickBar.RefreshLabels();
+        }
+
+        private void RunInteractiveTrayFittingSession()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            Editor ed = doc.Editor;
+
+            string fKind = "tee_equal";
+            double branchW = s_sharedShopCfg.TrayWidthMm;
+            double? branchAng = null;
+            bool isDrop = false;
+            double dropDelta = -1.5;
+
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.RightToLeft = RightToLeft.Yes;
+            string[,] opts = new string[,]
+            {
+                { "tee_equal|90", "حرف T متساوي 90° (Equal Tee)" },
+                { "tee_reducing|90", "حرف T مسلوب 90° (Reducing Tee - اختيار العرض)" },
+                { "tee_angled|45", "حرف T بزاوية 45° (Angled Wye Tee)" },
+                { "tee_angled|custom", "حرف T بزاوية مخصصة..." },
+                { "elbow|90", "كوع أفقي L 90° (نصف القطر = عامل × العرض)" },
+                { "elbow|45", "كوع أفقي L 45° (نصف القطر = عامل × العرض)" },
+                { "elbow|custom", "كوع أفقي L بزاوية مخصصة (30°/60°/أي زاوية)..." },
+                { "cross_equal|90", "تقاطع + رباعي (Cross)" },
+                { "reducer|0", "مسلوب Reducer (تغيير عرض التراي)" },
+                { "drop|-1.5", "كوع نزول/صعود رأسي (Vertical Drop/Rise)" }
+            };
+            bool picked = false;
+            for (int i = 0; i < opts.GetLength(0); i++)
+            {
+                string[] parts = opts[i, 0].Split('|');
+                string kTag = parts[0];
+                string aTag = parts[1];
+                ToolStripMenuItem it = new ToolStripMenuItem(opts[i, 1]);
+                it.Click += delegate
+                {
+                    picked = true;
+                    if (kTag == "drop")
+                    {
+                        isDrop = true;
+                        string dv = PromptSimpleInput("كوع صعود/نزول رأسي", "فرق المنسوب بالمتر (سالب للنزول، موجب للصعود):", "-1.5");
+                        if (!string.IsNullOrWhiteSpace(dv))
+                            double.TryParse(dv.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out dropDelta);
+                        return;
+                    }
+                    fKind = (kTag == "tee_angled") ? "tee_equal" : kTag;
+                    if (kTag == "tee_reducing" || kTag == "reducer")
+                    {
+                        string wStr = PromptSimpleInput("عرض التفريع / المسلوب", "أدخل العرض المطلوب بالمللي (مثال: 100 أو 150 أو 200):", Math.Max(50, branchW * 0.5).ToString("0", CultureInfo.InvariantCulture));
+                        if (!string.IsNullOrWhiteSpace(wStr))
+                            double.TryParse(wStr.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out branchW);
+                    }
+                    if (aTag == "custom")
+                    {
+                        string aStr = PromptSimpleInput("زاوية التراي (L / T)", "أدخل الزاوية بالدرجات (مثال: 30 أو 45 أو 60 أو 90):", "45");
+                        double tmpA;
+                        if (!string.IsNullOrWhiteSpace(aStr) && double.TryParse(aStr.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out tmpA))
+                            branchAng = tmpA;
+                    }
+                    else
+                    {
+                        double tmpA;
+                        if (double.TryParse(aTag, NumberStyles.Any, CultureInfo.InvariantCulture, out tmpA) && tmpA > 0)
+                            branchAng = tmpA;
+                    }
+                };
+                menu.Items.Add(it);
+            }
+            ShowMenuSync(menu, Cursor.Position);
+            if (!picked) return;
+
+            PromptPointResult pStart = ed.GetPoint(new PromptPointOptions("\nاختر نقطة على التراي الرئيسي (L/T/Reducer): "));
+            if (pStart.Status != PromptStatus.OK) return;
+
+            if (isDrop)
+            {
+                Dictionary<string, object> dArgs = new Dictionary<string, object>
+                {
+                    { "action", "add_tray_vertical_drop" },
+                    { "x", pStart.Value.X },
+                    { "y", pStart.Value.Y },
+                    { "elevation_delta_m", dropDelta },
+                    { "transition_back_horizontal", true }
+                };
+                ExecuteShopToolFromUiAndSync(doc, dArgs);
+                return;
+            }
+
+            PromptPointOptions pEndOpts = new PromptPointOptions("\nاختر اتجاه ونهاية التفريع: ");
+            pEndOpts.UseBasePoint = true;
+            pEndOpts.BasePoint = pStart.Value;
+            PromptPointResult pEnd = ed.GetPoint(pEndOpts);
+            if (pEnd.Status != PromptStatus.OK) return;
+
+            Dictionary<string, object> brArgs = new Dictionary<string, object>
+            {
+                { "action", "add_tray_branch" },
+                { "fitting_kind", fKind },
+                { "branch_width_mm", branchW },
+                { "tray_bend_factor", s_sharedShopCfg.TrayBendFactor },
+                { "points", new List<object> {
+                    new List<object> { pStart.Value.X, pStart.Value.Y },
+                    new List<object> { pEnd.Value.X, pEnd.Value.Y }
+                } }
+            };
+            if (branchAng.HasValue) brArgs["branch_angle_deg"] = branchAng.Value;
+            ExecuteShopToolFromUiAndSync(doc, brArgs);
+        }
+
+        private static void ShowAngleLockMenuAt(Point pt, CadToolExecutor.ShopRouteConfig cfg)
+        {
+            ContextMenuStrip m = new ContextMenuStrip();
+            m.RightToLeft = RightToLeft.Yes;
+            double[] steps = new double[] { 90.0, 45.0, 30.0, 15.0, 0.0 };
+            string[] labels = new string[]
+            {
+                "⊥ تعامد قياسي (90°)",
+                "∠ مضاعفات 45° (0 / 45 / 90 / 135°)",
+                "∠ مضاعفات 30° (0 / 30 / 60 / 90°)",
+                "∠ مضاعفات 15° (دقيق)",
+                "حر (أي زاوية بدون تقييد)"
+            };
+            for (int i = 0; i < steps.Length; i++)
+            {
+                double st = steps[i];
+                ToolStripMenuItem it = new ToolStripMenuItem(labels[i]);
+                it.Checked = (!cfg.OrthoLock && st < 1.0) || (cfg.OrthoLock && Math.Abs(cfg.SnapAngleStepDeg - st) < 0.5);
+                it.Click += delegate
+                {
+                    cfg.SnapAngleStepDeg = st;
+                    cfg.OrthoLock = st >= 1.0;
+                };
+                m.Items.Add(it);
+            }
+            ShowMenuSync(m, pt);
+        }
+
+        private static void ShowGeometryAndElbowMenuAt(Point pt, CadToolExecutor.ShopRouteConfig cfg)
+        {
+            ContextMenuStrip m = new ContextMenuStrip();
+            m.RightToLeft = RightToLeft.Yes;
+
+            // 1. Line visual thickness (ConduitLineWidthMm)
+            ToolStripMenuItem lwMenu = new ToolStripMenuItem("1. سماكة خط الماسورة بالرسم");
+            double[] lwOpts = new double[] { 0.0, 15.0, 25.0, 35.0, 50.0, 75.0, 100.0 };
+            for (int i = 0; i < lwOpts.Length; i++)
+            {
+                double w = lwOpts[i];
+                ToolStripMenuItem it = new ToolStripMenuItem(w < 0.5 ? "تلقائي (حسب قطر الماسورة)" : (w.ToString("0", CultureInfo.InvariantCulture) + " mm"));
+                it.Checked = (w < 0.5 && cfg.ConduitLineWidthMm < 0.5) || Math.Abs(cfg.ConduitLineWidthMm - w) < 0.5;
+                it.Click += delegate { cfg.ConduitLineWidthMm = w; };
+                lwMenu.DropDownItems.Add(it);
+            }
+            ToolStripMenuItem lwCustom = new ToolStripMenuItem("تخصيص سماكة مخصصة (mm)...");
+            lwCustom.Click += delegate
+            {
+                string val = PromptSimpleInput("سماكة خط الماسورة (mm)", "أدخل السمك البصري للماسورة بالملليمتر (مثال: 40 أو 0 للتلقائي):", cfg.ConduitLineWidthMm.ToString("0", CultureInfo.InvariantCulture));
+                double num;
+                if (!string.IsNullOrWhiteSpace(val) && double.TryParse(val.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out num))
+                    cfg.ConduitLineWidthMm = Math.Max(0.0, Math.Min(500.0, num));
+            };
+            lwMenu.DropDownItems.Add(new ToolStripSeparator());
+            lwMenu.DropDownItems.Add(lwCustom);
+            m.Items.Add(lwMenu);
+
+            // 2. Elbow style / miter angle
+            ToolStripMenuItem stMenu = new ToolStripMenuItem("2. شكل وزاوية الكوع (قوس / مشطوف 45° / حاد)");
+            string[,] stOpts = new string[,]
+            {
+                { "arc", "قوس دائري ناعم (Smooth Arc)" },
+                { "chamfer", "كوع مشطوف بزاوية 45° (Mitered Bevel)" },
+                { "sharp", "زاوية حادة مباشرة (Sharp Miter)" }
+            };
+            for (int i = 0; i < stOpts.GetLength(0); i++)
+            {
+                string sk = stOpts[i, 0];
+                ToolStripMenuItem it = new ToolStripMenuItem(stOpts[i, 1]);
+                it.Checked = string.Equals(cfg.ElbowStyle ?? "arc", sk, StringComparison.OrdinalIgnoreCase);
+                it.Click += delegate { cfg.ElbowStyle = sk; };
+                stMenu.DropDownItems.Add(it);
+            }
+            m.Items.Add(stMenu);
+
+            // 3. Conduit Elbow radius
+            ToolStripMenuItem rMenu = new ToolStripMenuItem("3. نصف قطر قوس الكوع للمواسير (R mm)");
+            double[] rOpts = new double[] { 80, 120, 180, 250, 350, 500 };
+            for (int i = 0; i < rOpts.Length; i++)
+            {
+                double rMm = rOpts[i];
+                ToolStripMenuItem it = new ToolStripMenuItem("R = " + rMm.ToString("0", CultureInfo.InvariantCulture) + " mm");
+                it.Checked = cfg.CustomElbowRadius && Math.Abs(cfg.ElbowRadiusM * 1000.0 - rMm) < 2.0;
+                it.Click += delegate { cfg.ElbowRadiusM = rMm / 1000.0; cfg.CustomElbowRadius = true; };
+                rMenu.DropDownItems.Add(it);
+            }
+            ToolStripMenuItem rAuto = new ToolStripMenuItem("نصف قطر تلقائي حسب قطر الماسورة");
+            rAuto.Checked = !cfg.CustomElbowRadius;
+            rAuto.Click += delegate
+            {
+                cfg.CustomElbowRadius = false;
+                cfg.ElbowRadiusM = Math.Max(0.14, (cfg.ConduitDiameterMm / 1000.0) * 5.0);
+            };
+            ToolStripMenuItem rCustom = new ToolStripMenuItem("إدخال نصف قطر مخصص (mm)...");
+            rCustom.Click += delegate
+            {
+                string val = PromptSimpleInput("نصف قطر الكوع R (mm)", "أدخل نصف قطر قوس الكوع بالمللي (مثال: 220):", Math.Round(cfg.ElbowRadiusM * 1000.0).ToString("0", CultureInfo.InvariantCulture));
+                double num;
+                if (!string.IsNullOrWhiteSpace(val) && double.TryParse(val.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out num) && num >= 5.0)
+                {
+                    cfg.ElbowRadiusM = num / 1000.0;
+                    cfg.CustomElbowRadius = true;
+                }
+            };
+            rMenu.DropDownItems.Add(rAuto);
+            rMenu.DropDownItems.Add(new ToolStripSeparator());
+            rMenu.DropDownItems.Add(rCustom);
+            m.Items.Add(rMenu);
+
+            // 4. Cable Tray bend factor proportional to width W
+            ToolStripMenuItem trMenu = new ToolStripMenuItem("4. نصف قطر كوع وزاوية التراي (حسب عرض التراي W)");
+            double[] fOpts = new double[] { 0.5, 1.0, 1.5, 2.0 };
+            for (int i = 0; i < fOpts.Length; i++)
+            {
+                double f = fOpts[i];
+                double previewMm = cfg.TrayWidthMm * f;
+                ToolStripMenuItem it = new ToolStripMenuItem(string.Format(CultureInfo.InvariantCulture, "{0:0.#} × العرض W (حالياً {1:0}mm)", f, previewMm));
+                it.Checked = !cfg.CustomElbowRadius && Math.Abs(cfg.TrayBendFactor - f) < 0.05;
+                it.Click += delegate { cfg.TrayBendFactor = f; cfg.CustomElbowRadius = false; };
+                trMenu.DropDownItems.Add(it);
+            }
+            m.Items.Add(trMenu);
+
+            m.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem applyItem = new ToolStripMenuItem("✨ تطبيق هذا السمك والكوع على مسار مرسوم باللوحة...");
+            applyItem.Font = new WinFont(m.Font, FontStyle.Bold);
+            applyItem.Click += delegate { SendShopCmd("_AIENGSHOPSTYLE "); };
+            m.Items.Add(applyItem);
+
+            ShowMenuSync(m, pt);
+        }
+
         private void RunRenumberFromPanelSession()
         {
             Document doc = AcadApp.DocumentManager.MdiActiveDocument;
@@ -1912,10 +2332,12 @@ namespace AIEngineer.AutoCAD
             private readonly Button _btnCarrier;
             private readonly Button _btnConductor;
             private readonly Button _btnColor;
+            private readonly Button _btnGeometry;
             private readonly Button _btnCrossing;
             private readonly Button _btnOrtho;
             private readonly Button _btnDrawRoute;
             private readonly Button _btnEditRoute;
+            private readonly Button _btnTrayFitting;
             private readonly Button _btnFilletJoin;
             private readonly Button _btnRenumber;
             private readonly Button _btnOffsetFillet;
@@ -1969,8 +2391,9 @@ namespace AIEngineer.AutoCAD
                 _btnCarrier = MakeTabBtn("ماسورة/مقاس ▾", Color.FromArgb(36, 114, 96));
                 _btnConductor = MakeTabBtn("سلك/مقاس ▾", Color.FromArgb(142, 92, 38));
                 _btnColor = MakeTabBtn("لون: تلقائي ▾", Color.FromArgb(92, 74, 140));
-                _btnCrossing = MakeTabBtn("تقاطع: الأكبر يتقطع ▾", Color.FromArgb(62, 78, 102));
-                _btnOrtho = MakeTabBtn("⊥ تعامد: ON", Color.FromArgb(34, 106, 94));
+                _btnGeometry = MakeTabBtn("📐 الكوع والسمك ▾", Color.FromArgb(46, 114, 128));
+                _btnCrossing = MakeTabBtn("تقاطع: الأقل يتقطع ▾", Color.FromArgb(62, 78, 102));
+                _btnOrtho = MakeTabBtn("∠ زاوية: 90° ▾", Color.FromArgb(34, 106, 94));
 
                 _btnModeConduit.Click += delegate { _cfg.WorkMode = "conduit"; RefreshLabels(); };
                 _btnModeWires.Click += delegate { _cfg.WorkMode = "wires"; if (string.Equals(_cfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase)) _cfg.ConductorMode = "wires"; RefreshLabels(); };
@@ -1979,11 +2402,13 @@ namespace AIEngineer.AutoCAD
                 _btnCarrier.Click += delegate { _cfg.WorkMode = "conduit"; ShowCarrierMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
                 _btnConductor.Click += delegate { _cfg.WorkMode = _cfg.ConductorMode == "cable" ? "cable" : "wires"; PromptCustomWiresDialog(_cfg); RefreshLabels(); };
                 _btnColor.Click += delegate { ShowColorMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
+                _btnGeometry.Click += delegate { ShowGeometryAndElbowMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
                 _btnCrossing.Click += delegate { ShowCrossingMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
-                _btnOrtho.Click += delegate { _cfg.OrthoLock = !_cfg.OrthoLock; RefreshLabels(); };
+                _btnOrtho.Click += delegate { ShowAngleLockMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
 
                 row1.Controls.Add(_btnOrtho);
                 row1.Controls.Add(_btnCrossing);
+                row1.Controls.Add(_btnGeometry);
                 row1.Controls.Add(_btnColor);
                 row1.Controls.Add(_btnConductor);
                 row1.Controls.Add(_btnCarrier);
@@ -2000,6 +2425,7 @@ namespace AIEngineer.AutoCAD
 
                 _btnDrawRoute = MakeTabBtn("▶ رسم مسار (ماوس)", Color.FromArgb(38, 132, 74));
                 _btnEditRoute = MakeTabBtn("+ نقطة/تعديل", Color.FromArgb(24, 128, 132));
+                _btnTrayFitting = MakeTabBtn("┳/┗ تراي T/L", Color.FromArgb(40, 104, 152));
                 _btnFilletJoin = MakeTabBtn("🔧 فيليت/دمج", Color.FromArgb(148, 82, 46));
                 _btnRenumber = MakeTabBtn("🔄 ترقيم اللوحة", Color.FromArgb(62, 102, 138));
                 _btnOffsetFillet = MakeTabBtn("🔀 أوفست+فيليت", Color.FromArgb(52, 92, 136));
@@ -2023,6 +2449,11 @@ namespace AIEngineer.AutoCAD
                 {
                     if (!s_isInteractiveShopActive)
                         SendShopCmd("_AIENGSHOPEDIT ");
+                };
+                _btnTrayFitting.Click += delegate
+                {
+                    if (!s_isInteractiveShopActive)
+                        SendShopCmd("_AIENGSHOPTRAY ");
                 };
                 _btnFilletJoin.Click += delegate
                 {
@@ -2052,7 +2483,15 @@ namespace AIEngineer.AutoCAD
                 _btnBoxPull.Click += delegate { TriggerBoxFromBar("pull_box", "_AIENGSHOPBOX_PULL "); };
                 _btnAssignWire.Click += delegate { SendShopCmd("_AIENGSHOPWIRE "); };
                 _btnBoq.Click += delegate { SendShopCmd("_AIENGSHOPBOQ "); };
-                _btnClose.Click += delegate { Hide(); };
+                _btnClose.Click += delegate { CloseShopBarAndHooksIfOpen(); };
+                FormClosing += delegate
+                {
+                    if (ReferenceEquals(s_shopQuickBar, this))
+                    {
+                        s_shopQuickBar = null;
+                        RemoveShopContextMenu();
+                    }
+                };
 
                 row2.Controls.Add(_btnClose);
                 row2.Controls.Add(_btnBoq);
@@ -2067,6 +2506,7 @@ namespace AIEngineer.AutoCAD
                 row2.Controls.Add(_btnOffsetFillet);
                 row2.Controls.Add(_btnRenumber);
                 row2.Controls.Add(_btnFilletJoin);
+                row2.Controls.Add(_btnTrayFitting);
                 row2.Controls.Add(_btnEditRoute);
                 row2.Controls.Add(_btnDrawRoute);
 
@@ -2102,9 +2542,16 @@ namespace AIEngineer.AutoCAD
                 _btnCarrier.Text = _cfg.FormatCarrierSummary() + " ▾";
                 _btnConductor.Text = _cfg.FormatConductorSummary() + " ▾";
                 _btnColor.Text = "لون: " + FormatColorLabelAr(_cfg.CustomColorIndex) + " ▾";
+                bool isTrayCfg = _cfg.CarrierKind == "tray" || _cfg.CarrierKind == "ladder" || _cfg.CarrierKind == "trunking";
+                double rMmShow = Math.Round(CadToolExecutor.GetEffectiveRouteBendM(_cfg, isTrayCfg) * 1000.0);
+                string wShow = _cfg.ConduitLineWidthMm > 0.5 ? (_cfg.ConduitLineWidthMm.ToString("0", CultureInfo.InvariantCulture) + "mm") : "تلقائي";
+                string stShow = _cfg.ElbowStyle == "chamfer" ? "45°" : (_cfg.ElbowStyle == "sharp" ? "حاد" : "قوس");
+                _btnGeometry.Text = string.Format(CultureInfo.InvariantCulture, "📐 R={0:0} ({1})|سمك {2} ▾", rMmShow, stShow, wShow);
                 _btnCrossing.Text = "تقاطع: " + FormatCrossingLabelAr(_cfg.CrossingMode) + " ▾";
-                _btnOrtho.Text = _cfg.OrthoLock ? "⊥ تعامد: ON" : "⊥ تعامد: حر";
-                _btnOrtho.BackColor = _cfg.OrthoLock ? Color.FromArgb(34, 106, 94) : Color.FromArgb(68, 72, 84);
+                _btnOrtho.Text = (!_cfg.OrthoLock || _cfg.SnapAngleStepDeg < 1.0)
+                    ? "∠ زاوية: حر ▾"
+                    : string.Format(CultureInfo.InvariantCulture, "∠ زاوية: {0:0}° ▾", _cfg.SnapAngleStepDeg);
+                _btnOrtho.BackColor = (_cfg.OrthoLock && _cfg.SnapAngleStepDeg >= 1.0) ? Color.FromArgb(34, 106, 94) : Color.FromArgb(68, 72, 84);
             }
 
             private static Button MakeTabBtn(string text, Color bg)
@@ -2549,7 +2996,8 @@ namespace AIEngineer.AutoCAD
                         cfg.TrayWidthMm = w;
                         cfg.TrayHeightMm = 50.0;
                         cfg.ClampSpacingM = 1.5;
-                        cfg.ElbowRadiusM = Math.Max(0.25, w / 1000.0 + 0.12);
+                        cfg.CustomElbowRadius = false;
+                        cfg.ElbowRadiusM = Math.Max(0.15, (w / 1000.0) * Math.Max(0.25, cfg.TrayBendFactor));
                     };
                     trMenu.DropDownItems.Add(wItem);
                 }

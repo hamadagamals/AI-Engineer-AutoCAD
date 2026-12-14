@@ -161,11 +161,15 @@ namespace AIEngineer.AutoCAD
             if (gapsU.Count == 0)
             {
                 fullSpanPl.Layer = carrierLayer;
-                fullSpanPl.ColorIndex = ClampColor(carrierColor);
+                fullSpanPl.ColorIndex = isTray ? 8 : ClampColor(carrierColor);
                 if (!isTray)
                 {
                     fullSpanPl.ConstantWidth = singleWidthU;
                     fullSpanPl.LineWeight = singleLw;
+                }
+                else
+                {
+                    fullSpanPl.LineWeight = LineWeight.LineWeight013;
                 }
                 ms.AppendEntity(fullSpanPl);
                 tr.AddNewlyCreatedDBObject(fullSpanPl, true);
@@ -183,7 +187,7 @@ namespace AIEngineer.AutoCAD
                 AttachShopXData(db, tr, fullSpanPl, ShopRouteRegApp, SimpleJson.Serialize(spanMeta));
 
                 if (isTray)
-                    DrawTraySideRails(db, ms, tr, fullSpanPl, route.Config.TrayWidthMm / 1000.0 * unitsPerM, carrierLayer, route.RouteId, route.SpanHandles, createdIds);
+                    DrawTraySideRails(db, ms, tr, fullSpanPl, route.Config.TrayWidthMm / 1000.0 * unitsPerM, carrierLayer, carrierColor, route.Config.CarrierKind, unitsPerM, route.RouteId, route.SpanHandles, createdIds);
                 return hStr;
             }
 
@@ -207,11 +211,15 @@ namespace AIEngineer.AutoCAD
                 if (subPl == null || subPl.NumberOfVertices < 2) continue;
 
                 subPl.Layer = carrierLayer;
-                subPl.ColorIndex = ClampColor(carrierColor);
+                subPl.ColorIndex = isTray ? 8 : ClampColor(carrierColor);
                 if (!isTray)
                 {
                     subPl.ConstantWidth = singleWidthU;
                     subPl.LineWeight = singleLw;
+                }
+                else
+                {
+                    subPl.LineWeight = LineWeight.LineWeight013;
                 }
                 ms.AppendEntity(subPl);
                 tr.AddNewlyCreatedDBObject(subPl, true);
@@ -230,7 +238,7 @@ namespace AIEngineer.AutoCAD
                 }));
 
                 if (isTray)
-                    DrawTraySideRails(db, ms, tr, subPl, route.Config.TrayWidthMm / 1000.0 * unitsPerM, carrierLayer, route.RouteId, route.SpanHandles, createdIds);
+                    DrawTraySideRails(db, ms, tr, subPl, route.Config.TrayWidthMm / 1000.0 * unitsPerM, carrierLayer, carrierColor, route.Config.CarrierKind, unitsPerM, route.RouteId, route.SpanHandles, createdIds);
             }
 
             // Crisp perpendicular end-cap ticks at each crossing cut (when not jumper_arc)
@@ -400,12 +408,12 @@ namespace AIEngineer.AutoCAD
 
             bool trayA = IsCarrierTrayOrLadder(routeA.Config.CarrierKind);
             bool trayB = IsCarrierTrayOrLadder(routeB.Config.CarrierKind);
-            double bendUA = (trayA ? Math.Max(0.25, routeA.Config.TrayWidthMm / 1000.0 + 0.12) : Math.Max(0.12, routeA.Config.ElbowRadiusM)) * upm;
-            double bendUB = (trayB ? Math.Max(0.25, routeB.Config.TrayWidthMm / 1000.0 + 0.12) : Math.Max(0.12, routeB.Config.ElbowRadiusM)) * upm;
+            double bendUA = GetEffectiveRouteBendM(routeA.Config, trayA) * upm;
+            double bendUB = GetEffectiveRouteBendM(routeB.Config, trayB) * upm;
 
             int e90, e45, eO; List<Point2d> ec; List<double> ea;
-            using (Polyline plA = BuildFilletedRoutePolyline(routeA.Vertices, bendUA, "0", 30, BuildCornerBoxSkipSet(routeA, upm), out e90, out e45, out eO, out ec, out ea))
-            using (Polyline plB = BuildFilletedRoutePolyline(routeB.Vertices, bendUB, "0", 30, BuildCornerBoxSkipSet(routeB, upm), out e90, out e45, out eO, out ec, out ea))
+            using (Polyline plA = BuildFilletedRoutePolyline(routeA.Vertices, bendUA, "0", 30, BuildCornerBoxSkipSet(routeA, upm), routeA.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
+            using (Polyline plB = BuildFilletedRoutePolyline(routeB.Vertices, bendUB, "0", 30, BuildCornerBoxSkipSet(routeB, upm), routeB.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
             {
                 if (plA.NumberOfVertices < 2 || plB.NumberOfVertices < 2) return hits;
                 double totalAM = 0.0, totalBM = 0.0;
@@ -1057,9 +1065,13 @@ namespace AIEngineer.AutoCAD
             string k = (f.FittingKind ?? "").Trim().ToLowerInvariant();
 
             if (k == "tee_equal")
-                return string.Format(CultureInfo.InvariantCulture, "حرف T متساوي {0} {1:0}x{2:0}mm", cTitle, f.MainWidthMm, f.HeightMm);
+                return Math.Abs(f.BranchAngleDeg - 90.0) > 6.0
+                    ? string.Format(CultureInfo.InvariantCulture, "حرف T زاوية {0:0}° متساوي {1} {2:0}x{3:0}mm", Math.Abs(f.BranchAngleDeg), cTitle, f.MainWidthMm, f.HeightMm)
+                    : string.Format(CultureInfo.InvariantCulture, "حرف T متساوي {0} {1:0}x{2:0}mm", cTitle, f.MainWidthMm, f.HeightMm);
             if (k == "tee_reducing")
-                return string.Format(CultureInfo.InvariantCulture, "حرف T مسلوب {0} {1:0}->{2:0}x{3:0}mm", cTitle, f.MainWidthMm, f.BranchWidthMm, f.HeightMm);
+                return Math.Abs(f.BranchAngleDeg - 90.0) > 6.0
+                    ? string.Format(CultureInfo.InvariantCulture, "حرف T زاوية {0:0}° مسلوب {1} {2:0}->{3:0}x{4:0}mm", Math.Abs(f.BranchAngleDeg), cTitle, f.MainWidthMm, f.BranchWidthMm, f.HeightMm)
+                    : string.Format(CultureInfo.InvariantCulture, "حرف T مسلوب {0} {1:0}->{2:0}x{3:0}mm", cTitle, f.MainWidthMm, f.BranchWidthMm, f.HeightMm);
             if (k == "cross_equal")
                 return string.Format(CultureInfo.InvariantCulture, "تقاطع + Cross متساوي {0} {1:0}x{2:0}mm", cTitle, f.MainWidthMm, f.HeightMm);
             if (k == "cross_reducing")
@@ -1070,8 +1082,8 @@ namespace AIEngineer.AutoCAD
                 return string.Format(CultureInfo.InvariantCulture, "كوع نزول رأسي {0} {1:0}x{2:0}mm ({3:0.##}م)", cTitle, f.MainWidthMm, f.HeightMm, f.ElevationDeltaM);
             if (k == "vertical_rise_90")
                 return string.Format(CultureInfo.InvariantCulture, "كوع صعود رأسي {0} {1:0}x{2:0}mm (+{3:0.##}م)", cTitle, f.MainWidthMm, f.HeightMm, Math.Abs(f.ElevationDeltaM));
-            if (k == "elbow_45")
-                return string.Format(CultureInfo.InvariantCulture, "كوع أفقي L 45° {0} {1:0}x{2:0}mm", cTitle, f.MainWidthMm, f.HeightMm);
+            if (k.StartsWith("elbow"))
+                return string.Format(CultureInfo.InvariantCulture, "كوع أفقي L {0:0}° {1} {2:0}x{3:0}mm (R={4:0.##}W)", Math.Abs(f.BranchAngleDeg > 1.0 ? f.BranchAngleDeg : (k == "elbow_45" ? 45.0 : 90.0)), cTitle, f.MainWidthMm, f.HeightMm, f.BendFactor);
             return string.Format(CultureInfo.InvariantCulture, "كوع أفقي L 90° {0} {1:0}x{2:0}mm", cTitle, f.MainWidthMm, f.HeightMm);
         }
 
@@ -1212,20 +1224,108 @@ namespace AIEngineer.AutoCAD
                 red.Closed = true;
                 ents.Add(red);
             }
+            else if (k.StartsWith("elbow"))
+            {
+                // Horizontal L-bend collar with width-scaled mitered inner/outer gusset at BranchAngleDeg
+                double bAng = (Math.Abs(f.BranchAngleDeg) > 1.0 ? f.BranchAngleDeg : 90.0) * (Math.PI / 180.0);
+                double factor = Math.Max(0.25, f.BendFactor);
+                double throat = Math.Max(halfMainU * 0.45, halfMainU * factor * 0.85);
+                double armOut = halfMainU + throat;
+                double bc = Math.Cos(bAng);
+                double bs = Math.Sin(bAng);
+                double bnx = -bs;
+                double bny = bc;
+
+                Func<double, double, double, double, Point2d> toW2 = delegate(double lx, double ly, double ox, double oy)
+                {
+                    Point3d p = toWorld(ox + lx, oy + ly);
+                    return new Point2d(p.X, p.Y);
+                };
+
+                Polyline elb = new Polyline();
+                Point2d p0 = toW2(-armOut, -halfMainU, 0, 0);
+                Point2d p1 = toW2(halfMainU * 0.65, -halfMainU, 0, 0);
+                Point2d p2 = toW2(bc * armOut - bnx * halfBrU, bs * armOut - bny * halfBrU, 0, 0);
+                Point2d p3 = toW2(bc * armOut + bnx * halfBrU, bs * armOut + bny * halfBrU, 0, 0);
+                Point2d p4 = toW2(-throat * 0.25, halfMainU, 0, 0);
+                Point2d p5 = toW2(-armOut, halfMainU, 0, 0);
+                elb.AddVertexAt(0, p0, 0, 0, 0);
+                elb.AddVertexAt(1, p1, 0, 0, 0);
+                elb.AddVertexAt(2, p2, 0, 0, 0);
+                elb.AddVertexAt(3, p3, 0, 0, 0);
+                elb.AddVertexAt(4, p4, 0, 0, 0);
+                elb.AddVertexAt(5, p5, 0, 0, 0);
+                elb.Closed = true;
+                ents.Add(elb);
+            }
             else
             {
-                // Tee (Equal or Reducing) with chamfered throat
-                double arm = Math.Max(halfMainU, halfBrU) * 1.5;
-                double dropL = halfMainU + Math.Max(0.15 * unitsPerM, halfBrU);
+                // Tee (Equal or Reducing) with chamfered width-scaled inside-throat gussets & optional custom angle
+                double factor = Math.Max(0.25, f.BendFactor);
+                double throat = Math.Max(0.05 * unitsPerM, Math.Min(halfMainU, halfBrU) * 0.55 * factor);
+                double arm = Math.Max(halfMainU, halfBrU) * 1.45 + throat;
+                double bAng = (Math.Abs(f.BranchAngleDeg) > 1.0 ? f.BranchAngleDeg : 90.0) * (Math.PI / 180.0);
+                double dropL = halfMainU + Math.Max(0.14 * unitsPerM, halfBrU + throat);
+                double dirX = Math.Cos(bAng);
+                double dirY = Math.Sin(bAng);
+                double perpX = -dirY;
+                double perpY = dirX;
+
+                Func<double, double, Point2d> toW2 = delegate(double lx, double ly)
+                {
+                    Point3d pw = toWorld(lx, ly);
+                    return new Point2d(pw.X, pw.Y);
+                };
+
                 Polyline tee = new Polyline();
-                tee.AddVertexAt(0, new Point2d(toWorld(-arm, -halfMainU).X, toWorld(-arm, -halfMainU).Y), 0, 0, 0);
-                tee.AddVertexAt(1, new Point2d(toWorld(arm, -halfMainU).X, toWorld(arm, -halfMainU).Y), 0, 0, 0);
-                tee.AddVertexAt(2, new Point2d(toWorld(arm, halfMainU).X, toWorld(arm, halfMainU).Y), 0, 0, 0);
-                tee.AddVertexAt(3, new Point2d(toWorld(halfBrU, halfMainU).X, toWorld(halfBrU, halfMainU).Y), 0, 0, 0);
-                tee.AddVertexAt(4, new Point2d(toWorld(halfBrU, dropL).X, toWorld(halfBrU, dropL).Y), 0, 0, 0);
-                tee.AddVertexAt(5, new Point2d(toWorld(-halfBrU, dropL).X, toWorld(-halfBrU, dropL).Y), 0, 0, 0);
-                tee.AddVertexAt(6, new Point2d(toWorld(-halfBrU, halfMainU).X, toWorld(-halfBrU, halfMainU).Y), 0, 0, 0);
-                tee.AddVertexAt(7, new Point2d(toWorld(-arm, halfMainU).X, toWorld(-arm, halfMainU).Y), 0, 0, 0);
+                if (Math.Abs(Math.Abs(f.BranchAngleDeg) - 90.0) <= 4.0)
+                {
+                    double signY = f.BranchAngleDeg < 0.0 ? -1.0 : 1.0;
+                    double yBase = halfMainU * signY;
+                    double yTip = dropL * signY;
+                    if (signY < 0.0)
+                    {
+                        tee.AddVertexAt(0, toW2(-arm, halfMainU), 0, 0, 0);
+                        tee.AddVertexAt(1, toW2(-arm, -halfMainU), 0, 0, 0);
+                        tee.AddVertexAt(2, toW2(-halfBrU - throat, -halfMainU), 0, 0, 0);
+                        tee.AddVertexAt(3, toW2(-halfBrU, yBase - throat), 0, 0, 0);
+                        tee.AddVertexAt(4, toW2(-halfBrU, yTip), 0, 0, 0);
+                        tee.AddVertexAt(5, toW2(halfBrU, yTip), 0, 0, 0);
+                        tee.AddVertexAt(6, toW2(halfBrU, yBase - throat), 0, 0, 0);
+                        tee.AddVertexAt(7, toW2(halfBrU + throat, -halfMainU), 0, 0, 0);
+                        tee.AddVertexAt(8, toW2(arm, -halfMainU), 0, 0, 0);
+                        tee.AddVertexAt(9, toW2(arm, halfMainU), 0, 0, 0);
+                    }
+                    else
+                    {
+                        tee.AddVertexAt(0, toW2(-arm, -halfMainU), 0, 0, 0);
+                        tee.AddVertexAt(1, toW2(arm, -halfMainU), 0, 0, 0);
+                        tee.AddVertexAt(2, toW2(arm, halfMainU), 0, 0, 0);
+                        tee.AddVertexAt(3, toW2(halfBrU + throat, halfMainU), 0, 0, 0);
+                        tee.AddVertexAt(4, toW2(halfBrU, halfMainU + throat), 0, 0, 0);
+                        tee.AddVertexAt(5, toW2(halfBrU, dropL), 0, 0, 0);
+                        tee.AddVertexAt(6, toW2(-halfBrU, dropL), 0, 0, 0);
+                        tee.AddVertexAt(7, toW2(-halfBrU, halfMainU + throat), 0, 0, 0);
+                        tee.AddVertexAt(8, toW2(-halfBrU - throat, halfMainU), 0, 0, 0);
+                        tee.AddVertexAt(9, toW2(-arm, halfMainU), 0, 0, 0);
+                    }
+                }
+                else
+                {
+                    double tipX = dirX * dropL;
+                    double tipY = dirY * dropL;
+                    double baseSign = Math.Sin(bAng) >= 0 ? 1.0 : -1.0;
+                    double rootX = dirX * (halfMainU * 0.9);
+                    double rootY = halfMainU * baseSign;
+                    tee.AddVertexAt(0, toW2(-arm, -halfMainU), 0, 0, 0);
+                    tee.AddVertexAt(1, toW2(arm, -halfMainU), 0, 0, 0);
+                    tee.AddVertexAt(2, toW2(arm, halfMainU), 0, 0, 0);
+                    tee.AddVertexAt(3, toW2(rootX + Math.Abs(halfBrU + throat), rootY), 0, 0, 0);
+                    tee.AddVertexAt(4, toW2(tipX - perpX * halfBrU, tipY - perpY * halfBrU), 0, 0, 0);
+                    tee.AddVertexAt(5, toW2(tipX + perpX * halfBrU, tipY + perpY * halfBrU), 0, 0, 0);
+                    tee.AddVertexAt(6, toW2(rootX - Math.Abs(halfBrU + throat), rootY), 0, 0, 0);
+                    tee.AddVertexAt(7, toW2(-arm, halfMainU), 0, 0, 0);
+                }
                 tee.Closed = true;
                 ents.Add(tee);
             }
@@ -1269,8 +1369,8 @@ namespace AIEngineer.AutoCAD
                         Convert.ToDouble(xy[0], CultureInfo.InvariantCulture),
                         Convert.ToDouble(xy[1], CultureInfo.InvariantCulture)));
             }
-            if (pts.Count < 2)
-                return Err("add_tray_branch requires at least 2 [x,y] points starting near main tray.");
+            if (pts.Count < 1)
+                return Err("add_tray_branch requires at least 1 [x,y] point on/near main tray.");
 
             ShopRouteRecord mainTray = FindBestShopRouteTarget(db, state, GetStr(args, "main_route_id"), pts[0], null, null);
             if (mainTray == null)
@@ -1289,11 +1389,17 @@ namespace AIEngineer.AutoCAD
 
             double brWidth = Math.Max(50.0, GetDouble(args, "branch_width_mm", GetDouble(args, "tray_width_mm", mainTray.Config.TrayWidthMm)));
             double heightMm = Math.Max(25.0, GetDouble(args, "tray_height_mm", mainTray.Config.TrayHeightMm));
+            double? reqAngleDegOpt = GetNullableDouble(args, "branch_angle_deg");
+            double bendFactor = Math.Max(0.25, Math.Min(4.0, GetDouble(args, "tray_bend_factor", GetDouble(args, "throat_factor", mainTray.Config.TrayBendFactor))));
+            string rawKind = (GetStr(args, "fitting_kind") ?? "").Trim().ToLowerInvariant();
+            bool isElbowBranch = rawKind.StartsWith("elbow") || rawKind == "l_bend" || rawKind == "l";
 
-            // Snap first point onto mainTray centerline
+            // Snap first point onto mainTray centerline (allow endpoint snap when making an L-bend)
             double mainAngle = 0.0;
             Point2d snapStart = pts[0];
             double bestD = double.MaxValue;
+            double tMin = isElbowBranch ? 0.0 : 0.05;
+            double tMax = isElbowBranch ? 1.0 : 0.95;
             for (int i = 0; i < mainTray.Vertices.Count - 1; i++)
             {
                 Point2d a = mainTray.Vertices[i];
@@ -1302,7 +1408,7 @@ namespace AIEngineer.AutoCAD
                 double dy = b.Y - a.Y;
                 double lenSq = dx * dx + dy * dy;
                 double t = lenSq > 1e-12 ? ((pts[0].X - a.X) * dx + (pts[0].Y - a.Y) * dy) / lenSq : 0.0;
-                t = Math.Max(0.05, Math.Min(0.95, t));
+                t = Math.Max(tMin, Math.Min(tMax, t));
                 Point2d proj = new Point2d(a.X + t * dx, a.Y + t * dy);
                 double d = proj.GetDistanceTo(pts[0]);
                 if (d < bestD)
@@ -1314,6 +1420,40 @@ namespace AIEngineer.AutoCAD
             }
             pts[0] = snapStart;
 
+            double resolvedAngleDeg = 90.0;
+            if (pts.Count == 1)
+            {
+                double angDeg = reqAngleDegOpt ?? (rawKind == "elbow_45" ? 45.0 : 90.0);
+                double lenU = Math.Max(0.5, GetDouble(args, "branch_length_m", 2.0)) * unitsPerM;
+                double rad = mainAngle + angDeg * (Math.PI / 180.0);
+                pts.Add(new Point2d(snapStart.X + Math.Cos(rad) * lenU, snapStart.Y + Math.Sin(rad) * lenU));
+                resolvedAngleDeg = angDeg;
+            }
+            else
+            {
+                Vector2d dir = pts[1] - snapStart;
+                double lenU = dir.Length;
+                if (lenU < 1e-4) lenU = 1.5 * unitsPerM;
+                double rawWorldAng = Math.Atan2(dir.Y, dir.X);
+                double relRad = rawWorldAng - mainAngle;
+                while (relRad > Math.PI) relRad -= 2.0 * Math.PI;
+                while (relRad < -Math.PI) relRad += 2.0 * Math.PI;
+                double sideSign = relRad >= 0.0 ? 1.0 : -1.0;
+                if (reqAngleDegOpt.HasValue && Math.Abs(reqAngleDegOpt.Value) > 1.0)
+                {
+                    double targetAbs = Math.Min(165.0, Math.Max(10.0, Math.Abs(reqAngleDegOpt.Value)));
+                    double usedSignedDeg = (reqAngleDegOpt.Value < 0.0 ? -1.0 : sideSign) * targetAbs;
+                    double worldTarget = mainAngle + usedSignedDeg * (Math.PI / 180.0);
+                    pts[1] = new Point2d(snapStart.X + Math.Cos(worldTarget) * lenU, snapStart.Y + Math.Sin(worldTarget) * lenU);
+                    resolvedAngleDeg = usedSignedDeg;
+                }
+                else
+                {
+                    resolvedAngleDeg = Math.Round(relRad * (180.0 / Math.PI), 1);
+                    if (Math.Abs(resolvedAngleDeg) < 10.0) resolvedAngleDeg = 90.0 * sideSign;
+                }
+            }
+
             ShopRouteRecord branch = new ShopRouteRecord();
             branch.RouteId = "TBR_" + Guid.NewGuid().ToString("N").Substring(0, 6);
             branch.CreatedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
@@ -1321,7 +1461,9 @@ namespace AIEngineer.AutoCAD
             branch.Config.RouteId = branch.RouteId;
             branch.Config.TrayWidthMm = brWidth;
             branch.Config.TrayHeightMm = heightMm;
-            branch.Config.CircuitName = GetStr(args, "circuit_name") ?? (mainTray.Config.CircuitName + "-T");
+            branch.Config.TrayBendFactor = bendFactor;
+            branch.Config.CustomElbowRadius = false;
+            branch.Config.CircuitName = GetStr(args, "circuit_name") ?? (mainTray.Config.CircuitName + (isElbowBranch ? "-L" : "-T"));
             branch.Vertices = pts;
 
             List<ObjectId> created = new List<ObjectId>();
@@ -1329,9 +1471,15 @@ namespace AIEngineer.AutoCAD
             MaterializeShopRouteInDwg(doc, branch, true, false, created, erased, false);
 
             bool equalW = Math.Abs(mainTray.Config.TrayWidthMm - brWidth) < 5.0;
-            string reqKind = (GetStr(args, "fitting_kind") ?? "").Trim().ToLowerInvariant();
-            if (string.IsNullOrEmpty(reqKind))
+            string reqKind = rawKind;
+            if (isElbowBranch)
+            {
+                reqKind = Math.Abs(Math.Abs(resolvedAngleDeg) - 45.0) <= 10.0 ? "elbow_45" : "elbow_90";
+            }
+            else if (string.IsNullOrEmpty(reqKind) || reqKind == "tee" || reqKind == "t")
+            {
                 reqKind = equalW ? "tee_equal" : "tee_reducing";
+            }
 
             ShopTrayFittingRecord tf = new ShopTrayFittingRecord();
             tf.FittingId = "TF_" + Guid.NewGuid().ToString("N").Substring(0, 6);
@@ -1340,6 +1488,8 @@ namespace AIEngineer.AutoCAD
             tf.MainWidthMm = Math.Max(mainTray.Config.TrayWidthMm, brWidth);
             tf.BranchWidthMm = Math.Min(mainTray.Config.TrayWidthMm, brWidth);
             tf.HeightMm = heightMm;
+            tf.BranchAngleDeg = resolvedAngleDeg;
+            tf.BendFactor = bendFactor;
             tf.X = snapStart.X;
             tf.Y = snapStart.Y;
             tf.AngleRad = mainAngle;
@@ -1371,6 +1521,8 @@ namespace AIEngineer.AutoCAD
                 { "branch_route_id", branch.RouteId },
                 { "fitting_id", tf.FittingId },
                 { "fitting_kind", tf.FittingKind },
+                { "branch_angle_deg", Math.Round(tf.BranchAngleDeg, 2) },
+                { "bend_factor", Math.Round(tf.BendFactor, 3) },
                 { "fitting_label_ar", tf.LabelAr },
                 { "boq", boqOut }
             };
