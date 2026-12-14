@@ -94,7 +94,7 @@ namespace AIEngineer.AutoCAD
             public double BoxHeightM = 3.00;
             public double SlackPerTerminationM = 0.35;
             public bool ReuseCutOffcuts = true;
-            public string CrossingMode = "larger_group_cuts"; // larger_group_cuts | active_cuts_existing | existing_cuts_active | jumper_arc | none
+            public string CrossingMode = "smaller_group_cuts"; // smaller_group_cuts | larger_group_cuts | active_cuts_existing | existing_cuts_active | jumper_arc | none
             public double CrossingGapM = 0.09;
             public bool OrthoLock = true;
             public int CustomColorIndex = 0; // 0 = auto distinct contrasting color
@@ -3138,32 +3138,79 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    // Sync manual AutoCAD Stretch / Add-Vertex grip edits on an unbroken conduit span back into route.Vertices
-                    if (!routeDirty && r.Spans != null && r.Spans.Count == 1 && !string.IsNullOrEmpty(r.Spans[0].SpanHandle))
+                    // Sync manual AutoCAD Stretch / Add-Vertex grip edits on ANY conduit span (1 or many spans) back into route.Vertices
+                    if (!routeDirty && r.Spans != null && r.Spans.Count >= 1)
                     {
-                        ShopSpanSummary spSum = r.Spans[0];
-                        long shv;
-                        ObjectId spOid;
-                        if (spSum.RenderedVertCount >= 2 &&
-                            long.TryParse(spSum.SpanHandle, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out shv) &&
-                            db.TryGetObjectId(new Handle(shv), out spOid) &&
-                            !spOid.IsNull && !spOid.IsErased)
+                        bool anySpanChanged = false;
+                        for (int spi = 0; spi < r.Spans.Count; spi++)
                         {
+                            ShopSpanSummary spSum = r.Spans[spi];
+                            long shv;
+                            ObjectId spOid;
+                            if (spSum.RenderedVertCount < 2 || string.IsNullOrEmpty(spSum.SpanHandle)) continue;
+                            if (!long.TryParse(spSum.SpanHandle, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out shv)) continue;
+                            if (!db.TryGetObjectId(new Handle(shv), out spOid) || spOid.IsNull || spOid.IsErased) continue;
                             Polyline spl = tr.GetObject(spOid, OpenMode.ForRead, false) as Polyline;
-                            if (spl != null && !spl.IsErased && spl.NumberOfVertices >= 2)
+                            if (spl == null || spl.IsErased || spl.NumberOfVertices < 2) continue;
+                            string curStart = spl.StartPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + spl.StartPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
+                            string curEnd = spl.EndPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + spl.EndPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
+                            if (spl.NumberOfVertices != spSum.RenderedVertCount ||
+                                (!string.IsNullOrEmpty(spSum.RenderedStartPt) && curStart != spSum.RenderedStartPt) ||
+                                (!string.IsNullOrEmpty(spSum.RenderedEndPt) && curEnd != spSum.RenderedEndPt))
                             {
-                                string curStart = spl.StartPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + spl.StartPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
-                                string curEnd = spl.EndPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + spl.EndPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
-                                if (spl.NumberOfVertices != spSum.RenderedVertCount ||
-                                    (!string.IsNullOrEmpty(spSum.RenderedStartPt) && curStart != spSum.RenderedStartPt) ||
-                                    (!string.IsNullOrEmpty(spSum.RenderedEndPt) && curEnd != spSum.RenderedEndPt))
+                                anySpanChanged = true;
+                                break;
+                            }
+                        }
+
+                        if (anySpanChanged)
+                        {
+                            if (r.Spans.Count == 1)
+                            {
+                                long shv; ObjectId spOid;
+                                if (long.TryParse(r.Spans[0].SpanHandle, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out shv) &&
+                                    db.TryGetObjectId(new Handle(shv), out spOid) && !spOid.IsNull && !spOid.IsErased)
                                 {
-                                    List<Point2d> edited = ExtractEditableSpineFromSpanPolyline(spl, unitsPerM);
-                                    if (edited.Count >= 2)
+                                    Polyline spl = tr.GetObject(spOid, OpenMode.ForRead, false) as Polyline;
+                                    List<Point2d> edited = spl != null ? ExtractEditableSpineFromSpanPolyline(spl, unitsPerM) : null;
+                                    if (edited != null && edited.Count >= 2)
                                     {
                                         r.Vertices = edited;
                                         routeDirty = true;
                                     }
+                                }
+                            }
+                            else
+                            {
+                                List<Point2d> rebuilt = new List<Point2d>();
+                                for (int spi = 0; spi < r.Spans.Count; spi++)
+                                {
+                                    long shv; ObjectId spOid;
+                                    if (long.TryParse(r.Spans[spi].SpanHandle, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out shv) &&
+                                        db.TryGetObjectId(new Handle(shv), out spOid) && !spOid.IsNull && !spOid.IsErased)
+                                    {
+                                        Polyline spl = tr.GetObject(spOid, OpenMode.ForRead, false) as Polyline;
+                                        List<Point2d> segVerts = spl != null ? ExtractEditableSpineFromSpanPolyline(spl, unitsPerM) : null;
+                                        if (segVerts != null)
+                                        {
+                                            for (int vi = 0; vi < segVerts.Count; vi++)
+                                            {
+                                                if (rebuilt.Count == 0 || rebuilt[rebuilt.Count - 1].GetDistanceTo(segVerts[vi]) > 0.05 * unitsPerM)
+                                                    rebuilt.Add(segVerts[vi]);
+                                            }
+                                        }
+                                    }
+                                    if (spi < r.Boxes.Count)
+                                    {
+                                        Point2d bxPt = new Point2d(r.Boxes[spi].X, r.Boxes[spi].Y);
+                                        if (rebuilt.Count == 0 || rebuilt[rebuilt.Count - 1].GetDistanceTo(bxPt) > 0.02 * unitsPerM)
+                                            rebuilt.Add(bxPt);
+                                    }
+                                }
+                                if (rebuilt.Count >= 2)
+                                {
+                                    r.Vertices = rebuilt;
+                                    routeDirty = true;
                                 }
                             }
                         }
@@ -3171,6 +3218,7 @@ namespace AIEngineer.AutoCAD
 
                     if (routeDirty)
                     {
+                        r.VisualBreakIntervalsM.Clear();
                         dirtyRoutes.Add(r);
                         stateMutated = true;
                     }
@@ -3217,7 +3265,11 @@ namespace AIEngineer.AutoCAD
 
             for (int i = 0; i < dirtyRoutes.Count; i++)
             {
-                MaterializeShopRouteInDwg(doc, dirtyRoutes[i], true, false, createdIds, erasedIds);
+                MaterializeShopRouteInDwg(doc, dirtyRoutes[i], true, false, createdIds, erasedIds, false);
+            }
+            if (dirtyRoutes.Count > 0 || deletedRoutes.Count > 0)
+            {
+                RecomputeAllShopCrossingsGlobally(doc, createdIds, erasedIds);
             }
             if (dirtyRoutes.Count > 0 || deletedRoutes.Count > 0 || stateMutated)
             {
@@ -3836,11 +3888,55 @@ namespace AIEngineer.AutoCAD
             if (doc == null || route == null || route.Vertices == null || route.Vertices.Count < 2) return false;
             int idx = Math.Max(1, Math.Min(route.Vertices.Count - 1, insertAtIdx));
             route.Vertices.Insert(idx, newPt);
+            route.VisualBreakIntervalsM.Clear();
             MaterializeShopRouteInDwg(doc, route, true, true, createdIds, erasedIds);
             PushUndoEntry(doc, new CadUndoEntry
             {
                 ToolName = "electrical_shop_drawing",
                 Summary = "Insert Vertex & Reshape Route " + route.Config.PanelName + "/" + route.Config.CircuitName,
+                CreatedIds = createdIds,
+                ErasedIds = erasedIds
+            });
+            return true;
+        }
+
+        internal static bool TryFindClosestCornerVertexIndex(
+            ShopRouteRecord route,
+            Point2d clickPt,
+            double unitsPerM,
+            out int vertexIdx)
+        {
+            vertexIdx = -1;
+            if (route == null || route.Vertices == null || route.Vertices.Count < 2) return false;
+            double bestD = 1.2 * Math.Max(1e-6, unitsPerM);
+            for (int i = 0; i < route.Vertices.Count; i++)
+            {
+                double d = route.Vertices[i].GetDistanceTo(clickPt);
+                if (d < bestD)
+                {
+                    bestD = d;
+                    vertexIdx = i;
+                }
+            }
+            return vertexIdx >= 0;
+        }
+
+        internal static bool TryReplaceVertexOnRoute(
+            Document doc,
+            ShopRouteRecord route,
+            int vertIdx,
+            Point2d newPt,
+            List<ObjectId> createdIds,
+            List<ObjectId> erasedIds)
+        {
+            if (doc == null || route == null || route.Vertices == null || vertIdx < 0 || vertIdx >= route.Vertices.Count) return false;
+            route.Vertices[vertIdx] = newPt;
+            route.VisualBreakIntervalsM.Clear();
+            MaterializeShopRouteInDwg(doc, route, true, true, createdIds, erasedIds);
+            PushUndoEntry(doc, new CadUndoEntry
+            {
+                ToolName = "electrical_shop_drawing",
+                Summary = "Move Vertex & Reshape Route " + route.Config.PanelName + "/" + route.Config.CircuitName,
                 CreatedIds = createdIds,
                 ErasedIds = erasedIds
             });
@@ -4689,6 +4785,16 @@ namespace AIEngineer.AutoCAD
 
             if (action == "convert_cad_lines")
                 return ExecuteConvertCadLinesAction(doc, args);
+
+            if (action == "fillet_join")
+                return ExecuteFilletJoinAction(doc, args);
+
+            if (action == "renumber_from_panel")
+            {
+                string msg;
+                int ren = RenumberPanelCircuitsFromPanelOrder(doc, out msg);
+                return new Dictionary<string, object> { { "ok", true }, { "renumbered_routes", ren }, { "message", msg } };
+            }
 
             // Default: status
             ShopDynamicNetworkState st = GetOrLoadShopState(db);

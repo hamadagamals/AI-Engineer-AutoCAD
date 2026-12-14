@@ -209,6 +209,18 @@ namespace AIEngineer.AutoCAD
             RunConvertCadLinesToShopSession();
         }
 
+        [CommandMethod("AIENGSHOPFILLET", CommandFlags.Session)]
+        public void FilletAndMergeRoutesCommand()
+        {
+            RunFilletJoinRoutesSession();
+        }
+
+        [CommandMethod("AIENGSHOPRENUM", CommandFlags.Session)]
+        public void RenumberCircuitsCommand()
+        {
+            RunRenumberFromPanelSession();
+        }
+
         [CommandMethod("AIENGSHOPBOX", CommandFlags.Session)]
         public void PlaceBoxOnRouteCommand()
         {
@@ -673,6 +685,10 @@ namespace AIEngineer.AutoCAD
                 miOffsetFillet.Click += delegate { SendShopCmd("_AIENGSHOPOFFSET "); };
                 AcadMenuItem miConvertCad = new AcadMenuItem("✨ تحويل خطوط/أوفست لشوب دروينج");
                 miConvertCad.Click += delegate { SendShopCmd("_AIENGSHOPCONVERT "); };
+                AcadMenuItem miFilletJoin = new AcadMenuItem("🔧 فيليت / دمج خط أو لينية مع مسار");
+                miFilletJoin.Click += delegate { SendShopCmd("_AIENGSHOPFILLET "); };
+                AcadMenuItem miRenum = new AcadMenuItem("🔄 إعادة ترقيم اللينيات من اللوحة");
+                miRenum.Click += delegate { SendShopCmd("_AIENGSHOPRENUM "); };
                 AcadMenuItem miLamp = new AcadMenuItem("+ إضافة بوكس لمبة (Lamp Box)");
                 miLamp.Click += delegate { SendShopCmd("_AIENGSHOPBOX_LAMP "); };
                 AcadMenuItem miAc = new AcadMenuItem("+ إضافة بوكس تكييف (AC Box)");
@@ -691,6 +707,8 @@ namespace AIEngineer.AutoCAD
                 rootExt.MenuItems.Add(miBar);
                 rootExt.MenuItems.Add(miRoute);
                 rootExt.MenuItems.Add(miEdit);
+                rootExt.MenuItems.Add(miFilletJoin);
+                rootExt.MenuItems.Add(miRenum);
                 rootExt.MenuItems.Add(miOffsetFillet);
                 rootExt.MenuItems.Add(miConvertCad);
                 rootExt.MenuItems.Add(new AcadMenuItem("-"));
@@ -1242,6 +1260,10 @@ namespace AIEngineer.AutoCAD
             ToolStripMenuItem mAdd = new ToolStripMenuItem("+ إضافة نقطة وتعديل المسار (Add Vertex & Drag)");
             mAdd.Font = new WinFont(m.Font, FontStyle.Bold);
             mAdd.Click += delegate { action = "add_vertex"; };
+            ToolStripMenuItem mMoveV = new ToolStripMenuItem("✎ تحريك نقطة موجودة بالمسار (Move Vertex)");
+            mMoveV.Click += delegate { action = "move_vertex"; };
+            ToolStripMenuItem mFillet = new ToolStripMenuItem("🔧 فيليت / دمج مع خط أو لينية أخرى (Fillet & Merge)");
+            mFillet.Click += delegate { action = "fillet_join"; };
             ToolStripMenuItem mBrSw = new ToolStripMenuItem("↳ سحب فرع من هنا للسويتش (3x1.5mm² L+N+E)");
             mBrSw.Click += delegate { action = "branch_switch"; };
             ToolStripMenuItem mBrLamp = new ToolStripMenuItem("↳ سحب فرع من هنا للمبات (3x1.5mm² L+R+E)");
@@ -1250,16 +1272,56 @@ namespace AIEngineer.AutoCAD
             mBrCur.Click += delegate { action = "branch_current"; };
             ToolStripMenuItem mEditWires = new ToolStripMenuItem("⚡ تعديل الأسلاك/الكابل لهذا المسار (" + route.Config.FormatConductorSummary() + ")");
             mEditWires.Click += delegate { action = "edit_wires"; };
+            ToolStripMenuItem mRenum = new ToolStripMenuItem("🔄 إعادة ترقيم اللينيات من اللوحة الرئيسية");
+            mRenum.Click += delegate { action = "renumber"; };
             ToolStripMenuItem mRemV = new ToolStripMenuItem("✕ حذف أقرب نقطة كسر بالمسار");
             mRemV.Click += delegate { action = "remove_vertex"; };
-            m.Items.AddRange(new ToolStripItem[] { mAdd, new ToolStripSeparator(), mBrSw, mBrLamp, mBrCur, new ToolStripSeparator(), mEditWires, mRemV });
+            m.Items.AddRange(new ToolStripItem[] { mAdd, mMoveV, mFillet, new ToolStripSeparator(), mBrSw, mBrLamp, mBrCur, new ToolStripSeparator(), mEditWires, mRenum, mRemV });
             ShowMenuSync(m, Cursor.Position);
 
             if (string.IsNullOrEmpty(action)) return;
 
+            if (action == "fillet_join")
+            {
+                RunFilletJoinRoutesSession();
+                return;
+            }
+            if (action == "renumber")
+            {
+                RunRenumberFromPanelSession();
+                return;
+            }
+            if (action == "move_vertex")
+            {
+                int vIdx;
+                if (!CadToolExecutor.TryFindClosestCornerVertexIndex(route, clickPt, unitsPerM, out vIdx))
+                {
+                    ed.WriteMessage("\n[AI-Engineer] اضغط بالقرب من نقطة/زاوية على المسار لتحريكها.\n");
+                    return;
+                }
+                ShopVertexDragJig moveJig = new ShopVertexDragJig(route.Vertices, vIdx, route.Vertices[vIdx], route.Config, unitsPerM, true);
+                PromptResult mr = ed.Drag(moveJig);
+                if (mr.Status == PromptStatus.OK)
+                {
+                    using (doc.LockDocument())
+                    {
+                        s_syncInProgress = true;
+                        try
+                        {
+                            List<ObjectId> c = new List<ObjectId>();
+                            List<ObjectId> er = new List<ObjectId>();
+                            CadToolExecutor.TryReplaceVertexOnRoute(doc, route, vIdx, new Point2d(moveJig.CurrentPoint.X, moveJig.CurrentPoint.Y), c, er);
+                            ed.WriteMessage("\n[AI-Engineer] تم تحريك النقطة وإعادة حساب المسار والكميات بنجاح.\n");
+                        }
+                        finally { s_syncInProgress = false; }
+                    }
+                }
+                return;
+            }
+
             if (action == "add_vertex")
             {
-                ShopVertexDragJig dragJig = new ShopVertexDragJig(route.Vertices, insertIdx, projPt, route.Config, unitsPerM);
+                ShopVertexDragJig dragJig = new ShopVertexDragJig(route.Vertices, insertIdx, projPt, route.Config, unitsPerM, false);
                 PromptResult dr = ed.Drag(dragJig);
                 if (dr.Status == PromptStatus.OK)
                 {
@@ -1689,24 +1751,29 @@ namespace AIEngineer.AutoCAD
             }
         }
 
-        // Live Jig for dragging an inserted vertex on an existing route
+        // Live Jig for dragging an inserted OR existing vertex on an existing route
         private sealed class ShopVertexDragJig : DrawJig
         {
             private readonly List<Point2d> _baseVerts;
-            private readonly int _insertIdx;
+            private readonly int _targetIdx;
             private readonly CadToolExecutor.ShopRouteConfig _cfg;
             private readonly double _unitsPerM;
+            private readonly bool _replaceMode;
             public Point3d CurrentPoint;
 
             public ShopVertexDragJig(
                 List<Point2d> baseVerts,
-                int insertIdx,
+                int targetIdx,
                 Point2d startPt,
                 CadToolExecutor.ShopRouteConfig cfg,
-                double unitsPerM)
+                double unitsPerM,
+                bool replaceMode)
             {
                 _baseVerts = baseVerts ?? new List<Point2d>();
-                _insertIdx = Math.Max(1, Math.Min(Math.Max(1, _baseVerts.Count - 1), insertIdx));
+                _replaceMode = replaceMode;
+                _targetIdx = replaceMode
+                    ? Math.Max(0, Math.Min(Math.Max(0, _baseVerts.Count - 1), targetIdx))
+                    : Math.Max(1, Math.Min(Math.Max(1, _baseVerts.Count - 1), targetIdx));
                 _cfg = cfg;
                 _unitsPerM = Math.Max(1e-6, unitsPerM);
                 CurrentPoint = new Point3d(startPt.X, startPt.Y, 0.0);
@@ -1714,7 +1781,9 @@ namespace AIEngineer.AutoCAD
 
             protected override SamplerStatus Sampler(JigPrompts prompts)
             {
-                JigPromptPointOptions opts = new JigPromptPointOptions("\n[شوب دروينج] اسحب النقطة الجديدة لمكانها ثم اضغط بالماوس: ");
+                JigPromptPointOptions opts = new JigPromptPointOptions(_replaceMode
+                    ? "\n[شوب دروينج] اسحب النقطة للموضع الجديد ثم اضغط بالماوس: "
+                    : "\n[شوب دروينج] اسحب النقطة الجديدة لمكانها ثم اضغط بالماوس: ");
                 opts.UserInputControls = UserInputControls.NullResponseAccepted | UserInputControls.NoNegativeResponseAccepted;
                 PromptPointResult res = prompts.AcquirePoint(opts);
                 if (res.Status == PromptStatus.OK)
@@ -1735,7 +1804,11 @@ namespace AIEngineer.AutoCAD
                 try
                 {
                     List<Point2d> preview = new List<Point2d>(_baseVerts);
-                    preview.Insert(_insertIdx, new Point2d(CurrentPoint.X, CurrentPoint.Y));
+                    Point2d np = new Point2d(CurrentPoint.X, CurrentPoint.Y);
+                    if (_replaceMode && _targetIdx >= 0 && _targetIdx < preview.Count)
+                        preview[_targetIdx] = np;
+                    else
+                        preview.Insert(_targetIdx, np);
                     double bendU = Math.Max(0.12, _cfg.ElbowRadiusM) * _unitsPerM;
                     int e90, e45, eOth;
                     List<Point2d> ec;
@@ -1751,6 +1824,79 @@ namespace AIEngineer.AutoCAD
                 catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.VertexDrag", ex); }
                 return true;
             }
+        }
+
+        private void RunFilletJoinRoutesSession()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            EnsureDynamicBoxReactor(doc);
+            Editor ed = doc.Editor;
+            double filletRad = Math.Max(0.12, s_sharedShopCfg.ElbowRadiusM);
+
+            PromptEntityOptions pe1 = new PromptEntityOptions(string.Format(CultureInfo.InvariantCulture,
+                "\n[فيليت ودمج مسارات | R={0:0.##}م] اختر الجزء المراد الاحتفاظ به من اللينية أو الخط الأول [Radius]: ", filletRad));
+            pe1.Keywords.Add("Radius", "R", "نصف قطر الفيليت (R)");
+            pe1.AllowNone = true;
+            PromptEntityResult r1;
+            while (true)
+            {
+                r1 = ed.GetEntity(pe1);
+                if (r1.Status == PromptStatus.Keyword)
+                {
+                    PromptDoubleOptions pdo = new PromptDoubleOptions("\nأدخل نصف قطر الفيليت بالمتر (مثلاً 0.25 أو 0.40): ");
+                    pdo.AllowNegative = false; pdo.AllowZero = false; pdo.DefaultValue = filletRad;
+                    PromptDoubleResult dr = ed.GetDouble(pdo);
+                    if (dr.Status == PromptStatus.OK) filletRad = Math.Max(0.08, dr.Value);
+                    pe1.Message = string.Format(CultureInfo.InvariantCulture,
+                        "\n[فيليت ودمج مسارات | R={0:0.##}م] اختر المسار أو الخط الأول: ", filletRad);
+                    continue;
+                }
+                break;
+            }
+            if (r1.Status != PromptStatus.OK) return;
+
+            PromptEntityOptions pe2 = new PromptEntityOptions(string.Format(CultureInfo.InvariantCulture,
+                "\n[فيليت ودمج مسارات | R={0:0.##}م] اختر الخط الثاني أو الأوفست أو الجزء الثاني من اللينية الأخرى: ", filletRad));
+            PromptEntityResult r2 = ed.GetEntity(pe2);
+            if (r2.Status != PromptStatus.OK) return;
+
+            using (doc.LockDocument())
+            {
+                s_syncInProgress = true;
+                try
+                {
+                    string msg;
+                    CadToolExecutor.ExecuteFilletJoinShopEntities(
+                        doc,
+                        r1.ObjectId, new Point2d(r1.PickedPoint.X, r1.PickedPoint.Y),
+                        r2.ObjectId, new Point2d(r2.PickedPoint.X, r2.PickedPoint.Y),
+                        filletRad,
+                        out msg);
+                    ed.WriteMessage("\n[AI-Engineer Shop] " + msg + "\n");
+                }
+                finally { s_syncInProgress = false; }
+            }
+            if (s_shopQuickBar != null && !s_shopQuickBar.IsDisposed) s_shopQuickBar.RefreshLabels();
+        }
+
+        private void RunRenumberFromPanelSession()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            EnsureDynamicBoxReactor(doc);
+            using (doc.LockDocument())
+            {
+                s_syncInProgress = true;
+                try
+                {
+                    string msg;
+                    CadToolExecutor.RenumberPanelCircuitsFromPanelOrder(doc, out msg);
+                    doc.Editor.WriteMessage("\n[AI-Engineer Shop] " + msg + "\n");
+                }
+                finally { s_syncInProgress = false; }
+            }
+            if (s_shopQuickBar != null && !s_shopQuickBar.IsDisposed) s_shopQuickBar.RefreshLabels();
         }
 
         // Dynamic-Arch-style persistent 2-row floating Shop Drawing ribbon with 1-click dropdowns & box tools
@@ -1770,6 +1916,8 @@ namespace AIEngineer.AutoCAD
             private readonly Button _btnOrtho;
             private readonly Button _btnDrawRoute;
             private readonly Button _btnEditRoute;
+            private readonly Button _btnFilletJoin;
+            private readonly Button _btnRenumber;
             private readonly Button _btnOffsetFillet;
             private readonly Button _btnConvertCad;
             private readonly Button _btnBoxLamp;
@@ -1800,7 +1948,7 @@ namespace AIEngineer.AutoCAD
                 ForeColor = Color.White;
                 AutoSize = true;
                 AutoSizeMode = AutoSizeMode.GrowAndShrink;
-                MaximumSize = new Size(1460, 145);
+                MaximumSize = new Size(1620, 145);
                 Padding = new Padding(4);
 
                 FlowLayoutPanel outer = new FlowLayoutPanel();
@@ -1851,7 +1999,9 @@ namespace AIEngineer.AutoCAD
                 row2.FlowDirection = WinFlowDirection.RightToLeft;
 
                 _btnDrawRoute = MakeTabBtn("▶ رسم مسار (ماوس)", Color.FromArgb(38, 132, 74));
-                _btnEditRoute = MakeTabBtn("+ نقطة/تفريع", Color.FromArgb(24, 128, 132));
+                _btnEditRoute = MakeTabBtn("+ نقطة/تعديل", Color.FromArgb(24, 128, 132));
+                _btnFilletJoin = MakeTabBtn("🔧 فيليت/دمج", Color.FromArgb(148, 82, 46));
+                _btnRenumber = MakeTabBtn("🔄 ترقيم اللوحة", Color.FromArgb(62, 102, 138));
                 _btnOffsetFillet = MakeTabBtn("🔀 أوفست+فيليت", Color.FromArgb(52, 92, 136));
                 _btnConvertCad = MakeTabBtn("✨ تحويل خطوط", Color.FromArgb(84, 72, 134));
                 _btnBoxLamp = MakeTabBtn("+ بوكس لمبة", Color.FromArgb(136, 98, 36));
@@ -1873,6 +2023,16 @@ namespace AIEngineer.AutoCAD
                 {
                     if (!s_isInteractiveShopActive)
                         SendShopCmd("_AIENGSHOPEDIT ");
+                };
+                _btnFilletJoin.Click += delegate
+                {
+                    if (!s_isInteractiveShopActive)
+                        SendShopCmd("_AIENGSHOPFILLET ");
+                };
+                _btnRenumber.Click += delegate
+                {
+                    if (!s_isInteractiveShopActive)
+                        SendShopCmd("_AIENGSHOPRENUM ");
                 };
                 _btnOffsetFillet.Click += delegate
                 {
@@ -1905,6 +2065,8 @@ namespace AIEngineer.AutoCAD
                 row2.Controls.Add(_btnBoxLamp);
                 row2.Controls.Add(_btnConvertCad);
                 row2.Controls.Add(_btnOffsetFillet);
+                row2.Controls.Add(_btnRenumber);
+                row2.Controls.Add(_btnFilletJoin);
                 row2.Controls.Add(_btnEditRoute);
                 row2.Controls.Add(_btnDrawRoute);
 
@@ -1977,11 +2139,12 @@ namespace AIEngineer.AutoCAD
         private static string FormatCrossingLabelAr(string mode)
         {
             string m = (mode ?? "").Trim().ToLowerInvariant();
+            if (m == "larger_group_cuts") return "الأكبر يتقطع";
             if (m == "active_cuts_existing") return "الجديد يقطع القديم";
             if (m == "existing_cuts_active") return "القديم يقطع الجديد";
             if (m == "jumper_arc") return "قوس عبور";
             if (m == "none") return "بدون قطع";
-            return "الأكبر يتقطع";
+            return "الأقل يتقطع";
         }
 
         private static void ShowColorMenuAt(Point pt, CadToolExecutor.ShopRouteConfig cfg)
@@ -2006,13 +2169,14 @@ namespace AIEngineer.AutoCAD
             m.RightToLeft = RightToLeft.Yes;
             string[,] modes = new string[,]
             {
-                { "larger_group_cuts", "العدد الأكبر يتقطع (والأقل مستقيم ✓)" },
+                { "smaller_group_cuts", "العدد الأقل يتقطع (والحزمة الأكبر مستمرة ✓)" },
+                { "larger_group_cuts", "العدد الأكبر يتقطع (والأقل مستقيم)" },
                 { "active_cuts_existing", "المسار الجديد يقطع القديم" },
                 { "existing_cuts_active", "المسار القديم يقطع الجديد" },
                 { "jumper_arc", "كوبري قوس عبور (Jumper Arc)" },
                 { "none", "بدون قطع للتقاطعات" }
             };
-            string cur = (cfg.CrossingMode ?? "larger_group_cuts").Trim().ToLowerInvariant();
+            string cur = (cfg.CrossingMode ?? "smaller_group_cuts").Trim().ToLowerInvariant();
             for (int i = 0; i < modes.GetLength(0); i++)
             {
                 string mk = modes[i, 0];

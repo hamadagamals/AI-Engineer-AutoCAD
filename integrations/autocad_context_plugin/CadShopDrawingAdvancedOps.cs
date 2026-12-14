@@ -127,9 +127,10 @@ namespace AIEngineer.AutoCAD
             raw.Sort(delegate(double[] x, double[] y) { return x[0].CompareTo(y[0]); });
 
             List<double[]> merged = new List<double[]>();
+            double bundleMergeTolU = 0.28 * Math.Max(1e-6, unitsPerM);
             for (int i = 0; i < raw.Count; i++)
             {
-                if (merged.Count == 0 || raw[i][0] > merged[merged.Count - 1][1] + 1e-4 * unitsPerM)
+                if (merged.Count == 0 || raw[i][0] > merged[merged.Count - 1][1] + bundleMergeTolU)
                     merged.Add(new double[] { raw[i][0], raw[i][1] });
                 else if (raw[i][1] > merged[merged.Count - 1][1])
                     merged[merged.Count - 1][1] = raw[i][1];
@@ -462,6 +463,157 @@ namespace AIEngineer.AutoCAD
             return hits;
         }
 
+        private static int CountCrossingPeersNearPoint(
+            ShopDynamicNetworkState state,
+            ShopRouteRecord route,
+            Point2d hitPtU,
+            double unitsPerM)
+        {
+            if (state == null || state.Routes == null || route == null) return 0;
+            double nearU = 0.42 * Math.Max(1e-6, unitsPerM);
+            int crossers = 0;
+            for (int i = 0; i < state.Routes.Count; i++)
+            {
+                ShopRouteRecord cand = state.Routes[i];
+                if (cand == null || cand == route || cand.Vertices == null || cand.Vertices.Count < 2) continue;
+                if (!string.IsNullOrEmpty(route.BankId) && string.Equals(route.BankId, cand.BankId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (IsPointNearPolylineVerts(cand.Vertices, hitPtU, nearU))
+                    crossers++;
+            }
+            return crossers;
+        }
+
+        private static string SerializeBreakKey(List<double[]> intervals)
+        {
+            if (intervals == null || intervals.Count == 0) return "";
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            for (int i = 0; i < intervals.Count; i++)
+            {
+                if (intervals[i] == null || intervals[i].Length < 2) continue;
+                sb.Append(intervals[i][0].ToString("0.###", CultureInfo.InvariantCulture));
+                sb.Append('-');
+                sb.Append(intervals[i][1].ToString("0.###", CultureInfo.InvariantCulture));
+                sb.Append(';');
+            }
+            return sb.ToString();
+        }
+
+        internal static void RecomputeAllShopCrossingsGlobally(
+            Document doc,
+            List<ObjectId> createdIds,
+            List<ObjectId> erasedIds)
+        {
+            if (doc == null || doc.Database == null) return;
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+            if (state == null || state.Routes == null || state.Routes.Count < 2) return;
+
+            Dictionary<string, string> prevKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < state.Routes.Count; i++)
+            {
+                ShopRouteRecord r = state.Routes[i];
+                prevKeys[r.RouteId] = SerializeBreakKey(r.VisualBreakIntervalsM) + "|" + (r.CrossingArcHandles != null ? r.CrossingArcHandles.Count : 0);
+                r.VisualBreakIntervalsM.Clear();
+                r.CrossingsResolvedCount = 0;
+            }
+
+            for (int i = 0; i < state.Routes.Count; i++)
+            {
+                ShopRouteRecord rA = state.Routes[i];
+                if (rA == null || rA.Vertices == null || rA.Vertices.Count < 2) continue;
+                string modeA = (rA.Config.CrossingMode ?? "smaller_group_cuts").Trim().ToLowerInvariant();
+                if (modeA == "none") continue;
+
+                for (int j = i + 1; j < state.Routes.Count; j++)
+                {
+                    ShopRouteRecord rB = state.Routes[j];
+                    if (rB == null || rB.Vertices == null || rB.Vertices.Count < 2) continue;
+                    string modeB = (rB.Config.CrossingMode ?? "smaller_group_cuts").Trim().ToLowerInvariant();
+                    if (modeB == "none") continue;
+
+                    if (!string.IsNullOrEmpty(rA.BankId) && string.Equals(rA.BankId, rB.BankId, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string cMode = modeB;
+                    double gapM = Math.Max(0.04, Math.Min(0.60, rB.Config.CrossingGapM > 0.14 ? 0.09 : rB.Config.CrossingGapM));
+                    double halfGap = Math.Max(0.035, gapM * 0.5);
+
+                    List<RouteCrossingHit> hits = FindFilletedRouteCrossings(rA, rB, unitsPerM, 0.08);
+                    for (int hi = 0; hi < hits.Count; hi++)
+                    {
+                        RouteCrossingHit hit = hits[hi];
+                        bool cutB = false;
+                        if (cMode == "smaller_group_cuts")
+                        {
+                            int cntA = EstimateParallelBundleCountAtPoint(state, rA, hit.Point, unitsPerM);
+                            int cntB = EstimateParallelBundleCountAtPoint(state, rB, hit.Point, unitsPerM);
+                            if (cntA == 1 && cntB == 1)
+                            {
+                                int crossA = CountCrossingPeersNearPoint(state, rA, hit.Point, unitsPerM);
+                                int crossB = CountCrossingPeersNearPoint(state, rB, hit.Point, unitsPerM);
+                                if (crossA > crossB) cntB = crossA; // rB represents fewer crossing pipes than multi-crossing on rA
+                                else if (crossB > crossA) cntA = crossB;
+                            }
+                            if (cntB < cntA) cutB = true;
+                            else if (cntA < cntB) cutB = false;
+                            else cutB = true; // 1-vs-1 tie: newer route (higher index j) gets cut
+                        }
+                        else if (cMode == "larger_group_cuts")
+                        {
+                            int cntA = EstimateParallelBundleCountAtPoint(state, rA, hit.Point, unitsPerM);
+                            int cntB = EstimateParallelBundleCountAtPoint(state, rB, hit.Point, unitsPerM);
+                            if (cntB > cntA) cutB = true;
+                            else if (cntA > cntB) cutB = false;
+                            else cutB = true;
+                        }
+                        else if (cMode == "existing_cuts_active" || cMode == "jumper_arc")
+                        {
+                            cutB = true;
+                        }
+                        else
+                        {
+                            cutB = false; // active_cuts_existing -> earlier route cuts
+                        }
+
+                        if (cutB)
+                        {
+                            AddUniqueBreakIntervalM(rB.VisualBreakIntervalsM, hit.DistAlongBM - halfGap, hit.DistAlongBM + halfGap);
+                            rB.CrossingsResolvedCount++;
+                        }
+                        else
+                        {
+                            AddUniqueBreakIntervalM(rA.VisualBreakIntervalsM, hit.DistAlongAM - halfGap, hit.DistAlongAM + halfGap);
+                            rA.CrossingsResolvedCount++;
+                        }
+                    }
+                }
+            }
+
+            List<ShopRouteRecord> toRedraw = new List<ShopRouteRecord>();
+            for (int i = 0; i < state.Routes.Count; i++)
+            {
+                ShopRouteRecord r = state.Routes[i];
+                string newKey = SerializeBreakKey(r.VisualBreakIntervalsM) + "|" + (r.CrossingArcHandles != null ? r.CrossingArcHandles.Count : 0);
+                string oldKey;
+                if (!prevKeys.TryGetValue(r.RouteId, out oldKey) || oldKey != newKey)
+                    toRedraw.Add(r);
+            }
+
+            if (toRedraw.Count > 0)
+            {
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    SaveShopStateToDwgNod(db, tr, state);
+                    tr.Commit();
+                }
+                for (int i = 0; i < toRedraw.Count; i++)
+                {
+                    MaterializeShopRouteInDwg(doc, toRedraw[i], true, false, createdIds, erasedIds, false);
+                }
+            }
+        }
+
         private static void ResolveRouteCrossingsAndTrayJunctions(
             Document doc,
             ShopRouteRecord activeRoute,
@@ -474,83 +626,21 @@ namespace AIEngineer.AutoCAD
             double unitsPerM = GetShopUnitsPerMeters(db);
             ShopDynamicNetworkState state = GetOrLoadShopState(db);
 
-            string cMode = (activeRoute.Config.CrossingMode ?? "larger_group_cuts").Trim().ToLowerInvariant();
-            double gapM = activeRoute.Config.CrossingGapM > 0.14 ? 0.09 : activeRoute.Config.CrossingGapM;
-            double halfGap = Math.Max(0.035, gapM * 0.5);
             bool activeIsTray = IsCarrierTrayOrLadder(activeRoute.Config.CarrierKind);
-
-            List<ShopRouteRecord> dirtyExisting = new List<ShopRouteRecord>();
-            bool activeNeedsRedraw = false;
             bool stateDirty = false;
-
             for (int i = 0; i < state.Routes.Count; i++)
             {
                 ShopRouteRecord other = state.Routes[i];
-                if (other == null || string.Equals(other.RouteId, activeRoute.RouteId, StringComparison.OrdinalIgnoreCase))
-                    continue;
+                if (other == null || string.Equals(other.RouteId, activeRoute.RouteId, StringComparison.OrdinalIgnoreCase)) continue;
                 if (other.Vertices == null || other.Vertices.Count < 2) continue;
-
-                // Same parallel bank lanes shouldn't self-cut
-                if (!string.IsNullOrEmpty(activeRoute.BankId) &&
-                    string.Equals(activeRoute.BankId, other.BankId, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                bool otherIsTray = IsCarrierTrayOrLadder(other.Config.CarrierKind);
-                if (activeIsTray && otherIsTray &&
+                if (!string.IsNullOrEmpty(activeRoute.BankId) && string.Equals(activeRoute.BankId, other.BankId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (activeIsTray && IsCarrierTrayOrLadder(other.Config.CarrierKind) &&
                     Math.Abs(activeRoute.Config.MountElevationM - other.Config.MountElevationM) <= 0.15)
                 {
                     if (TryDetectAndEmitTrayJunction(doc, db, state, other, activeRoute, unitsPerM, createdIds))
                         stateDirty = true;
                 }
-
-                if (cMode == "none") continue;
-
-                List<RouteCrossingHit> hits = FindFilletedRouteCrossings(activeRoute, other, unitsPerM, 0.08);
-                if (hits.Count == 0) continue;
-
-                for (int hi = 0; hi < hits.Count; hi++)
-                {
-                    RouteCrossingHit hit = hits[hi];
-                    bool cutActive = false;
-                    if (cMode == "larger_group_cuts")
-                    {
-                        int countActive = EstimateParallelBundleCountAtPoint(state, activeRoute, hit.Point, unitsPerM);
-                        int countOther = EstimateParallelBundleCountAtPoint(state, other, hit.Point, unitsPerM);
-                        // Larger group gets cut cleanly; smaller count (or first route on 1-vs-1 tie) runs continuous straight
-                        if (countActive > countOther) cutActive = true;
-                        else if (countOther > countActive) cutActive = false;
-                        else cutActive = true;
-                    }
-                    else if (cMode == "existing_cuts_active" || cMode == "jumper_arc")
-                    {
-                        cutActive = true;
-                    }
-                    else
-                    {
-                        cutActive = false; // active_cuts_existing
-                    }
-
-                    if (!cutActive)
-                    {
-                        if (AddUniqueBreakIntervalM(other.VisualBreakIntervalsM, hit.DistAlongBM - halfGap, hit.DistAlongBM + halfGap))
-                        {
-                            other.CrossingsResolvedCount++;
-                            if (!dirtyExisting.Contains(other)) dirtyExisting.Add(other);
-                            stateDirty = true;
-                        }
-                    }
-                    else
-                    {
-                        if (AddUniqueBreakIntervalM(activeRoute.VisualBreakIntervalsM, hit.DistAlongAM - halfGap, hit.DistAlongAM + halfGap))
-                        {
-                            activeRoute.CrossingsResolvedCount++;
-                            activeNeedsRedraw = true;
-                            stateDirty = true;
-                        }
-                    }
-                }
             }
-
             if (stateDirty)
             {
                 using (Transaction tr = db.TransactionManager.StartTransaction())
@@ -560,14 +650,7 @@ namespace AIEngineer.AutoCAD
                 }
             }
 
-            for (int di = 0; di < dirtyExisting.Count; di++)
-            {
-                MaterializeShopRouteInDwg(doc, dirtyExisting[di], true, false, createdIds, erasedIds, false);
-            }
-            if (activeNeedsRedraw)
-            {
-                MaterializeShopRouteInDwg(doc, activeRoute, true, false, createdIds, erasedIds, false);
-            }
+            RecomputeAllShopCrossingsGlobally(doc, createdIds, erasedIds);
         }
 
         private static bool IsCarrierTrayOrLadder(string carrierKind)
@@ -1896,6 +1979,471 @@ namespace AIEngineer.AutoCAD
             string msg;
             int cnt = ConvertCadSelectionToShopRoutes(doc, ids, DictToShopConfig(args), out msg);
             return new Dictionary<string, object> { { "ok", cnt > 0 }, { "routes_converted", cnt }, { "message", msg } };
+        }
+
+        // ==================== Fillet & Merge Two Routes / CAD Offset Lines + Panel-Outward Renumbering ====================
+
+        private static List<Point2d> CollectPanelPositions2d(Database db)
+        {
+            List<Point2d> panels = new List<Point2d>();
+            if (db == null) return panels;
+            try
+            {
+                using (Transaction tr = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    foreach (ObjectId oid in ms)
+                    {
+                        BlockReference br = tr.GetObject(oid, OpenMode.ForRead, false) as BlockReference;
+                        if (br == null || br.IsErased) continue;
+                        if (string.Equals(br.Layer, "E-PANEL", StringComparison.OrdinalIgnoreCase))
+                            panels.Add(new Point2d(br.Position.X, br.Position.Y));
+                    }
+                    tr.Commit();
+                }
+            }
+            catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.CollectPanels", ex); }
+            return panels;
+        }
+
+        private static double MinDistToAnyPoint(Point2d pt, List<Point2d> targets)
+        {
+            if (targets == null || targets.Count == 0) return double.MaxValue;
+            double best = double.MaxValue;
+            for (int i = 0; i < targets.Count; i++)
+            {
+                double d = pt.GetDistanceTo(targets[i]);
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        // Renumbers circuits sequentially (L1, L2, L3...) ordered strictly starting from the Panel end (never from the lamp end)
+        internal static int RenumberPanelCircuitsFromPanelOrder(Document doc, out string statusMsg)
+        {
+            statusMsg = "";
+            if (doc == null || doc.Database == null) return 0;
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+            if (state.Routes.Count == 0)
+            {
+                statusMsg = "لا توجد لينيات مسجلة لإعادة ترقيمها.";
+                return 0;
+            }
+
+            List<Point2d> panelPts = CollectPanelPositions2d(db);
+            Dictionary<string, List<ShopRouteRecord>> byPanel = new Dictionary<string, List<ShopRouteRecord>>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < state.Routes.Count; i++)
+            {
+                ShopRouteRecord r = state.Routes[i];
+                if (r.Vertices != null && r.Vertices.Count >= 2 && panelPts.Count > 0)
+                {
+                    double dStart = MinDistToAnyPoint(r.Vertices[0], panelPts);
+                    double dEnd = MinDistToAnyPoint(r.Vertices[r.Vertices.Count - 1], panelPts);
+                    if (dEnd + 0.05 * unitsPerM < dStart)
+                        r.Vertices.Reverse(); // Ensure spine always runs Panel -> Lamps!
+                }
+                string pName = string.IsNullOrWhiteSpace(r.Config.PanelName) ? "DB-1" : r.Config.PanelName.Trim();
+                List<ShopRouteRecord> bucket;
+                if (!byPanel.TryGetValue(pName, out bucket))
+                {
+                    bucket = new List<ShopRouteRecord>();
+                    byPanel[pName] = bucket;
+                }
+                bucket.Add(r);
+            }
+
+            List<ShopRouteRecord> changed = new List<ShopRouteRecord>();
+            foreach (KeyValuePair<string, List<ShopRouteRecord>> kv in byPanel)
+            {
+                List<ShopRouteRecord> group = kv.Value;
+                group.Sort(delegate(ShopRouteRecord a, ShopRouteRecord b)
+                {
+                    double da = (a.Vertices.Count > 0 && panelPts.Count > 0) ? MinDistToAnyPoint(a.Vertices[0], panelPts) : 0.0;
+                    double dbDist = (b.Vertices.Count > 0 && panelPts.Count > 0) ? MinDistToAnyPoint(b.Vertices[0], panelPts) : 0.0;
+                    int cmp = da.CompareTo(dbDist);
+                    if (cmp != 0) return cmp;
+                    return string.Compare(a.RouteId, b.RouteId, StringComparison.OrdinalIgnoreCase);
+                });
+
+                int nextIdx = 1;
+                for (int i = 0; i < group.Count; i++)
+                {
+                    ShopRouteRecord r = group[i];
+                    string cur = (r.Config.CircuitName ?? "").Trim();
+                    string prefix = "L";
+                    if (cur.StartsWith("AC", StringComparison.OrdinalIgnoreCase)) prefix = "AC";
+                    else if (cur.StartsWith("P", StringComparison.OrdinalIgnoreCase) && !cur.StartsWith("PL", StringComparison.OrdinalIgnoreCase)) prefix = "P";
+                    string newName = prefix + nextIdx.ToString(CultureInfo.InvariantCulture);
+                    nextIdx++;
+                    if (!string.Equals(r.Config.CircuitName, newName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        r.Config.CircuitName = newName;
+                        changed.Add(r);
+                    }
+                }
+            }
+
+            if (changed.Count > 0)
+            {
+                List<ObjectId> c = new List<ObjectId>();
+                List<ObjectId> er = new List<ObjectId>();
+                for (int i = 0; i < changed.Count; i++)
+                    MaterializeShopRouteInDwg(doc, changed[i], true, false, c, er, false);
+                UpsertShopBoqTable(doc, c, er, false);
+            }
+
+            statusMsg = "تمت مراجعة وترقيم " + changed.Count + " لينية ابتداءً من اللوحة الرئيسية بالترتيب الهندسي الصحيح وتحديث جدول الحصر.";
+            return changed.Count;
+        }
+
+        private static bool ExtractVerticesAndRouteFromEntity(
+            Database db,
+            Transaction tr,
+            ShopDynamicNetworkState state,
+            ObjectId entId,
+            Point2d clickPt,
+            double unitsPerM,
+            out ShopRouteRecord shopRoute,
+            out List<Point2d> verts,
+            out int closestSegIdx)
+        {
+            shopRoute = null;
+            verts = new List<Point2d>();
+            closestSegIdx = 0;
+            if (entId.IsNull || entId.IsErased) return false;
+            Entity ent = tr.GetObject(entId, OpenMode.ForRead, false) as Entity;
+            if (ent == null || ent.IsErased) return false;
+
+            string xRoute = ReadShopXData(ent, ShopRouteRegApp);
+            if (!string.IsNullOrEmpty(xRoute) && state != null)
+            {
+                string rid = "";
+                try
+                {
+                    if (xRoute.TrimStart().StartsWith("{"))
+                    {
+                        Dictionary<string, object> xd = SimpleJson.DeserializeObject(xRoute) as Dictionary<string, object>;
+                        if (xd != null && xd.ContainsKey("route_id") && xd["route_id"] != null) rid = xd["route_id"].ToString();
+                    }
+                    else if (xRoute.Contains(":"))
+                        rid = xRoute.Split(':')[0];
+                }
+                catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.ParseRouteXData", ex); }
+
+                for (int i = 0; i < state.Routes.Count; i++)
+                {
+                    if (string.Equals(state.Routes[i].RouteId, rid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        shopRoute = state.Routes[i];
+                        verts = new List<Point2d>(shopRoute.Vertices);
+                        break;
+                    }
+                }
+            }
+
+            if (shopRoute == null)
+            {
+                if (ent is Line)
+                {
+                    Line ln = (Line)ent;
+                    verts.Add(new Point2d(ln.StartPoint.X, ln.StartPoint.Y));
+                    verts.Add(new Point2d(ln.EndPoint.X, ln.EndPoint.Y));
+                }
+                else if (ent is Polyline)
+                {
+                    verts = ExtractEditableSpineFromSpanPolyline((Polyline)ent, unitsPerM);
+                }
+            }
+
+            if (verts.Count < 2) return false;
+            double bestD = double.MaxValue;
+            for (int i = 0; i < verts.Count - 1; i++)
+            {
+                Point2d a = verts[i], b = verts[i + 1];
+                double dx = b.X - a.X, dy = b.Y - a.Y, l2 = dx * dx + dy * dy;
+                if (l2 < 1e-8) continue;
+                double t = Math.Max(0.0, Math.Min(1.0, ((clickPt.X - a.X) * dx + (clickPt.Y - a.Y) * dy) / l2));
+                double d = Math.Sqrt(Math.Pow(clickPt.X - (a.X + t * dx), 2.0) + Math.Pow(clickPt.Y - (a.Y + t * dy), 2.0));
+                if (d < bestD) { bestD = d; closestSegIdx = i; }
+            }
+            return true;
+        }
+
+        private static List<Point2d> SliceKeptSideTowardCorner(
+            List<Point2d> verts,
+            int segIdx,
+            Point2d clickPt,
+            Point2d cornerPt,
+            bool endAtCorner)
+        {
+            Point2d a = verts[segIdx], b = verts[segIdx + 1];
+            double vxC = clickPt.X - cornerPt.X, vyC = clickPt.Y - cornerPt.Y;
+            double dx = a.X - b.X, dy = a.Y - b.Y;
+            bool keepStartSide = (vxC * dx + vyC * dy) >= 0.0;
+
+            List<Point2d> half = new List<Point2d>();
+            if (keepStartSide)
+            {
+                for (int i = 0; i <= segIdx; i++) half.Add(verts[i]);
+            }
+            else
+            {
+                for (int i = verts.Count - 1; i >= segIdx + 1; i--) half.Add(verts[i]);
+            }
+            half.Add(cornerPt);
+            if (!endAtCorner) half.Reverse();
+            return half;
+        }
+
+        // Fillet & Join between: (Shop Route + CAD Line/Offset), (Shop Route A + Shop Route B), or (Two CAD Lines)
+        internal static bool ExecuteFilletJoinShopEntities(
+            Document doc,
+            ObjectId entId1,
+            Point2d pick1,
+            ObjectId entId2,
+            Point2d pick2,
+            double filletRadiusM,
+            out string statusMsg)
+        {
+            statusMsg = "";
+            if (doc == null || doc.Database == null) return false;
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+
+            ShopRouteRecord r1 = null, r2 = null;
+            List<Point2d> v1 = null, v2 = null;
+            int seg1 = 0, seg2 = 0;
+            bool ok1, ok2;
+
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                ok1 = ExtractVerticesAndRouteFromEntity(db, tr, state, entId1, pick1, unitsPerM, out r1, out v1, out seg1);
+                ok2 = ExtractVerticesAndRouteFromEntity(db, tr, state, entId2, pick2, unitsPerM, out r2, out v2, out seg2);
+                tr.Commit();
+            }
+
+            if (!ok1 || !ok2)
+            {
+                statusMsg = "لم يتم التعرف على أحد الخطين المختارين للفيليت (اختر مسار شوب دروينج أو خط/بولي لاين).";
+                return false;
+            }
+
+            Point2d a1 = v1[seg1], b1 = v1[seg1 + 1];
+            Point2d a2 = v2[seg2], b2 = v2[seg2 + 1];
+            double dx1 = b1.X - a1.X, dy1 = b1.Y - a1.Y;
+            double dx2 = b2.X - a2.X, dy2 = b2.Y - a2.Y;
+            double det = dx1 * dy2 - dy1 * dx2;
+            Point2d cornerPt;
+            if (Math.Abs(det) > 1e-6)
+            {
+                double t = ((a2.X - a1.X) * dy2 - (a2.Y - a1.Y) * dx2) / det;
+                cornerPt = new Point2d(a1.X + t * dx1, a1.Y + t * dy1);
+            }
+            else
+            {
+                cornerPt = new Point2d((pick1.X + pick2.X) * 0.5, (pick1.Y + pick2.Y) * 0.5);
+            }
+
+            List<Point2d> wing1 = SliceKeptSideTowardCorner(v1, seg1, pick1, cornerPt, true);
+            List<Point2d> wing2 = SliceKeptSideTowardCorner(v2, seg2, pick2, cornerPt, false);
+            if (wing1.Count < 2 || wing2.Count < 2)
+            {
+                statusMsg = "تعذر دمج المسارين عند هذه النقطة.";
+                return false;
+            }
+
+            List<Point2d> panelPts = CollectPanelPositions2d(db);
+            double radM = Math.Max(0.12, filletRadiusM);
+
+            // Decide orientation + Circuit Identity strictly from the Panel-connected side!
+            bool wing2IsPanelSide = false;
+            if (r1 != null && r2 != null && r1 != r2)
+            {
+                double d1Panel = panelPts.Count > 0 ? MinDistToAnyPoint(wing1[0], panelPts) : 9999.0;
+                double d2Panel = panelPts.Count > 0 ? MinDistToAnyPoint(wing2[wing2.Count - 1], panelPts) : 9999.0;
+                if (d2Panel + 0.05 * unitsPerM < d1Panel) wing2IsPanelSide = true;
+            }
+            else if (r1 == null && r2 != null)
+            {
+                wing2IsPanelSide = true;
+            }
+
+            List<Point2d> combinedVerts = new List<Point2d>();
+            if (wing2IsPanelSide)
+            {
+                wing2.Reverse();
+                wing1.Reverse();
+                combinedVerts.AddRange(wing2);
+                for (int i = 1; i < wing1.Count; i++) combinedVerts.Add(wing1[i]);
+            }
+            else
+            {
+                combinedVerts.AddRange(wing1);
+                for (int i = 1; i < wing2.Count; i++) combinedVerts.Add(wing2[i]);
+            }
+
+            // Deduplicate consecutive identical points
+            List<Point2d> cleanCombined = new List<Point2d>();
+            for (int i = 0; i < combinedVerts.Count; i++)
+            {
+                if (cleanCombined.Count == 0 || cleanCombined[cleanCombined.Count - 1].GetDistanceTo(combinedVerts[i]) > 0.01 * unitsPerM)
+                    cleanCombined.Add(combinedVerts[i]);
+            }
+
+            List<ObjectId> created = new List<ObjectId>();
+            List<ObjectId> erased = new List<ObjectId>();
+
+            ShopRouteRecord targetRoute = wing2IsPanelSide ? r2 : r1;
+            ShopRouteRecord secondaryRoute = wing2IsPanelSide ? r1 : r2;
+
+            // Erase raw CAD entity(s) if any
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                if (r1 == null)
+                {
+                    Entity e1 = tr.GetObject(entId1, OpenMode.ForWrite, false) as Entity;
+                    if (e1 != null && !e1.IsErased) { e1.Erase(true); erased.Add(entId1); }
+                }
+                if (r2 == null)
+                {
+                    Entity e2 = tr.GetObject(entId2, OpenMode.ForWrite, false) as Entity;
+                    if (e2 != null && !e2.IsErased) { e2.Erase(true); erased.Add(entId2); }
+                }
+                tr.Commit();
+            }
+
+            if (targetRoute == null)
+            {
+                // Both were raw CAD lines -> create new tracked Shop Route
+                ShopRouteConfig newCfg = ShopRouteConfig.CreateDefault();
+                newCfg.ElbowRadiusM = radM;
+                ShopRouteRecord nr = CommitShopRouteFromUI(doc, newCfg, cleanCombined, new List<ShopBoxNodeRecord>());
+                statusMsg = string.Format(CultureInfo.InvariantCulture,
+                    "تم عمل فيليت ({0:0.##}م) وتحويل الخطين إلى لينية {1}/{2} بطول {3:0.00}م وحساب الكميات بالجدول.",
+                    radM, nr.Config.PanelName, nr.Config.CircuitName, nr.TotalHorizontalM);
+                return true;
+            }
+
+            // Collect preserved boxes along the newly merged spine + detect any lamps/switches on raw extension!
+            List<ShopBoxNodeRecord> preservedBoxes = new List<ShopBoxNodeRecord>();
+            double tolU = 0.25 * unitsPerM;
+            for (int bi = 0; bi < targetRoute.Boxes.Count; bi++)
+            {
+                ShopBoxNodeRecord bx = targetRoute.Boxes[bi];
+                if (IsPointNearPolylineVerts(cleanCombined, new Point2d(bx.X, bx.Y), tolU))
+                    preservedBoxes.Add(bx);
+            }
+            if (secondaryRoute != null && secondaryRoute != targetRoute)
+            {
+                for (int bi = 0; bi < secondaryRoute.Boxes.Count; bi++)
+                {
+                    ShopBoxNodeRecord bx = secondaryRoute.Boxes[bi];
+                    if (IsPointNearPolylineVerts(cleanCombined, new Point2d(bx.X, bx.Y), tolU))
+                        preservedBoxes.Add(bx);
+                }
+                // Remove absorbed secondaryRoute from state & DWG cleanly
+                string dummyDel;
+                TryDeleteShopRoute(doc, secondaryRoute.RouteId, null, created, erased, out dummyDel);
+            }
+
+            // Also scan ModelSpace luminaires near added portion so converted/filleted lines attach lamps cleanly
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                foreach (ObjectId oid in ms)
+                {
+                    Entity e = tr.GetObject(oid, OpenMode.ForRead, false) as Entity;
+                    if (e == null || e.IsErased) continue;
+                    if (!string.Equals(e.Layer, "E-LTG-FIXT", StringComparison.OrdinalIgnoreCase)) continue;
+                    Point2d lp;
+                    if (e is Circle) lp = new Point2d(((Circle)e).Center.X, ((Circle)e).Center.Y);
+                    else if (e is BlockReference)
+                    {
+                        try
+                        {
+                            Extents3d ex = ((BlockReference)e).GeometricExtents;
+                            lp = new Point2d((ex.MinPoint.X + ex.MaxPoint.X) * 0.5, (ex.MinPoint.Y + ex.MaxPoint.Y) * 0.5);
+                        }
+                        catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.FilletLamp", ex); continue; }
+                    }
+                    else continue;
+
+                    if (IsPointNearPolylineVerts(cleanCombined, lp, tolU))
+                    {
+                        bool exists = false;
+                        for (int bi = 0; bi < preservedBoxes.Count; bi++)
+                        {
+                            if (Math.Sqrt(Math.Pow(preservedBoxes[bi].X - lp.X, 2) + Math.Pow(preservedBoxes[bi].Y - lp.Y, 2)) <= 0.18 * unitsPerM)
+                            { exists = true; break; }
+                        }
+                        if (!exists)
+                        {
+                            preservedBoxes.Add(new ShopBoxNodeRecord
+                            {
+                                BoxId = Guid.NewGuid().ToString("N").Substring(0, 6),
+                                BoxKind = "lamp_box",
+                                BoxLabelAr = DefaultBoxLabelAr("lamp_box"),
+                                X = lp.X,
+                                Y = lp.Y,
+                                AngleRad = 0.0,
+                                VerticalDropM = ComputeVerticalDropForNodeM(targetRoute.Config, "lamp_box")
+                            });
+                        }
+                    }
+                }
+                tr.Commit();
+            }
+
+            targetRoute.Vertices = cleanCombined;
+            targetRoute.Boxes = preservedBoxes;
+            targetRoute.Config.ElbowRadiusM = radM;
+            targetRoute.VisualBreakIntervalsM.Clear();
+
+            MaterializeShopRouteInDwg(doc, targetRoute, true, true, created, erased, true);
+
+            if (secondaryRoute != null && secondaryRoute != targetRoute)
+            {
+                string renMsg;
+                RenumberPanelCircuitsFromPanelOrder(doc, out renMsg);
+            }
+
+            PushUndoEntry(doc, new CadUndoEntry
+            {
+                ToolName = "electrical_shop_drawing",
+                Summary = "Fillet & Merge Shop Route " + targetRoute.Config.PanelName + "/" + targetRoute.Config.CircuitName,
+                CreatedIds = created,
+                ErasedIds = erased
+            });
+
+            statusMsg = string.Format(CultureInfo.InvariantCulture,
+                "تم عمل فيليت ({0:0.##}م) وتكملة لينية {1}/{2} (الطول المحدث {3:0.00}م | أكواع: {4}) وتحديث الحصر والـ BOQ.",
+                radM, targetRoute.Config.PanelName, targetRoute.Config.CircuitName, targetRoute.TotalHorizontalM, targetRoute.TotalElbows);
+            return true;
+        }
+
+        private static Dictionary<string, object> ExecuteFilletJoinAction(Document doc, Dictionary<string, object> args)
+        {
+            double radM = GetDouble(args, "fillet_radius_m", 0.30);
+            string h1 = GetStr(args, "handle_1") ?? "";
+            string h2 = GetStr(args, "handle_2") ?? "";
+            long v1, v2;
+            ObjectId id1 = ObjectId.Null, id2 = ObjectId.Null;
+            if (long.TryParse(h1, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v1))
+                doc.Database.TryGetObjectId(new Handle(v1), out id1);
+            if (long.TryParse(h2, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out v2))
+                doc.Database.TryGetObjectId(new Handle(v2), out id2);
+
+            Point2d p1 = new Point2d(GetDouble(args, "x1", 0.0), GetDouble(args, "y1", 0.0));
+            Point2d p2 = new Point2d(GetDouble(args, "x2", 0.0), GetDouble(args, "y2", 0.0));
+            string msg;
+            bool ok = ExecuteFilletJoinShopEntities(doc, id1, p1, id2, p2, radM, out msg);
+            return new Dictionary<string, object> { { "ok", ok }, { "message", msg } };
         }
     }
 }

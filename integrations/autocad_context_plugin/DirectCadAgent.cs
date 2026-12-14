@@ -4606,7 +4606,7 @@ namespace AIEngineer.AutoCAD
                 "Interactive Electrical Shop-Drawing Routing & Cumulative BOQ Engine: discovers panels/circuits, exposes conduit/tray/cable/wire catalogs, routes tangent-curved elbow polylines with 3m stick cutting, couplings, adapters & clamps, supports 2-pass workflow (conductor_mode='empty' first -> assign_wires_to_route later with NEC/IEC conduit fill % check), adds flexible whips (add_flexible_whip), places live devices/sockets/switches/luminaires (place_device), deletes routes updating BOQ (delete_route), dynamically resyncs moved/erased entities, and updates live BOQ tables + Excel.",
                 ObjSchema(new Dictionary<string, object>
                 {
-                    { "action", Prop("string", "Action: 'list_catalog', 'discover_panels', 'route_path', 'resolve_crossings', 'route_parallel_bank', 'branch_from_bank', 'add_tray_branch', 'add_tray_vertical_drop', 'assign_wires_to_route', 'add_flexible_whip', 'place_device', 'place_box', 'delete_route', 'check_conduit_fill', 'sync_dynamic', 'update_boq', 'export_excel', or 'status'.") },
+                    { "action", Prop("string", "Action: 'list_catalog', 'discover_panels', 'route_path', 'resolve_crossings', 'route_parallel_bank', 'branch_from_bank', 'add_tray_branch', 'add_tray_vertical_drop', 'assign_wires_to_route', 'add_flexible_whip', 'offset_fillet_lamps', 'convert_cad_lines', 'fillet_join', 'renumber_from_panel', 'place_device', 'place_box', 'delete_route', 'check_conduit_fill', 'sync_dynamic', 'update_boq', 'export_excel', or 'status'.") },
                     { "route_id", Prop("string", "Existing Shop route ID for assign_wires_to_route, add_flexible_whip, or delete_route.") },
                     { "panel_name", Prop("string", "Distribution panel name (e.g. 'DB-L1').") },
                     { "circuit_name", Prop("string", "Circuit/line identifier (e.g. 'R1', 'L3').") },
@@ -4627,7 +4627,7 @@ namespace AIEngineer.AutoCAD
                     { "cable_type", Prop("string", "'Cu/XLPE/PVC', 'Cu/XLPE/SWA/PVC', 'Cu/PVC', or 'LSZH Fire-Rated'.") },
                     { "cable_cores", Prop("string", "Core arrangement: '2C', '3C', '4C', '3.5C', '4C+E', '5C'.") },
                     { "cable_size_mm2", Prop("number", "Cable conductor size in mm2.") },
-                    { "crossing_mode", Prop("string", "Crossing handling mode: 'larger_group_cuts' (default: larger bundle/group gets cut, single line crosses unbroken), 'active_cuts_existing', 'existing_cuts_active', 'jumper_arc', or 'none'.") },
+                    { "crossing_mode", Prop("string", "Crossing handling mode: 'smaller_group_cuts' (default: smaller bundle/single pipe gets cut and adjacent crossings merge wider; larger group crosses unbroken), 'larger_group_cuts', 'active_cuts_existing', 'existing_cuts_active', 'jumper_arc', or 'none'.") },
                     { "crossing_gap_m", Prop("number", "Visual crossing break gap or jumper diameter in meters (default 0.18). Never subtracted from BOQ.") },
                     { "custom_color_index", Prop("integer", "Optional AutoCAD ACI color index (0 = auto distinct contrasting color per nearby conduit).") },
                     { "conduit_count", Prop("integer", "Number of parallel conduits in 'route_parallel_bank' (2-16, default 4).") },

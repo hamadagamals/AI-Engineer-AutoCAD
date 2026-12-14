@@ -3802,8 +3802,8 @@ namespace AcCoreRegressionHarness
                         } }
                     }
                 });
-                AssertTrue(GetBoolVal(r25SingleCross, "ok") && GetIntVal(r25SingleCross, "visual_breaks_count") == 0,
-                    "Test 25 single pipe crossing 2-pipe bank must remain unbroken (larger count gets cut): " + jss.Serialize(r25SingleCross));
+                AssertTrue(GetBoolVal(r25SingleCross, "ok") && GetIntVal(r25SingleCross, "visual_breaks_count") >= 1,
+                    "Test 25 single pipe crossing 2-pipe bank must be cut under smaller_group_cuts default: " + jss.Serialize(r25SingleCross));
 
                 Dictionary<string, object> r25AcBox = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
                     doc, "electrical_shop_drawing",
@@ -3850,7 +3850,43 @@ namespace AcCoreRegressionHarness
                 AssertTrue(GetBoolVal(r25OffFil, "ok") && GetIntVal(r25OffFil, "routes_created") >= 2,
                     "Test 25 offset_fillet_lamps failed: " + jss.Serialize(r25OffFil));
 
-                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO|SINGLE_LINE_CLR_CROSS|AC_BOX|IEC_WALL_SW|OFFSET_FILLET\n");
+                // Verify fillet_join (CAD Line offset merged cleanly into existing Shop Route with Panel-side priority) + renumber_from_panel
+                string r25SpanH = "";
+                object[] spHandles = (object[])r25ShopNear["span_handles"];
+                if (spHandles != null && spHandles.Length > 0) r25SpanH = Convert.ToString(spHandles[0]);
+                string cadLineH = "";
+                using (Transaction trFj = db.TransactionManager.StartTransaction())
+                {
+                    BlockTableRecord msFj = (BlockTableRecord)trFj.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                    Line extLn = new Line(new Point3d(33.0, 0.5, 0.0), new Point3d(33.0, 2.2, 0.0));
+                    msFj.AppendEntity(extLn);
+                    trFj.AddNewlyCreatedDBObject(extLn, true);
+                    cadLineH = extLn.Handle.ToString();
+                    trFj.Commit();
+                }
+                Dictionary<string, object> r25Fillet = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "fillet_join" },
+                        { "handle_1", r25SpanH },
+                        { "x1", 31.0 },
+                        { "y1", 0.5 },
+                        { "handle_2", cadLineH },
+                        { "x2", 33.0 },
+                        { "y2", 1.8 },
+                        { "fillet_radius_m", 0.25 }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25Fillet, "ok"), "Test 25 fillet_join failed: " + jss.Serialize(r25Fillet));
+
+                Dictionary<string, object> r25Renum = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object> { { "action", "renumber_from_panel" } }
+                });
+                AssertTrue(GetBoolVal(r25Renum, "ok"), "Test 25 renumber_from_panel failed");
+
+                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO|SINGLE_LINE_CLR_CROSS|AC_BOX|IEC_WALL_SW|OFFSET_FILLET|SMALL_CUT_MERGE|FILLET_RENUM\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }
