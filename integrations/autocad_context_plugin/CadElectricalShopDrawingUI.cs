@@ -32,6 +32,11 @@ namespace AIEngineer.AutoCAD
         private static bool s_isInteractiveShopActive = false;
         private static bool s_contextMenuRegistered = false;
         private static object s_shopContextMenuExt = null;
+        private static object s_trayGripOverrule = null;
+        private static string s_pendingTrayGripRouteId = "";
+        private static List<Point2d> s_pendingTrayGripVertices = null;
+        private static double? s_pendingTrayGripWidthMm = null;
+        private static IntPtr s_pendingTrayGripDb = IntPtr.Zero;
         private static ShopQuickBarForm s_shopQuickBar = null;
         private static CadToolExecutor.ShopRouteConfig s_sharedShopCfg = CadToolExecutor.ShopRouteConfig.CreateDefault();
 
@@ -39,6 +44,8 @@ namespace AIEngineer.AutoCAD
         {
             if (doc == null || doc.Database == null) return;
             CadToolExecutor.EnsureDocDestroyedHook();
+            if (AcadApp.MainWindow != null && AcadApp.MainWindow.Handle != IntPtr.Zero)
+                EnsureTrayGripOverrule();
             IntPtr key = doc.Database.UnmanagedObject;
             lock (s_reactorLock)
             {
@@ -48,6 +55,59 @@ namespace AIEngineer.AutoCAD
             doc.Database.ObjectModified += OnDatabaseObjectModified;
             doc.Database.ObjectErased += OnDatabaseObjectErased;
             doc.CommandEnded += OnDocumentCommandEnded;
+        }
+
+        private static void EnsureTrayGripOverrule()
+        {
+            if (s_trayGripOverrule != null) return;
+            try
+            {
+                if (AcadApp.MainWindow == null || AcadApp.MainWindow.Handle == IntPtr.Zero) return;
+                EnsureTrayGripOverruleCore();
+            }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.RegTrayOverrule", ex); }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void EnsureTrayGripOverruleCore()
+        {
+            if (s_trayGripOverrule != null) return;
+            ShopTrayGripOverrule ovr = new ShopTrayGripOverrule();
+            ovr.SetXDataFilter("AIENG_SHOP_ROUTE");
+            Overrule.AddOverrule(RXObject.GetClass(typeof(BlockReference)), ovr, true);
+            Overrule.Overruling = true;
+            s_trayGripOverrule = ovr;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void RemoveTrayGripOverruleCore(object ovrObj)
+        {
+            ShopTrayGripOverrule ovr = ovrObj as ShopTrayGripOverrule;
+            if (ovr != null)
+            {
+                ShopTrayGripOverrule.ClearRetained();
+                Overrule.RemoveOverrule(RXObject.GetClass(typeof(BlockReference)), ovr);
+            }
+        }
+
+        internal static void RemoveTrayGripOverrule()
+        {
+            try
+            {
+                if (s_trayGripOverrule != null)
+                {
+                    RemoveTrayGripOverruleCore(s_trayGripOverrule);
+                    s_trayGripOverrule = null;
+                }
+                lock (s_reactorLock)
+                {
+                    s_pendingTrayGripRouteId = "";
+                    s_pendingTrayGripVertices = null;
+                    s_pendingTrayGripWidthMm = null;
+                    s_pendingTrayGripDb = IntPtr.Zero;
+                }
+            }
+            catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.UnregTrayOverrule", ex); }
         }
 
         internal static void OnDocumentDestroyed(Document doc)
@@ -145,6 +205,37 @@ namespace AIEngineer.AutoCAD
             Document doc = sender as Document ?? AcadApp.DocumentManager.MdiActiveDocument;
             if (doc == null || doc.Database == null) return;
             IntPtr key = doc.Database.UnmanagedObject;
+
+            string pendingRid = "";
+            List<Point2d> pendingVerts = null;
+            double? pendingWidth = null;
+            lock (s_reactorLock)
+            {
+                if (!string.IsNullOrEmpty(s_pendingTrayGripRouteId) && s_pendingTrayGripDb == key)
+                {
+                    pendingRid = s_pendingTrayGripRouteId;
+                    pendingVerts = s_pendingTrayGripVertices;
+                    pendingWidth = s_pendingTrayGripWidthMm;
+                    s_pendingTrayGripRouteId = "";
+                    s_pendingTrayGripVertices = null;
+                    s_pendingTrayGripWidthMm = null;
+                    s_pendingTrayGripDb = IntPtr.Zero;
+                    s_dirtyBoxDbs.Remove(key);
+                }
+            }
+            if (!string.IsNullOrEmpty(pendingRid))
+            {
+                try
+                {
+                    s_syncInProgress = true;
+                    if (CadToolExecutor.ApplyShopTrayGripEdit(doc, pendingRid, pendingVerts, pendingWidth))
+                        doc.Editor.WriteMessage("\n[AI-Engineer] تم تحديث أبعاد/مسار الكيبل تري وجدول الحصر BOQ تلقائياً.\n");
+                }
+                catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.TrayGripCommit", ex); }
+                finally { s_syncInProgress = false; }
+                return;
+            }
+
             bool shouldSync = false;
             lock (s_reactorLock)
             {
@@ -325,6 +416,34 @@ namespace AIEngineer.AutoCAD
                     }
                     snapCache = BuildShopSnapCache(doc.Database, unitsPerM);
                 }
+            }
+        }
+
+        [CommandMethod("AIENGSHOPCIRCBOQ", CommandFlags.Session)]
+        public void CircuitRouteBoqAndSelectCommand()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            EnsureDynamicBoxReactor(doc);
+            Editor ed = doc.Editor;
+            Dictionary<string, object> args = new Dictionary<string, object>
+            {
+                { "action", "route_boq_and_select" }
+            };
+            Dictionary<string, object> res = CadToolExecutor.ExecuteElectricalShopDrawing(doc, args);
+            if (res.ContainsKey("ok") && res["ok"] is bool && (bool)res["ok"])
+            {
+                int selCnt = res.ContainsKey("selected_entities_count") ? Convert.ToInt32(res["selected_entities_count"], CultureInfo.InvariantCulture) : 0;
+                int rowsCnt = res.ContainsKey("boq_rows_count") ? Convert.ToInt32(res["boq_rows_count"], CultureInfo.InvariantCulture) : 0;
+                ed.WriteMessage(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "\n[AI-Engineer] تم حصر اللينية المحددة ({0} بند بالجدول) وتحديد جميع مكوناتها ({1} عنصر) على طبقة _AI_SHOP_ROUTE_BOQ.\n",
+                    rowsCnt, selCnt));
+            }
+            else
+            {
+                string err = res.ContainsKey("error") && res["error"] != null ? res["error"].ToString() : "فشل حصر اللينية المحددة.";
+                ed.WriteMessage("\n[AI-Engineer] " + err + "\n");
             }
         }
 
@@ -736,6 +855,8 @@ namespace AIEngineer.AutoCAD
                 miWire.Click += delegate { SendShopCmd("_AIENGSHOPWIRE "); };
                 AcadMenuItem miBoq = new AcadMenuItem("📊 تحديث جدول الحصر (BOQ)");
                 miBoq.Click += delegate { SendShopCmd("_AIENGSHOPBOQ "); };
+                AcadMenuItem miCircBoq = new AcadMenuItem("📋 حصر وتحديد اللينية المختارة");
+                miCircBoq.Click += delegate { SendShopCmd("_AIENGSHOPCIRCBOQ "); };
 
                 rootExt.MenuItems.Add(miBar);
                 rootExt.MenuItems.Add(miRoute);
@@ -753,6 +874,7 @@ namespace AIEngineer.AutoCAD
                 rootExt.MenuItems.Add(new AcadMenuItem("-"));
                 rootExt.MenuItems.Add(miWire);
                 rootExt.MenuItems.Add(miBoq);
+                rootExt.MenuItems.Add(miCircBoq);
                 AcadApp.AddDefaultContextMenuExtension(rootExt);
                 s_shopContextMenuExt = rootExt;
             }
@@ -789,7 +911,7 @@ namespace AIEngineer.AutoCAD
             bool hasBar = s_shopQuickBar != null && !s_shopQuickBar.IsDisposed;
             bool hasHooks;
             lock (s_reactorLock) { hasHooks = s_hookedDbs.Count > 0; }
-            if (!hasBar && !hasHooks && !s_contextMenuRegistered && s_shopContextMenuExt == null)
+            if (!hasBar && !hasHooks && !s_contextMenuRegistered && s_shopContextMenuExt == null && s_trayGripOverrule == null)
             {
                 s_isInteractiveShopActive = false;
                 _pendingBoxKindFromBar = null;
@@ -826,6 +948,7 @@ namespace AIEngineer.AutoCAD
                 s_dirtyBoxDbs.Clear();
             }
             RemoveShopContextMenu();
+            RemoveTrayGripOverrule();
         }
 
         private static Point2d SnapPointByAngleStep(Point2d prev, Point2d cur, CadToolExecutor.ShopRouteConfig cfg)
@@ -2078,11 +2201,13 @@ namespace AIEngineer.AutoCAD
             {
                 { "tee_equal|90", "حرف T متساوي 90° (Equal Tee)" },
                 { "tee_reducing|90", "حرف T مسلوب 90° (Reducing Tee - اختيار العرض)" },
+                { "tee_angled|free", "حرف T بزاوية مفتوحة (حسب حركة الماوس)" },
                 { "tee_angled|45", "حرف T بزاوية 45° (Angled Wye Tee)" },
-                { "tee_angled|custom", "حرف T بزاوية مخصصة..." },
+                { "tee_angled|custom", "حرف T بزاوية رقمية مخصصة..." },
+                { "elbow|free", "كوع أفقي L بزاوية مفتوحة (حسب حركة الماوس)" },
                 { "elbow|90", "كوع أفقي L 90° (نصف القطر = عامل × العرض)" },
                 { "elbow|45", "كوع أفقي L 45° (نصف القطر = عامل × العرض)" },
-                { "elbow|custom", "كوع أفقي L بزاوية مخصصة (30°/60°/أي زاوية)..." },
+                { "elbow|custom", "كوع أفقي L بزاوية رقمية مخصصة..." },
                 { "cross_equal|90", "تقاطع + رباعي (Cross)" },
                 { "reducer|0", "مسلوب Reducer (تغيير عرض التراي)" },
                 { "drop|-1.5", "كوع نزول/صعود رأسي (Vertical Drop/Rise)" }
@@ -2349,6 +2474,7 @@ namespace AIEngineer.AutoCAD
             private readonly Button _btnBoxJunc;
             private readonly Button _btnBoxPull;
             private readonly Button _btnAssignWire;
+            private readonly Button _btnCircBoq;
             private readonly Button _btnBoq;
             private readonly Button _btnClose;
 
@@ -2437,6 +2563,7 @@ namespace AIEngineer.AutoCAD
                 _btnBoxJunc = MakeTabBtn("+ علبة تجميع", Color.FromArgb(68, 96, 126));
                 _btnBoxPull = MakeTabBtn("+ علبة ترييح", Color.FromArgb(148, 86, 40));
                 _btnAssignWire = MakeTabBtn("⚡ سحب أسلاك", Color.FromArgb(172, 102, 32));
+                _btnCircBoq = MakeTabBtn("📋 حصر اللينية", Color.FromArgb(34, 132, 120));
                 _btnBoq = MakeTabBtn("📊 جدول BOQ", Color.FromArgb(46, 108, 160));
                 _btnClose = MakeTabBtn("✕", Color.FromArgb(90, 46, 46));
 
@@ -2482,6 +2609,7 @@ namespace AIEngineer.AutoCAD
                 _btnBoxJunc.Click += delegate { TriggerBoxFromBar("junction_box", "_AIENGSHOPBOX_JUNC "); };
                 _btnBoxPull.Click += delegate { TriggerBoxFromBar("pull_box", "_AIENGSHOPBOX_PULL "); };
                 _btnAssignWire.Click += delegate { SendShopCmd("_AIENGSHOPWIRE "); };
+                _btnCircBoq.Click += delegate { SendShopCmd("_AIENGSHOPCIRCBOQ "); };
                 _btnBoq.Click += delegate { SendShopCmd("_AIENGSHOPBOQ "); };
                 _btnClose.Click += delegate { CloseShopBarAndHooksIfOpen(); };
                 FormClosing += delegate
@@ -2495,6 +2623,7 @@ namespace AIEngineer.AutoCAD
 
                 row2.Controls.Add(_btnClose);
                 row2.Controls.Add(_btnBoq);
+                row2.Controls.Add(_btnCircBoq);
                 row2.Controls.Add(_btnAssignWire);
                 row2.Controls.Add(_btnBoxPull);
                 row2.Controls.Add(_btnBoxJunc);
@@ -3453,6 +3582,215 @@ namespace AIEngineer.AutoCAD
                     cfg.SocketHeightM = (double)nums[3].Value;
                     cfg.SlackPerTerminationM = (double)nums[4].Value;
                 }
+            }
+        }
+
+        private enum TrayGripKind
+        {
+            MoveCenter = 0,
+            Vertex = 1,
+            WidthResize = 2
+        }
+
+        private sealed class ShopTrayGripData : GripData
+        {
+            public readonly TrayGripKind Kind;
+            public readonly string RouteId;
+            public readonly int VertexIndex;
+            public readonly List<Point2d> OrigVertices;
+            public readonly double OrigWidthMm;
+            public readonly double NormalX;
+            public readonly double NormalY;
+            public readonly double UnitsPerM;
+
+            public ShopTrayGripData(
+                TrayGripKind kind,
+                Point3d pt,
+                string routeId,
+                int vertexIndex,
+                List<Point2d> origVerts,
+                double origWidthMm,
+                Vector2d widthNormal,
+                double unitsPerM)
+            {
+                Kind = kind;
+                GripPoint = pt;
+                RouteId = routeId;
+                VertexIndex = vertexIndex;
+                OrigVertices = origVerts;
+                OrigWidthMm = origWidthMm;
+                NormalX = widthNormal.X;
+                NormalY = widthNormal.Y;
+                UnitsPerM = Math.Max(1e-6, unitsPerM);
+            }
+        }
+
+        private sealed class ShopTrayGripOverrule : GripOverrule
+        {
+            private static readonly Dictionary<IntPtr, List<GripData>> s_retained = new Dictionary<IntPtr, List<GripData>>();
+
+            internal static void ClearRetained()
+            {
+                lock (s_reactorLock) { s_retained.Clear(); }
+            }
+
+            private static CadToolExecutor.ShopRouteRecord FindTrayRoute(Database db, string routeId)
+            {
+                if (db == null || string.IsNullOrWhiteSpace(routeId)) return null;
+                CadToolExecutor.ShopDynamicNetworkState st = CadToolExecutor.GetOrLoadShopState(db);
+                for (int i = 0; i < st.Routes.Count; i++)
+                {
+                    if (string.Equals(st.Routes[i].RouteId, routeId, StringComparison.OrdinalIgnoreCase))
+                        return st.Routes[i];
+                }
+                return null;
+            }
+
+            public override void GetGripPoints(
+                Entity entity,
+                GripDataCollection grips,
+                double curViewUnitSize,
+                int gripSize,
+                Vector3d curViewDir,
+                GetGripPointsFlags bitFlags)
+            {
+                BlockReference br = entity as BlockReference;
+                string rid;
+                if (br == null || grips == null || !CadToolExecutor.IsTrayShopBlockEntity(br, out rid))
+                {
+                    base.GetGripPoints(entity, grips, curViewUnitSize, gripSize, curViewDir, bitFlags);
+                    return;
+                }
+
+                CadToolExecutor.ShopRouteRecord r = FindTrayRoute(br.Database, rid);
+                if (r == null || r.Vertices == null || r.Vertices.Count < 2)
+                {
+                    base.GetGripPoints(entity, grips, curViewUnitSize, gripSize, curViewDir, bitFlags);
+                    return;
+                }
+
+                double upm = CadToolExecutor.GetShopUnitsPerMeters(br.Database);
+                List<Point2d> vertsCopy = new List<Point2d>(r.Vertices);
+                List<GripData> retained = new List<GripData>();
+
+                double sumX = 0.0, sumY = 0.0;
+                for (int i = 0; i < vertsCopy.Count; i++)
+                {
+                    sumX += vertsCopy[i].X;
+                    sumY += vertsCopy[i].Y;
+                }
+                Point3d centerPt = new Point3d(sumX / vertsCopy.Count, sumY / vertsCopy.Count, 0.0);
+                ShopTrayGripData centerGrip = new ShopTrayGripData(
+                    TrayGripKind.MoveCenter, centerPt, rid, -1, vertsCopy, r.Config.TrayWidthMm,
+                    Vector2d.YAxis, upm);
+                grips.Add(centerGrip);
+                retained.Add(centerGrip);
+
+                for (int vi = 0; vi < vertsCopy.Count; vi++)
+                {
+                    Point3d vp = new Point3d(vertsCopy[vi].X, vertsCopy[vi].Y, 0.0);
+                    ShopTrayGripData vg = new ShopTrayGripData(
+                        TrayGripKind.Vertex, vp, rid, vi, vertsCopy, r.Config.TrayWidthMm,
+                        Vector2d.YAxis, upm);
+                    grips.Add(vg);
+                    retained.Add(vg);
+                }
+
+                Point2d a = vertsCopy[0];
+                Point2d b = vertsCopy[1];
+                double dx = b.X - a.X;
+                double dy = b.Y - a.Y;
+                double len = Math.Sqrt(dx * dx + dy * dy);
+                if (len > 1e-4)
+                {
+                    Point2d mid0 = new Point2d((a.X + b.X) * 0.5, (a.Y + b.Y) * 0.5);
+                    Vector2d nrm = new Vector2d(-dy / len, dx / len);
+                    double halfWU = Math.Max(0.025, (r.Config.TrayWidthMm / 1000.0) * 0.5) * upm;
+                    Point3d wPt = new Point3d(mid0.X + nrm.X * halfWU, mid0.Y + nrm.Y * halfWU, 0.0);
+                    ShopTrayGripData wg = new ShopTrayGripData(
+                        TrayGripKind.WidthResize, wPt, rid, -1, vertsCopy, r.Config.TrayWidthMm,
+                        nrm, upm);
+                    grips.Add(wg);
+                    retained.Add(wg);
+                }
+
+                lock (s_reactorLock)
+                {
+                    s_retained[br.UnmanagedObject] = retained;
+                }
+            }
+
+            public override void MoveGripPointsAt(
+                Entity entity,
+                GripDataCollection grips,
+                Vector3d offset,
+                MoveGripPointsFlags bitFlags)
+            {
+                BlockReference br = entity as BlockReference;
+                string rid;
+                if (br == null || grips == null || grips.Count == 0 || !CadToolExecutor.IsTrayShopBlockEntity(br, out rid))
+                {
+                    base.MoveGripPointsAt(entity, grips, offset, bitFlags);
+                    return;
+                }
+
+                ShopTrayGripData tg = grips[0] as ShopTrayGripData;
+                if (tg == null || tg.Kind == TrayGripKind.MoveCenter)
+                {
+                    br.Position = br.Position + offset;
+                    lock (s_reactorLock)
+                    {
+                        s_pendingTrayGripRouteId = "";
+                        s_pendingTrayGripVertices = null;
+                        s_pendingTrayGripWidthMm = null;
+                        if (br.Database != null)
+                            s_dirtyBoxDbs.Add(br.Database.UnmanagedObject);
+                    }
+                    return;
+                }
+
+                if (tg.Kind == TrayGripKind.Vertex && tg.VertexIndex >= 0 && tg.VertexIndex < tg.OrigVertices.Count)
+                {
+                    List<Point2d> nextVerts = new List<Point2d>(tg.OrigVertices);
+                    Point2d orig = nextVerts[tg.VertexIndex];
+                    nextVerts[tg.VertexIndex] = new Point2d(orig.X + offset.X, orig.Y + offset.Y);
+                    lock (s_reactorLock)
+                    {
+                        s_pendingTrayGripDb = br.Database != null ? br.Database.UnmanagedObject : IntPtr.Zero;
+                        s_pendingTrayGripRouteId = tg.RouteId;
+                        s_pendingTrayGripVertices = nextVerts;
+                        s_pendingTrayGripWidthMm = null;
+                        if (br.Database != null)
+                            s_dirtyBoxDbs.Add(br.Database.UnmanagedObject);
+                    }
+                    return;
+                }
+
+                if (tg.Kind == TrayGripKind.WidthResize)
+                {
+                    double proj = offset.X * tg.NormalX + offset.Y * tg.NormalY;
+                    double rawMm = tg.OrigWidthMm + (proj * 2.0 / tg.UnitsPerM) * 1000.0;
+                    double snappedMm = Math.Max(50.0, Math.Min(600.0, Math.Round(rawMm / 50.0) * 50.0));
+                    if (Math.Abs(rawMm - 75.0) < 12.5) snappedMm = 75.0;
+                    lock (s_reactorLock)
+                    {
+                        s_pendingTrayGripDb = br.Database != null ? br.Database.UnmanagedObject : IntPtr.Zero;
+                        s_pendingTrayGripRouteId = tg.RouteId;
+                        s_pendingTrayGripVertices = null;
+                        s_pendingTrayGripWidthMm = snappedMm;
+                        if (br.Database != null)
+                            s_dirtyBoxDbs.Add(br.Database.UnmanagedObject);
+                    }
+                }
+            }
+
+            public override void OnGripStatusChanged(Entity entity, GripStatus newStatus)
+            {
+                if (newStatus == GripStatus.GripsToBeDeleted && entity != null)
+                {
+                    lock (s_reactorLock) { s_retained.Remove(entity.UnmanagedObject); }
+                }
+                base.OnGripStatusChanged(entity, newStatus);
             }
         }
     }

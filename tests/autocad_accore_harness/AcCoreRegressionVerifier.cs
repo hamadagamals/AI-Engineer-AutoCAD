@@ -3967,7 +3967,115 @@ namespace AcCoreRegressionHarness
                 });
                 AssertTrue(GetBoolVal(r25Renum, "ok"), "Test 25 renumber_from_panel failed");
 
-                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO|SINGLE_LINE_CLR_CROSS|AC_BOX|IEC_WALL_SW|OFFSET_FILLET|SMALL_CUT_MERGE|FILLET_RENUM\n");
+                // Verify single-Block Cable Tray + automatic endpoint L-elbow (open angle) + downward non-inverted Tee
+                Dictionary<string, object> r25TrayMain = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_path" },
+                        { "panel_name", "DB-1" },
+                        { "circuit_name", "TR-MAIN" },
+                        { "carrier_kind", "tray" },
+                        { "tray_width_mm", 200.0 },
+                        { "tray_height_mm", 50.0 },
+                        { "conductor_mode", "empty" },
+                        { "points", new List<object> {
+                            new List<object> { 60.0, 2.0 },
+                            new List<object> { 65.0, 2.0 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25TrayMain, "ok"), "Test 25 main tray block failed");
+                string trayBlockH = r25TrayMain.ContainsKey("block_handle") ? Convert.ToString(r25TrayMain["block_handle"]) : "";
+                AssertTrue(!string.IsNullOrWhiteSpace(trayBlockH), "Test 25 tray must produce single BlockReference block_handle");
+                using (Transaction trTb = db.TransactionManager.StartTransaction())
+                {
+                    long hv = long.Parse(trayBlockH, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    ObjectId tOid;
+                    AssertTrue(db.TryGetObjectId(new Handle(hv), out tOid), "Test 25 tray block handle lookup failed");
+                    BlockReference tBr = trTb.GetObject(tOid, OpenMode.ForRead) as BlockReference;
+                    AssertTrue(tBr != null && string.Equals(tBr.Layer, "_AI_SHOP_TRAY", StringComparison.OrdinalIgnoreCase),
+                        "Test 25 tray entity must be a single BlockReference on _AI_SHOP_TRAY");
+                    trTb.Commit();
+                }
+
+                // Tray-to-tray open angle (~37.5 deg) starting at endpoint (65, 2) must auto-emit L-elbow
+                Dictionary<string, object> r25TrayOpenL = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_path" },
+                        { "panel_name", "DB-1" },
+                        { "circuit_name", "TR-OPENL" },
+                        { "carrier_kind", "tray" },
+                        { "tray_width_mm", 200.0 },
+                        { "conductor_mode", "empty" },
+                        { "points", new List<object> {
+                            new List<object> { 65.0, 2.0 },
+                            new List<object> { 68.0, 4.3 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25TrayOpenL, "ok"), "Test 25 open-angle tray leg failed");
+
+                // Downward branch from mid-span (62.5, 2.0) -> (62.5, 0.2) must emit negative-angle Tee (never inverted!)
+                Dictionary<string, object> r25TrayDownT = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_path" },
+                        { "panel_name", "DB-1" },
+                        { "circuit_name", "TR-DOWNT" },
+                        { "carrier_kind", "tray" },
+                        { "tray_width_mm", 200.0 },
+                        { "conductor_mode", "empty" },
+                        { "points", new List<object> {
+                            new List<object> { 62.5, 2.0 },
+                            new List<object> { 62.5, 0.2 }
+                        } }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25TrayDownT, "ok"), "Test 25 downward tray branch failed");
+
+                Dictionary<string, object> r25TraySt = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object> { { "action", "status" } }
+                });
+                System.Collections.IEnumerable r25FitEnum = r25TraySt.ContainsKey("tray_fittings") ? r25TraySt["tray_fittings"] as System.Collections.IEnumerable : null;
+                bool sawAutoElbow = false;
+                bool sawDownTee = false;
+                if (r25FitEnum != null)
+                {
+                    foreach (object fo in r25FitEnum)
+                    {
+                        Dictionary<string, object> fd = fo as Dictionary<string, object>;
+                        if (fd == null) continue;
+                        double fx = fd.ContainsKey("x") ? Convert.ToDouble(fd["x"], CultureInfo.InvariantCulture) : 0.0;
+                        string fk = fd.ContainsKey("fitting_kind") ? Convert.ToString(fd["fitting_kind"]) : "";
+                        double fa = fd.ContainsKey("branch_angle_deg") ? Convert.ToDouble(fd["branch_angle_deg"], CultureInfo.InvariantCulture) : 0.0;
+                        if (Math.Abs(fx - 65.0) < 0.3 && fk.StartsWith("elbow")) sawAutoElbow = true;
+                        if (Math.Abs(fx - 62.5) < 0.3 && fk.StartsWith("tee") && fa < -45.0) sawDownTee = true;
+                    }
+                }
+                AssertTrue(sawAutoElbow && sawDownTee, "Test 25 missing auto Tray-to-Tray L-elbow or non-inverted downward Tee: autoElbow=" + sawAutoElbow + " downTee=" + sawDownTee);
+
+                // Verify dedicated Single-Route BOQ & full component selection (route_boq_and_select)
+                Dictionary<string, object> r25CircBoq = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "electrical_shop_drawing",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "route_boq_and_select" },
+                        { "route_id", Convert.ToString(r25ShopAuto["route_id"]) }
+                    }
+                });
+                AssertTrue(GetBoolVal(r25CircBoq, "ok") &&
+                    GetIntVal(r25CircBoq, "selected_routes_count") >= 1 &&
+                    GetIntVal(r25CircBoq, "selected_entities_count") >= 2 &&
+                    GetIntVal(r25CircBoq, "boq_rows_count") >= 1 &&
+                    Convert.ToString(r25CircBoq["table_layer"]) == "_AI_SHOP_ROUTE_BOQ",
+                    "Test 25 route_boq_and_select failed: " + jss.Serialize(r25CircBoq));
+
+                ed.WriteMessage("\nTEST25=OK|DYN_ROOM_BLOCK|WALL_THICK|NW_L_SHAPE|MULTI_U|CURVE|WIN2_THICK|ADD_PT_DRAG_SYNC|RENAME_LTG_MEP|SWITCHES_ONLY|SW_BOXES|SHOP_AUTO|SINGLE_LINE_CLR_CROSS|AC_BOX|IEC_WALL_SW|OFFSET_FILLET|SMALL_CUT_MERGE|FILLET_RENUM|TRAY_BLOCK_JUNCT|ROUTE_BOQ_SELECT\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

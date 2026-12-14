@@ -2831,6 +2831,7 @@ namespace AIEngineer.AutoCAD
                 "   - **Pattern F — Engineer adds missing branches/lights, removes deselected lights, OR selects feeder/callout text alone:** When they say 'ضيف على اللينية كمان بقيتها / أضف ده', pass `merge_with_saved: true, circuit_name: \"<active circuit if known>\", select_blocks: true, select_paths: true, zoom_mode: \"selected\"`. When they selected ONLY the final kept lights/wires and say 'امسح اللي ألغيت تحديده / اعتمد المحدد فقط', pass `lock_selection_as_circuit: true, circuit_name: \"<active circuit if known>\", select_blocks: true, select_paths: true` so the exact locked blocks & original path persist in memory WITHOUT re-expanding! When they select feeder/callout text or MLeader (`4X10mm2+6MM2... DB-LCP6(14,16,18) V.D 0.54%`) and ask to apply/name it, call `find_blocks_along_path()` (or `guided_circuit_inventory(action: 'rename')` during guided mode) directly to extract ways, conductors, conduit, depth note, and VD% onto the circuit!\n" +
                 "   - **Pattern G — Table Overlap Check:** Whenever tables appear overlapped or engineer asks to separate them, ensure `replace_existing: true` on `draw_block_legend` / `trace_all_circuits` (do NOT draw duplicate unreplaced legends over schedules).\n" +
                 "   - **Pattern H — Circuit Electrical Load & Max Voltage Drop (`include_electrical_calc`):** Whenever the engineer asks to add **Total Circuit Load (القدرة الكاملة للينية)** and **Max Voltage Drop (أقصى هبوط جهد VD%)** onto a circuit's table, pass `include_electrical_calc: true` + actual `fixture_watt` (or `fixture_va`) directly to `find_blocks_along_path`! If you call `calculate_lv_electrical` separately for a lighting circuit, ALWAYS pass `load_type: \"lighting\"`, `phases: 1`, `fixture_count`, and `fixture_watt` (or ask the engineer first if fixture wattage is unknown — NEVER fabricate arbitrary currents like `7A` or `1.54kVA`!).\n" +
+                "   - **Pattern I — Shop Drawing Single-Circuit BOQ & Selection (`electrical_shop_drawing(action: 'route_boq_and_select')`):** Whenever the engineer selects a Shop Drawing conduit/tray/box/lamp and asks for a dedicated BOQ ONLY for that circuit + selecting all its components ('حصر خاص باللينية من بوكسات ولمبات ومواسير في جدول خاص + سليكت على مكوناتها'), ALWAYS call `electrical_shop_drawing(action: 'route_boq_and_select')` directly (pass `route_id`/`circuit_name` if named, otherwise leave empty to read AutoCAD implied selection!). It draws a dedicated circuit BOQ on `_AI_SHOP_ROUTE_BOQ` and selects every connected component on screen. NEVER call `lighting_design_engine` or `design_electrical_floorplan` when asked to count/select an existing circuit!\n" +
                 "6l. CONVERTING DRAWN ARROWS / CALLOUT POLYLINES TO NATIVE `Leader` (`convert_arrows_to_leaders`): Whenever the engineer asks to convert existing drawn arrows/callouts (including horizontal shelf + angled pointer + Solid/Hatch/triangle/chevron arrowhead + optional text) in the drawing to native AutoCAD `Leader` ('حول كل الاسهم المرسومة الي leader', 'انا مختار عينة حول كل اللي مثلها الي leader', 'حول السهم المرسوم مع تعديل الاحداثيات الي راس السهم'):\n" +
                 "   - **NEVER call `select_entities(..., highlight_box: true)`**, **NEVER stop to ask unnecessary questions**, and **NEVER manually loop `draw_entities` + `delete_entities`**!\n" +
                 "   - When the engineer selected a **sample arrow** and asks to convert ALL similar arrows across the drawing (`'مختار عينة'`, `'حول كل الذي مثلها'`, `'الباقي مثله'`), ALWAYS pass `match_similar: true` (do NOT pass `selected_only: true` alone unless they literally want ONLY the single selected arrow converted)! It reads the selected sample's layer/color/parts (`horizontal line + pointer line + arrowhead`), matches EVERY identical arrow assembly across ModelSpace, merges them cleanly into native `Leader`s with `Vertex 0` snapped onto the exact sharp apex of each arrowhead pointing to the block, updates X/Y coordinates inside paired texts (`update_coordinates: true`) to match `Vertex 0`, attaches `AIENG_COORD_LDR` XData, erases the old lines/arrowheads in one Undo step, and cleans `_AI_HIGHLIGHT` boxes!\n" +
@@ -2929,14 +2930,17 @@ namespace AIEngineer.AutoCAD
                 "zoom_view", "undo_last_action", "get_plugin_diagnostics");
 
             bool matchedDomain = false;
+            bool isShopCircuitBoqQuery = ContainsAnyKeyword(low, "حصر", "كميات", "جدول", "احصر", "سليكت", "تحديد", "boq", "select") &&
+                                         ContainsAnyKeyword(low, "لينية", "لينيا", "لينيات", "لينيه", "بوكس", "بوكسات", "علب", "علبة", "ماسورة", "مواسير", "تراي", "كيبل تري", "لادر", "ترنكنج", "شوب");
 
             if (ContainsAnyKeyword(low,
                 "شوب دروينج", "شوب", "ماسورة", "مواسير", "فليكسبل", "فليكسابل", "جلبة", "جلب", "كوع", "اكواع", "أكواع",
-                "علبة ترييح", "ترييح", "علبة كهرباء", "علب كهرباء", "شداد", "شدادات", "تراي", "كيبل تري", "بواط", "امتلاء",
+                "بوكس", "بوكسات", "علبة", "علب", "علبة ترييح", "ترييح", "علبة كهرباء", "علب كهرباء", "شداد", "شدادات",
+                "تراي", "كيبل تري", "لادر", "ترنكنج", "حصر اللينية", "بواط", "امتلاء",
                 "تقاطع", "تقاطعات", "يقطع", "كوبري", "قوس عبور", "متوازي", "متوازية", "حزمة مواسير", "تفريع", "تفريعة",
                 "مسلوب", "كروس", "تيش", "تيشات", "فيشر", "يونسترات", "سبورت", "نازل", "صاعد",
-                "shop drawing", "conduit", "emt", "upvc", "pvc", "flexible", "cable tray", "tray", "pull box", "coupling", "elbow", "clamp", "conduit fill",
-                "crossing", "jumper", "parallel bank", "branch", "tee", "reducer", "vertical drop", "threaded rod", "unistrut", "fischer", "trapeze", "hanger"))
+                "shop drawing", "conduit", "emt", "upvc", "pvc", "flexible", "cable tray", "tray", "ladder", "trunking", "pull box", "coupling", "elbow", "clamp", "conduit fill",
+                "crossing", "jumper", "parallel bank", "branch", "tee", "reducer", "vertical drop", "threaded rod", "unistrut", "fischer", "trapeze", "hanger") || isShopCircuitBoqQuery)
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
@@ -3017,7 +3021,7 @@ namespace AIEngineer.AutoCAD
                     "calculate_lv_electrical", "export_to_excel", "approve_or_rollback_preview");
             }
 
-            if (ContainsAnyKeyword(low,
+            if (!isShopCircuitBoqQuery && ContainsAnyKeyword(low,
                 "اضاءة", "إضاءة", "انارة", "إنارة", "كشاف", "كشافات", "لمبة", "لمبات", "لوكس", "تجانس", "ايزولوكس",
                 "lux", "uniformity", "isolux", "dialux", "ديالكس", "ديالوكس", "دايلوكس", "stf", "ies", "ldt", "pdf", "csv", "xml", "موازنة", "luminaire", "lighting", "photometr"))
             {
@@ -4603,10 +4607,10 @@ namespace AIEngineer.AutoCAD
                 })));
 
             tools.Add(Tool("electrical_shop_drawing",
-                "Interactive Electrical Shop-Drawing Routing & Cumulative BOQ Engine: discovers panels/circuits, exposes conduit/tray/cable/wire catalogs, routes tangent-curved elbow polylines with 3m stick cutting, couplings, adapters & clamps, supports 2-pass workflow (conductor_mode='empty' first -> assign_wires_to_route later with NEC/IEC conduit fill % check), adds flexible whips (add_flexible_whip), places live devices/sockets/switches/luminaires (place_device), deletes routes updating BOQ (delete_route), dynamically resyncs moved/erased entities, and updates live BOQ tables + Excel.",
+                "Interactive Electrical Shop-Drawing Routing & Cumulative BOQ Engine: discovers panels/circuits, exposes conduit/tray/cable/wire catalogs, routes tangent-curved elbow polylines (and single selectable CAD BlockReference cable trays with clean rails/rungs/lips) with 3m stick cutting, couplings, adapters & clamps, supports 2-pass workflow (conductor_mode='empty' first -> assign_wires_to_route later with NEC/IEC conduit fill % check), adds flexible whips (add_flexible_whip), places live devices/sockets/switches/luminaires (place_device), deletes routes updating BOQ (delete_route), dynamically resyncs moved/rotated/resized/erased entities, creates dedicated per-circuit BOQ table on _AI_SHOP_ROUTE_BOQ + selects ALL connected components/boxes/luminaires on screen (route_boq_and_select), and updates live BOQ tables + Excel.",
                 ObjSchema(new Dictionary<string, object>
                 {
-                    { "action", Prop("string", "Action: 'list_catalog', 'discover_panels', 'route_path', 'resolve_crossings', 'route_parallel_bank', 'branch_from_bank', 'add_tray_branch', 'add_tray_vertical_drop', 'assign_wires_to_route', 'add_flexible_whip', 'offset_fillet_lamps', 'convert_cad_lines', 'fillet_join', 'renumber_from_panel', 'update_route_style', 'place_device', 'place_box', 'delete_route', 'check_conduit_fill', 'sync_dynamic', 'update_boq', 'export_excel', or 'status'.") },
+                    { "action", Prop("string", "Action: 'list_catalog', 'discover_panels', 'route_path', 'route_boq_and_select', 'resolve_crossings', 'route_parallel_bank', 'branch_from_bank', 'add_tray_branch', 'add_tray_vertical_drop', 'assign_wires_to_route', 'add_flexible_whip', 'offset_fillet_lamps', 'convert_cad_lines', 'fillet_join', 'renumber_from_panel', 'update_route_style', 'place_device', 'place_box', 'delete_route', 'check_conduit_fill', 'sync_dynamic', 'update_boq', 'export_excel', or 'status'.") },
                     { "route_id", Prop("string", "Existing Shop route ID for assign_wires_to_route, add_flexible_whip, or delete_route.") },
                     { "panel_name", Prop("string", "Distribution panel name (e.g. 'DB-L1').") },
                     { "circuit_name", Prop("string", "Circuit/line identifier (e.g. 'R1', 'L3').") },
