@@ -591,6 +591,7 @@ namespace AIEngineer.AutoCAD
 
         private static readonly object s_snapCacheLock = new object();
         private static readonly Dictionary<IntPtr, long> s_dbVersionByDb = new Dictionary<IntPtr, long>();
+        private static readonly Dictionary<IntPtr, long> s_nonAiDbVersionByDb = new Dictionary<IntPtr, long>();
         private static readonly HashSet<IntPtr> s_dbVersionHooked = new HashSet<IntPtr>();
         private static readonly Dictionary<IntPtr, DocumentRoomAndTextSnapshot> s_roomTextSnapByDb =
             new Dictionary<IntPtr, DocumentRoomAndTextSnapshot>();
@@ -604,6 +605,7 @@ namespace AIEngineer.AutoCAD
                 if (s_dbVersionHooked.Contains(key)) return;
                 s_dbVersionHooked.Add(key);
                 if (!s_dbVersionByDb.ContainsKey(key)) s_dbVersionByDb[key] = 1L;
+                if (!s_nonAiDbVersionByDb.ContainsKey(key)) s_nonAiDbVersionByDb[key] = 1L;
             }
             try
             {
@@ -621,11 +623,31 @@ namespace AIEngineer.AutoCAD
         {
             if (obj == null || obj.Database == null || obj.Database.UnmanagedObject == IntPtr.Zero) return;
             IntPtr key = obj.Database.UnmanagedObject;
+            Entity ent = obj as Entity;
+            bool isNonAi = ent == null || !IsAiAnnotationLayer(ent.Layer ?? "");
             lock (s_snapCacheLock)
             {
                 long cur = 0;
                 s_dbVersionByDb.TryGetValue(key, out cur);
                 s_dbVersionByDb[key] = cur + 1L;
+                if (isNonAi)
+                {
+                    long curNonAi = 0;
+                    s_nonAiDbVersionByDb.TryGetValue(key, out curNonAi);
+                    s_nonAiDbVersionByDb[key] = curNonAi + 1L;
+                }
+            }
+        }
+
+        internal static long GetShopNonAiDbVersion(Database db)
+        {
+            if (db == null || db.UnmanagedObject == IntPtr.Zero) return 0L;
+            EnsureDbVersionTrackerHooked(db);
+            lock (s_snapCacheLock)
+            {
+                long v = 1L;
+                s_nonAiDbVersionByDb.TryGetValue(db.UnmanagedObject, out v);
+                return v;
             }
         }
 
@@ -662,6 +684,7 @@ namespace AIEngineer.AutoCAD
                 {
                     s_dbVersionHooked.Remove(dbPtr);
                     s_dbVersionByDb.Remove(dbPtr);
+                    s_nonAiDbVersionByDb.Remove(dbPtr);
                     s_roomTextSnapByDb.Remove(dbPtr);
                 }
             }

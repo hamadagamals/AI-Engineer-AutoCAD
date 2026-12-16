@@ -28,7 +28,51 @@ namespace AIEngineer.AutoCAD
         private static readonly object s_reactorLock = new object();
         private static readonly HashSet<IntPtr> s_hookedDbs = new HashSet<IntPtr>();
         private static readonly HashSet<IntPtr> s_dirtyBoxDbs = new HashSet<IntPtr>();
+        private static readonly HashSet<IntPtr> s_pendingBoqRebuildDbs = new HashSet<IntPtr>();
+        private sealed class CachedSnapCacheEntry
+        {
+            public long NonAiVersion;
+            public List<ShopSnapCandidate> Items;
+        }
+        private static readonly Dictionary<IntPtr, CachedSnapCacheEntry> s_snapCacheByDb =
+            new Dictionary<IntPtr, CachedSnapCacheEntry>();
         private static bool s_syncInProgress = false;
+
+        internal static void MarkShopBoqPending(Database db)
+        {
+            if (db == null || db.UnmanagedObject == IntPtr.Zero) return;
+            lock (s_reactorLock) { s_pendingBoqRebuildDbs.Add(db.UnmanagedObject); }
+            RefreshBarSafe();
+        }
+
+        internal static void ClearShopBoqPending(Database db)
+        {
+            if (db == null || db.UnmanagedObject == IntPtr.Zero) return;
+            lock (s_reactorLock) { s_pendingBoqRebuildDbs.Remove(db.UnmanagedObject); }
+            RefreshBarSafe();
+        }
+
+        internal static bool IsShopBoqPending(Database db)
+        {
+            if (db == null || db.UnmanagedObject == IntPtr.Zero) return false;
+            lock (s_reactorLock) { return s_pendingBoqRebuildDbs.Contains(db.UnmanagedObject); }
+        }
+
+        private static void RefreshBarSafe()
+        {
+            ShopQuickBarForm bar = s_shopQuickBar;
+            if (bar != null && !bar.IsDisposed)
+            {
+                try
+                {
+                    if (bar.InvokeRequired)
+                        bar.BeginInvoke((Action)delegate { if (!bar.IsDisposed) bar.RefreshLabels(); });
+                    else
+                        bar.RefreshLabels();
+                }
+                catch { }
+            }
+        }
         private static bool s_isInteractiveShopActive = false;
         private static bool s_contextMenuRegistered = false;
         private static object s_shopContextMenuExt = null;
@@ -39,6 +83,35 @@ namespace AIEngineer.AutoCAD
         private static IntPtr s_pendingTrayGripDb = IntPtr.Zero;
         private static ShopQuickBarForm s_shopQuickBar = null;
         private static CadToolExecutor.ShopRouteConfig s_sharedShopCfg = CadToolExecutor.ShopRouteConfig.CreateDefault();
+
+        internal static void ApplySharedConfigMutation(Action<CadToolExecutor.ShopRouteConfig> mutator)
+        {
+            if (mutator == null) return;
+            lock (s_reactorLock)
+            {
+                mutator(s_sharedShopCfg);
+            }
+            ShopQuickBarForm bar = s_shopQuickBar;
+            if (bar != null && !bar.IsDisposed)
+            {
+                try
+                {
+                    if (bar.InvokeRequired)
+                        bar.BeginInvoke((Action)delegate { if (!bar.IsDisposed) bar.RefreshLabels(); });
+                    else
+                        bar.RefreshLabels();
+                }
+                catch { }
+            }
+        }
+
+        internal static CadToolExecutor.ShopRouteConfig GetSharedShopConfigSnapshot()
+        {
+            lock (s_reactorLock)
+            {
+                return s_sharedShopCfg.Clone();
+            }
+        }
 
         internal static void EnsureDynamicBoxReactor(Document doc)
         {
@@ -135,6 +208,8 @@ namespace AIEngineer.AutoCAD
                 {
                     s_hookedDbs.Remove(key);
                     s_dirtyBoxDbs.Remove(key);
+                    s_pendingBoqRebuildDbs.Remove(key);
+                    s_snapCacheByDb.Remove(key);
                 }
             }
         }
@@ -206,6 +281,26 @@ namespace AIEngineer.AutoCAD
             if (doc == null || doc.Database == null) return;
             IntPtr key = doc.Database.UnmanagedObject;
 
+            string cmd = (e != null && e.GlobalCommandName != null)
+                ? e.GlobalCommandName.Trim().ToUpperInvariant()
+                : "";
+
+            // Fast exit for non-mutating view/save/inspection commands & self-managed shop commands (eliminates lag on large drawings)
+            if (cmd == "QSAVE" || cmd == "SAVE" || cmd == "SAVEAS" || cmd == "SAVEALL" ||
+                cmd == "QUIT" || cmd == "CLOSE" || cmd == "EXIT" ||
+                cmd == "ZOOM" || cmd == "PAN" || cmd == "REGEN" || cmd == "REGENALL" || cmd == "REDRAW" ||
+                cmd == "PROPERTIES" || cmd == "PROPERTIESCLOSE" || cmd == "QUICKPROPERTIES" ||
+                cmd == "DIST" || cmd == "LIST" || cmd == "ID" || cmd == "SELECTIONCYCLING" ||
+                cmd == "AIENGSHOP" || cmd == "AIENGSHOPSPLIT" || cmd == "AIENGSHOPEDIT" ||
+                cmd == "AIENGSHOPBOQ" || cmd == "AIENGSHOPSTYLE" || cmd == "AIENGSHOPFILLET")
+                return;
+
+            if (cmd == "UNDO" || cmd == "U" || cmd == "MREDO" || cmd == "REDO")
+            {
+                CadToolExecutor.InvalidateShopStateCache(doc.Database);
+                lock (s_reactorLock) { s_snapCacheByDb.Remove(key); }
+            }
+
             string pendingRid = "";
             List<Point2d> pendingVerts = null;
             double? pendingWidth = null;
@@ -236,6 +331,7 @@ namespace AIEngineer.AutoCAD
                 return;
             }
 
+            bool isBreakCmd = (cmd == "BREAK" || cmd == "BREAKATPOINT");
             bool shouldSync = false;
             lock (s_reactorLock)
             {
@@ -245,6 +341,34 @@ namespace AIEngineer.AutoCAD
                     shouldSync = true;
                 }
             }
+
+            if (isBreakCmd)
+            {
+                try
+                {
+                    s_syncInProgress = true;
+                    using (doc.LockDocument())
+                    {
+                        List<ObjectId> c = new List<ObjectId>();
+                        List<ObjectId> er = new List<ObjectId>();
+                        int splitRecovered = CadToolExecutor.TryRecoverNativeBreakRoutes(doc, c, er);
+                        if (splitRecovered > 0)
+                        {
+                            doc.Editor.WriteMessage("\n[AI-Engineer] تم فصل المسار المقطوع إلى جزئين مستقلين وتحديث الحصر (" + splitRecovered + " مسار).\n");
+                            return;
+                        }
+                    }
+                }
+                catch (System.Exception ex)
+                {
+                    CadDiagnosticLog.Warn("ShopDrawing.NativeBreakRecovery", ex);
+                }
+                finally
+                {
+                    s_syncInProgress = false;
+                }
+            }
+
             if (!shouldSync) return;
 
             try
@@ -254,10 +378,13 @@ namespace AIEngineer.AutoCAD
                 {
                     List<ObjectId> c = new List<ObjectId>();
                     List<ObjectId> er = new List<ObjectId>();
-                    int updated = CadToolExecutor.SynchronizeDynamicShopNetwork(doc, c, er);
+                    bool autoBoq = s_sharedShopCfg.AutoUpdateBoqOnDraw;
+                    int updated = CadToolExecutor.SynchronizeDynamicShopNetwork(doc, c, er, autoBoq);
                     if (updated > 0)
                     {
-                        doc.Editor.WriteMessage("\n[AI-Engineer] تم تحديث المسارات والجلب والحصر ديناميكياً بعد تحريك العلب (" + updated + " مسار).\n");
+                        if (!autoBoq) MarkShopBoqPending(doc.Database);
+                        doc.Editor.WriteMessage("\n[AI-Engineer] تم تحديث المسارات والجلب ديناميكياً (" + updated + " مسار)" +
+                            (autoBoq ? " وتحديث جدول الحصر BOQ.\n" : " — [الحصر خفيف/معلق: اضغط جدول BOQ عند الانتهاء].\n"));
                     }
                 }
             }
@@ -281,6 +408,144 @@ namespace AIEngineer.AutoCAD
         public void ApplyStyleToSelectedCommand()
         {
             RunApplyStyleToSelectedSession();
+        }
+
+        [CommandMethod("AIENGSHOPSPLIT", CommandFlags.Session)]
+        public void SplitRouteAtPointCommand()
+        {
+            RunSplitRouteAtPointSession();
+        }
+
+        private void RunSplitRouteAtPointSession()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            EnsureDynamicBoxReactor(doc);
+            EnsureShopContextMenu();
+            Editor ed = doc.Editor;
+            PromptEntityOptions peo = new PromptEntityOptions("\n[شوب دروينج] اختر الماسورة أو التراي عند النقطة المطلوب قطعها وفصلها إلى مسارين مستقلين: ");
+            PromptEntityResult per = ed.GetEntity(peo);
+            if (per.Status != PromptStatus.OK) return;
+
+            using (doc.LockDocument())
+            {
+                s_syncInProgress = true;
+                try
+                {
+                    CadToolExecutor.ShopRouteRecord partA;
+                    CadToolExecutor.ShopRouteRecord partB;
+                    string msg;
+                    bool autoBoq = s_sharedShopCfg.AutoUpdateBoqOnDraw;
+                    bool splitOk = CadToolExecutor.TrySplitShopRouteAtPoint(
+                        doc,
+                        "",
+                        new Point2d(per.PickedPoint.X, per.PickedPoint.Y),
+                        autoBoq,
+                        out partA,
+                        out partB,
+                        out msg);
+                    if (splitOk && !autoBoq) MarkShopBoqPending(doc.Database);
+                    ed.WriteMessage("\n[AI-Engineer Shop] " + msg + "\n");
+                }
+                finally { s_syncInProgress = false; }
+            }
+        }
+
+        [CommandMethod("AIENGSHOPCURVE", CommandFlags.Session)]
+        public void TraceExistingCurveCommand()
+        {
+            RunTraceExistingCurveSession();
+        }
+
+        private void RunTraceExistingCurveSession()
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null) return;
+            EnsureDynamicBoxReactor(doc);
+            EnsureShopContextMenu();
+            Editor ed = doc.Editor;
+
+            PromptEntityOptions peo = new PromptEntityOptions("\n[شوب دروينج] اختر الخط أو القوس أو المنحنى (Arc/Polyline/Spline) المطلوب تتبع مساره: ");
+            peo.SetRejectMessage("\nاختر خطاً أو قوساً أو بولي لاين أو سبلاين.");
+            peo.AddAllowedClass(typeof(Autodesk.AutoCAD.DatabaseServices.Curve), false);
+            PromptEntityResult per = ed.GetEntity(peo);
+            if (per.Status != PromptStatus.OK) return;
+
+            PromptPointOptions ppo = new PromptPointOptions("\n[تتبع منحنى] اضغط نقطة في جهة الإزاحة المطلوبة (أو اكتب المسافة بالمتر أو Enter للرسم على المنحنى مباشرة): ");
+            ppo.AllowNone = true;
+            PromptPointResult ppr = ed.GetPoint(ppo);
+            if (ppr.Status == PromptStatus.Cancel) return;
+
+            Point2d? sidePt = ppr.Status == PromptStatus.OK ? (Point2d?)new Point2d(ppr.Value.X, ppr.Value.Y) : null;
+
+            using (doc.LockDocument())
+            {
+                s_syncInProgress = true;
+                try
+                {
+                    CadToolExecutor.ShopRouteRecord route;
+                    string msg;
+                    bool ok = CadToolExecutor.TryCreateRouteFromCadCurve(
+                        doc,
+                        per.ObjectId,
+                        sidePt,
+                        null,
+                        s_sharedShopCfg,
+                        s_sharedShopCfg.AutoUpdateBoqOnDraw,
+                        out route,
+                        out msg);
+                    if (ok && !s_sharedShopCfg.AutoUpdateBoqOnDraw)
+                        MarkShopBoqPending(doc.Database);
+                    ed.WriteMessage("\n[AI-Engineer Shop] " + msg + "\n");
+                }
+                finally { s_syncInProgress = false; }
+            }
+        }
+
+        private static int RunApplyConfigUpdateToDrawing(Database db, CadToolExecutor.ShopRouteConfig cfg, bool applyAll)
+        {
+            Document doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null || cfg == null) return 0;
+            Dictionary<string, object> args = new Dictionary<string, object>
+            {
+                { "action", "update_route" },
+                { "apply_to_all", applyAll },
+                { "use_selection", !applyAll },
+                { "standard_stick_m", cfg.StandardStickLengthM },
+                { "installation_type", cfg.InstallationType ?? "surface" },
+                { "trench_depth_m", cfg.TrenchDepthM },
+                { "trench_width_m", cfg.TrenchWidthM },
+                { "sand_bottom_m", cfg.SandBottomThicknessM },
+                { "sand_top_m", cfg.SandTopThicknessM },
+                { "include_warning_tape", cfg.IncludeWarningTape },
+                { "conductor_mode", cfg.ConductorMode ?? "wires" },
+                { "cable_type", cfg.CableType ?? "Cu/XLPE/PVC" },
+                { "cable_cores", cfg.CableCores ?? "4C" },
+                { "cable_phase_spec", cfg.CablePhaseSpec ?? "3L+N" },
+                { "cable_size_mm2", cfg.CableSizeMm2 },
+                { "cable_earth_size_mm2", cfg.CableEarthSizeMm2 },
+                { "runs_count", Math.Max(1, cfg.CableRunsCount) }
+            };
+            if (!string.Equals(cfg.ConductorMode, "cable", StringComparison.OrdinalIgnoreCase) && cfg.Wires != null && cfg.Wires.Count > 0)
+            {
+                args["wire_size_mm2"] = cfg.Wires[0].SizeMm2;
+            }
+            using (doc.LockDocument())
+            {
+                s_syncInProgress = true;
+                try
+                {
+                    Dictionary<string, object> res = CadToolExecutor.ExecuteElectricalShopDrawing(doc, args);
+                    bool ok = res.ContainsKey("ok") && Convert.ToBoolean(res["ok"], CultureInfo.InvariantCulture);
+                    int cnt = res.ContainsKey("updated_routes_count") ? Convert.ToInt32(res["updated_routes_count"], CultureInfo.InvariantCulture) : 0;
+                    string msg = ok
+                        ? string.Format(CultureInfo.InvariantCulture, "\n[AI-Engineer Shop] تم تحديث {0} مسار وتحديث الحصر BOQ وجدول الرمال/الأكواع.\n", cnt)
+                        : ("\n[AI-Engineer Shop] " + (res.ContainsKey("error") ? Convert.ToString(res["error"]) : "لم يتم العثور على مسارات محددة.") + "\n");
+                    doc.Editor.WriteMessage(msg);
+                    return cnt;
+                }
+                finally { s_syncInProgress = false; }
+            }
         }
 
         [CommandMethod("AIENGSHOPCLOSE", CommandFlags.Session)]
@@ -467,6 +732,7 @@ namespace AIEngineer.AutoCAD
                 List<ObjectId> c = new List<ObjectId>();
                 List<ObjectId> er = new List<ObjectId>();
                 Dictionary<string, object> res = CadToolExecutor.UpsertShopBoqTable(doc, c, er, exportXlsx);
+                ClearShopBoqPending(doc.Database);
                 string xlsx = res.ContainsKey("excel_path") && res["excel_path"] != null ? res["excel_path"].ToString() : "";
                 ed.WriteMessage("\n[AI-Engineer] تم تحديث جدول الحصر التراكمي في أوتوكاد" +
                     (string.IsNullOrEmpty(xlsx) ? ".\n" : (" وتصدير ملف إكسيل:\n" + xlsx + "\n")));
@@ -833,6 +1099,10 @@ namespace AIEngineer.AutoCAD
                 miRoute.Click += delegate { SendShopCmd("_AIENGSHOP "); };
                 AcadMenuItem miEdit = new AcadMenuItem("+ إضافة نقطة / تعديل أو تفريع مسار");
                 miEdit.Click += delegate { SendShopCmd("_AIENGSHOPEDIT "); };
+                AcadMenuItem miSplit = new AcadMenuItem("✂ قطع/فصل مسار إلى جزئين");
+                miSplit.Click += delegate { SendShopCmd("_AIENGSHOPSPLIT "); };
+                AcadMenuItem miCurve = new AcadMenuItem("➰ تتبع منحنى / أوفست كيرف");
+                miCurve.Click += delegate { SendShopCmd("_AIENGSHOPCURVE "); };
                 AcadMenuItem miOffsetFillet = new AcadMenuItem("🔀 أوفست + فيليت تلقائي للكشافات");
                 miOffsetFillet.Click += delegate { SendShopCmd("_AIENGSHOPOFFSET "); };
                 AcadMenuItem miConvertCad = new AcadMenuItem("✨ تحويل خطوط/أوفست لشوب دروينج");
@@ -861,6 +1131,8 @@ namespace AIEngineer.AutoCAD
                 rootExt.MenuItems.Add(miBar);
                 rootExt.MenuItems.Add(miRoute);
                 rootExt.MenuItems.Add(miEdit);
+                rootExt.MenuItems.Add(miSplit);
+                rootExt.MenuItems.Add(miCurve);
                 rootExt.MenuItems.Add(miFilletJoin);
                 rootExt.MenuItems.Add(miRenum);
                 rootExt.MenuItems.Add(miOffsetFillet);
@@ -1022,23 +1294,39 @@ namespace AIEngineer.AutoCAD
             public double RadiusU = 0.13;
         }
 
-        // Single-transaction fast snap index (0 nested DB reads!) + box perimeter ports (no forced center lock!)
+        // Single-transaction fast snap index (0 nested DB reads!) + cached per non-AI DB version + RXClass pre-filter
         private static List<ShopSnapCandidate> BuildShopSnapCache(Database db, double unitsPerM)
         {
             List<ShopSnapCandidate> items = new List<ShopSnapCandidate>();
             if (db == null) return items;
+            long nonAiVer = CadToolExecutor.GetShopNonAiDbVersion(db);
+            lock (s_reactorLock)
+            {
+                CachedSnapCacheEntry cached;
+                if (s_snapCacheByDb.TryGetValue(db.UnmanagedObject, out cached) && cached != null && cached.NonAiVersion == nonAiVer && cached.Items != null)
+                    return new List<ShopSnapCandidate>(cached.Items);
+            }
             double upm = Math.Max(1e-6, unitsPerM);
             double tightR = 0.13 * upm;
             List<Point2d[]> wallSegs = new List<Point2d[]>();
             List<Point2d> rawSwitches = new List<Point2d>();
             try
             {
+                Autodesk.AutoCAD.Runtime.RXClass blockRx = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
+                Autodesk.AutoCAD.Runtime.RXClass lineRx = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Line));
+                Autodesk.AutoCAD.Runtime.RXClass polyRx = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(AcadPolyline));
+                Autodesk.AutoCAD.Runtime.RXClass circRx = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Circle));
                 using (Transaction tr = db.TransactionManager.StartTransaction())
                 {
                     BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
                     BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    int scanned = 0;
                     foreach (ObjectId oid in ms)
                     {
+                        if (++scanned > 120000 || oid.IsNull || oid.IsErased) continue;
+                        Autodesk.AutoCAD.Runtime.RXClass oc = oid.ObjectClass;
+                        if (oc == null || (!oc.IsDerivedFrom(blockRx) && !oc.IsDerivedFrom(lineRx) && !oc.IsDerivedFrom(polyRx) && !oc.IsDerivedFrom(circRx)))
+                            continue;
                         Entity ent = tr.GetObject(oid, OpenMode.ForRead, false) as Entity;
                         if (ent == null || ent.IsErased) continue;
                         string lyr = (ent.Layer ?? "").ToUpperInvariant();
@@ -1180,6 +1468,13 @@ namespace AIEngineer.AutoCAD
                 }
             }
             catch (System.Exception ex) { CadDiagnosticLog.Warn("ShopDrawingUI.SnapCache", ex); }
+            if (db != null && db.UnmanagedObject != IntPtr.Zero)
+            {
+                lock (s_reactorLock)
+                {
+                    s_snapCacheByDb[db.UnmanagedObject] = new CachedSnapCacheEntry { NonAiVersion = nonAiVer, Items = new List<ShopSnapCandidate>(items) };
+                }
+            }
             return items;
         }
 
@@ -1291,11 +1586,14 @@ namespace AIEngineer.AutoCAD
             s_isInteractiveShopActive = true;
             try
             {
-                ed.WriteMessage("\n[AI-Engineer Shop] اختر الإعدادات من الشريط العلوي ثم اضغط النقاط بالماوس (سنتر اللمبة والمفتاح بالحائط يتلقط تلقائياً | F أو Enter للإنهاء).\n");
+                ed.WriteMessage("\n[AI-Engineer Shop] اختر الإعدادات من الشريط العلوي ثم اضغط النقاط بالماوس (اضغط V لرسم كيرف 3 نقاط | O لتغيير الزاوية: حر/45°/30°/90° | F أو Enter للإنهاء).\n");
 
                 List<Point2d> verts = initialVerts != null ? new List<Point2d>(initialVerts) : new List<Point2d>();
+                List<double> bulges = new List<double>();
+                for (int vi = 0; vi < verts.Count; vi++) bulges.Add(0.0);
                 List<CadToolExecutor.ShopBoxNodeRecord> pendingBoxes = new List<CadToolExecutor.ShopBoxNodeRecord>();
                 string pendingBoxInsertKind = null;
+                Point2d? arcMidPt = null;
                 bool sessionDone = false;
 
                 while (!sessionDone)
@@ -1306,12 +1604,19 @@ namespace AIEngineer.AutoCAD
                             CadToolExecutor.DefaultBoxLabelAr(pendingBoxInsertKind) + " على المسار...\n");
                     }
 
-                    ShopConduitDrawJig jig = new ShopConduitDrawJig(verts, cfg, unitsPerM, pendingBoxInsertKind, snapCache);
+                    ShopConduitDrawJig jig = new ShopConduitDrawJig(verts, bulges, arcMidPt, cfg, unitsPerM, pendingBoxInsertKind, snapCache);
                     PromptResult dr = ed.Drag(jig);
 
                     if (dr.Status == PromptStatus.Cancel)
                     {
+                        if (arcMidPt.HasValue)
+                        {
+                            arcMidPt = null;
+                            ed.WriteMessage("\n[قوس/كيرف] تم إلغاء القوس والعودة للرسم المستقيم.\n");
+                            continue;
+                        }
                         verts.Clear();
+                        bulges.Clear();
                         pendingBoxes.Clear();
                         pendingBoxInsertKind = null;
                         ed.WriteMessage("\n[AI-Engineer] تم إلغاء المسار الحالي.\n");
@@ -1344,8 +1649,32 @@ namespace AIEngineer.AutoCAD
                         }
                         if (kw == "wire")
                         {
-                            PromptCustomWiresDialog(cfg);
+                            PromptCustomWiresDialog(cfg, db);
                             if (bar != null && !bar.IsDisposed) bar.RefreshLabels();
+                            continue;
+                        }
+                        if (kw == "arc")
+                        {
+                            if (verts.Count == 0)
+                            {
+                                PromptPointOptions pStartOpt = new PromptPointOptions("\n[قوس/كيرف] حدد نقطة بداية القوس: ");
+                                PromptPointResult pStartRes = ed.GetPoint(pStartOpt);
+                                if (pStartRes.Status != PromptStatus.OK) continue;
+                                Point2d st2d = new Point2d(pStartRes.Value.X, pStartRes.Value.Y);
+                                Point2d snSt; string dkSt;
+                                MatchFromSnapCache(snapCache, st2d, unitsPerM, out snSt, out dkSt);
+                                verts.Add(snSt);
+                                bulges.Add(0.0);
+                            }
+                            PromptPointOptions pMidOpt = new PromptPointOptions("\n[قوس/كيرف] اضغط نقطة وسطية يمر بها الكيرف: ");
+                            pMidOpt.BasePoint = new Point3d(verts[verts.Count - 1].X, verts[verts.Count - 1].Y, 0.0);
+                            pMidOpt.UseBasePoint = true;
+                            PromptPointResult pMidRes = ed.GetPoint(pMidOpt);
+                            if (pMidRes.Status == PromptStatus.OK)
+                            {
+                                arcMidPt = new Point2d(pMidRes.Value.X, pMidRes.Value.Y);
+                                ed.WriteMessage("\n[قوس/كيرف] حرّك الماوس الآن واضغط نقطة نهاية القوس...\n");
+                            }
                             continue;
                         }
                         if (kw == "box") { pendingBoxInsertKind = "junction_box"; continue; }
@@ -1356,13 +1685,38 @@ namespace AIEngineer.AutoCAD
                         if (kw == "ac") { pendingBoxInsertKind = "ac_box"; continue; }
                         if (kw == "ortho")
                         {
-                            cfg.OrthoLock = !cfg.OrthoLock;
+                            if (!cfg.OrthoLock || cfg.SnapAngleStepDeg < 1.0)
+                            {
+                                cfg.OrthoLock = true;
+                                cfg.SnapAngleStepDeg = 90.0;
+                            }
+                            else if (Math.Abs(cfg.SnapAngleStepDeg - 90.0) < 0.5)
+                            {
+                                cfg.SnapAngleStepDeg = 45.0;
+                            }
+                            else if (Math.Abs(cfg.SnapAngleStepDeg - 45.0) < 0.5)
+                            {
+                                cfg.SnapAngleStepDeg = 30.0;
+                            }
+                            else
+                            {
+                                cfg.OrthoLock = false;
+                                cfg.SnapAngleStepDeg = 0.0;
+                            }
                             if (bar != null && !bar.IsDisposed) bar.RefreshLabels();
+                            ed.WriteMessage("\n[AI-Engineer Shop] وضع الزاوية الآن: " +
+                                (cfg.OrthoLock && cfg.SnapAngleStepDeg >= 1.0 ? (cfg.SnapAngleStepDeg.ToString("0", CultureInfo.InvariantCulture) + "°") : "حر (جميع الزوايا)") + "\n");
                             continue;
                         }
                         if (kw == "undo")
                         {
-                            if (verts.Count > 0) verts.RemoveAt(verts.Count - 1);
+                            if (arcMidPt.HasValue) { arcMidPt = null; continue; }
+                            if (verts.Count > 0)
+                            {
+                                verts.RemoveAt(verts.Count - 1);
+                                if (bulges.Count > verts.Count) bulges.RemoveAt(bulges.Count - 1);
+                                if (bulges.Count > 0) bulges[bulges.Count - 1] = 0.0;
+                            }
                             continue;
                         }
                         if (kw == "finish")
@@ -1388,7 +1742,7 @@ namespace AIEngineer.AutoCAD
                         Point2d picked;
                         string detectedKind;
                         string sTag = MatchFromSnapCache(snapCache, rawPicked, unitsPerM, out picked, out detectedKind);
-                        if (string.IsNullOrEmpty(sTag) && verts.Count > 0)
+                        if (string.IsNullOrEmpty(sTag) && verts.Count > 0 && !arcMidPt.HasValue)
                             picked = SnapPointByAngleStep(verts[verts.Count - 1], rawPicked, cfg);
 
                         // Auto-assign lamp_box / switch_box / ac_box / socket_box IMMEDIATELY without interrupting with popup menus!
@@ -1401,8 +1755,20 @@ namespace AIEngineer.AutoCAD
                             pendingBoxInsertKind = detectedKind;
                         }
 
-                        if (verts.Count == 0 || verts[verts.Count - 1].GetDistanceTo(picked) > 1e-4)
+                        if (arcMidPt.HasValue && verts.Count > 0 && verts[verts.Count - 1].GetDistanceTo(picked) > 1e-4)
+                        {
+                            double arcB = CadToolExecutor.ComputeThreePointArcBulge(verts[verts.Count - 1], arcMidPt.Value, picked);
+                            while (bulges.Count < verts.Count) bulges.Add(0.0);
+                            bulges[verts.Count - 1] = arcB;
                             verts.Add(picked);
+                            bulges.Add(0.0);
+                            arcMidPt = null;
+                        }
+                        else if (verts.Count == 0 || verts[verts.Count - 1].GetDistanceTo(picked) > 1e-4)
+                        {
+                            verts.Add(picked);
+                            while (bulges.Count < verts.Count) bulges.Add(0.0);
+                        }
 
                         if (!string.IsNullOrEmpty(pendingBoxInsertKind))
                         {
@@ -1437,7 +1803,8 @@ namespace AIEngineer.AutoCAD
 
                     using (doc.LockDocument())
                     {
-                        CadToolExecutor.ShopRouteRecord route = CadToolExecutor.CommitShopRouteFromUI(doc, cfg, verts, pendingBoxes);
+                        CadToolExecutor.ShopRouteRecord route = CadToolExecutor.CommitShopRouteFromUI(doc, cfg, verts, pendingBoxes, bulges);
+                        if (!cfg.AutoUpdateBoqOnDraw) MarkShopBoqPending(doc.Database);
 
                         ed.WriteMessage(string.Format(
                             CultureInfo.InvariantCulture,
@@ -1784,10 +2151,12 @@ namespace AIEngineer.AutoCAD
             }
         }
 
-        // Zero-lag Rubber-Band Jig with geometry caching, pure 2D snap & live target ring
+        // Zero-lag Rubber-Band Jig with geometry caching, pure 2D snap, 3-pt Arc live preview & live target ring
         private sealed class ShopConduitDrawJig : DrawJig
         {
             private readonly List<Point2d> _fixedVertices;
+            private readonly List<double> _fixedBulges;
+            private readonly Point2d? _arcMidPt;
             private readonly CadToolExecutor.ShopRouteConfig _cfg;
             private readonly double _unitsPerM;
             private readonly string _pendingBoxKind;
@@ -1804,12 +2173,16 @@ namespace AIEngineer.AutoCAD
 
             public ShopConduitDrawJig(
                 List<Point2d> fixedVertices,
+                List<double> fixedBulges,
+                Point2d? arcMidPt,
                 CadToolExecutor.ShopRouteConfig cfg,
                 double unitsPerM,
                 string pendingBoxKind,
                 List<ShopSnapCandidate> snapCache)
             {
                 _fixedVertices = fixedVertices;
+                _fixedBulges = fixedBulges ?? new List<double>();
+                _arcMidPt = arcMidPt;
                 _cfg = cfg;
                 _unitsPerM = Math.Max(1e-6, unitsPerM);
                 _pendingBoxKind = pendingBoxKind;
@@ -1821,18 +2194,22 @@ namespace AIEngineer.AutoCAD
 
             protected override SamplerStatus Sampler(JigPrompts prompts)
             {
-                string prefix = string.IsNullOrEmpty(_pendingBoxKind)
-                    ? string.Format(CultureInfo.InvariantCulture, "\n[{0}/{1} | {2}] حدد النقطة التالية",
-                        _cfg.PanelName, _cfg.CircuitName, _cfg.FormatCarrierSummary())
-                    : "\n[وضع " + CadToolExecutor.DefaultBoxLabelAr(_pendingBoxKind) + "] حدد الموضع على المسار";
+                string angTxt = (_cfg.OrthoLock && _cfg.SnapAngleStepDeg >= 1.0) ? (_cfg.SnapAngleStepDeg.ToString("0", CultureInfo.InvariantCulture) + "°") : "حر";
+                string prefix = _arcMidPt.HasValue
+                    ? "\n[قوس/كيرف] حدد نقطة نهاية القوس"
+                    : (string.IsNullOrEmpty(_pendingBoxKind)
+                        ? string.Format(CultureInfo.InvariantCulture, "\n[{0}/{1} | {2} | زاوية:{3}] حدد النقطة التالية",
+                            _cfg.PanelName, _cfg.CircuitName, _cfg.FormatCarrierSummary(), angTxt)
+                        : "\n[وضع " + CadToolExecutor.DefaultBoxLabelAr(_pendingBoxKind) + "] حدد الموضع على المسار");
 
                 JigPromptPointOptions opts = new JigPromptPointOptions(prefix +
-                    " [Menu/Panel/Conduit/Wire/Ortho/Lamp/AC/Socket/Switch/Box/Pullbox/Undo/Finish]: ");
+                    " [Arc/Menu/Panel/Conduit/Wire/Ortho/Lamp/AC/Socket/Switch/Box/Pullbox/Undo/Finish]: ");
+                opts.Keywords.Add("Arc", "V", "قوس/كيرف (V)");
                 opts.Keywords.Add("Menu", "M", "قائمة الماوس (M)");
                 opts.Keywords.Add("Panel", "P", "اللوحة واللينيا (P)");
                 opts.Keywords.Add("Conduit", "C", "ماسورة/مقاس (C)");
                 opts.Keywords.Add("Wire", "W", "سلك/كيبل (W)");
-                opts.Keywords.Add("Ortho", "O", "تعامد (O)");
+                opts.Keywords.Add("Ortho", "O", "تغيير الزاوية (O)");
                 opts.Keywords.Add("Lamp", "L", "بوكس لمبة (L)");
                 opts.Keywords.Add("AC", "A", "بوكس تكييف (A)");
                 opts.Keywords.Add("Socket", "K", "علبة فيش (K)");
@@ -1879,7 +2256,7 @@ namespace AIEngineer.AutoCAD
                         Point2d snapPt;
                         string detKind;
                         _cachedSnapTag = MatchFromSnapCache(_snapCache, cur2d, _unitsPerM, out snapPt, out detKind);
-                        if (string.IsNullOrEmpty(_cachedSnapTag) && _fixedVertices.Count > 0)
+                        if (string.IsNullOrEmpty(_cachedSnapTag) && _fixedVertices.Count > 0 && !_arcMidPt.HasValue)
                             snapPt = SnapPointByAngleStep(_fixedVertices[_fixedVertices.Count - 1], cur2d, _cfg);
                         _cachedTarget2d = snapPt;
 
@@ -1889,8 +2266,18 @@ namespace AIEngineer.AutoCAD
                         _cachedHud = _cachedSnapTag;
 
                         List<Point2d> previewVerts = new List<Point2d>(_fixedVertices);
+                        List<double> previewBulges = new List<double>(_fixedBulges);
+                        while (previewBulges.Count < previewVerts.Count) previewBulges.Add(0.0);
                         if (previewVerts.Count == 0 || previewVerts[previewVerts.Count - 1].GetDistanceTo(snapPt) > 1e-4)
+                        {
+                            if (_arcMidPt.HasValue && previewVerts.Count > 0)
+                            {
+                                double liveB = CadToolExecutor.ComputeThreePointArcBulge(previewVerts[previewVerts.Count - 1], _arcMidPt.Value, snapPt);
+                                previewBulges[previewVerts.Count - 1] = liveB;
+                            }
                             previewVerts.Add(snapPt);
+                            previewBulges.Add(0.0);
+                        }
 
                         if (previewVerts.Count >= 2)
                         {
@@ -1900,7 +2287,7 @@ namespace AIEngineer.AutoCAD
                             List<Point2d> ec;
                             List<double> ea;
                             _cachedPl = CadToolExecutor.BuildFilletedRoutePolyline(
-                                previewVerts, bendU, "0", isTray ? 5 : 30, null, _cfg.ElbowStyle,
+                                previewVerts, previewBulges, bendU, "0", isTray ? 5 : 30, null, _cfg.ElbowStyle,
                                 out e90, out e45, out eOth, out ec, out ea);
 
                             if (_cachedPl.NumberOfVertices >= 2)
@@ -2455,13 +2842,17 @@ namespace AIEngineer.AutoCAD
             private readonly Button _btnModeCable;
             private readonly Button _btnPanel;
             private readonly Button _btnCarrier;
+            private readonly Button _btnInstall;
             private readonly Button _btnConductor;
             private readonly Button _btnColor;
             private readonly Button _btnGeometry;
             private readonly Button _btnCrossing;
             private readonly Button _btnOrtho;
+            private readonly Button _btnBoqMode;
             private readonly Button _btnDrawRoute;
             private readonly Button _btnEditRoute;
+            private readonly Button _btnSplitRoute;
+            private readonly Button _btnTraceCurve;
             private readonly Button _btnTrayFitting;
             private readonly Button _btnFilletJoin;
             private readonly Button _btnRenumber;
@@ -2496,7 +2887,8 @@ namespace AIEngineer.AutoCAD
                 ForeColor = Color.White;
                 AutoSize = true;
                 AutoSizeMode = AutoSizeMode.GrowAndShrink;
-                MaximumSize = new Size(1620, 145);
+                int maxBarW = Math.Min(1220, Math.Max(920, Screen.PrimaryScreen.WorkingArea.Width - 40));
+                MaximumSize = new Size(maxBarW, 240);
                 Padding = new Padding(4);
 
                 FlowLayoutPanel outer = new FlowLayoutPanel();
@@ -2504,10 +2896,11 @@ namespace AIEngineer.AutoCAD
                 outer.FlowDirection = WinFlowDirection.TopDown;
                 outer.WrapContents = false;
 
-                // Row 1: Dropdown configuration pickers
+                // Row 1: Dropdown configuration pickers (wrapped cleanly to fit screen width)
                 FlowLayoutPanel row1 = new FlowLayoutPanel();
                 row1.AutoSize = true;
-                row1.WrapContents = false;
+                row1.WrapContents = true;
+                row1.MaximumSize = new Size(maxBarW - 20, 125);
                 row1.FlowDirection = WinFlowDirection.RightToLeft;
 
                 _btnModeConduit = MakeTabBtn("وضع مواسير", Color.FromArgb(46, 125, 92));
@@ -2515,42 +2908,51 @@ namespace AIEngineer.AutoCAD
                 _btnModeCable = MakeTabBtn("وضع كابلات", Color.FromArgb(60, 70, 90));
                 _btnPanel = MakeTabBtn("لوحة ▾", Color.FromArgb(46, 86, 138));
                 _btnCarrier = MakeTabBtn("ماسورة/مقاس ▾", Color.FromArgb(36, 114, 96));
+                _btnInstall = MakeTabBtn("🏗 معلق (3م) ▾", Color.FromArgb(110, 82, 46));
                 _btnConductor = MakeTabBtn("سلك/مقاس ▾", Color.FromArgb(142, 92, 38));
                 _btnColor = MakeTabBtn("لون: تلقائي ▾", Color.FromArgb(92, 74, 140));
                 _btnGeometry = MakeTabBtn("📐 الكوع والسمك ▾", Color.FromArgb(46, 114, 128));
                 _btnCrossing = MakeTabBtn("تقاطع: الأقل يتقطع ▾", Color.FromArgb(62, 78, 102));
                 _btnOrtho = MakeTabBtn("∠ زاوية: 90° ▾", Color.FromArgb(34, 106, 94));
+                _btnBoqMode = MakeTabBtn("⚡ الحصر: خفيف", Color.FromArgb(42, 118, 86));
 
                 _btnModeConduit.Click += delegate { _cfg.WorkMode = "conduit"; RefreshLabels(); };
                 _btnModeWires.Click += delegate { _cfg.WorkMode = "wires"; if (string.Equals(_cfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase)) _cfg.ConductorMode = "wires"; RefreshLabels(); };
                 _btnModeCable.Click += delegate { _cfg.WorkMode = "cable"; _cfg.ConductorMode = "cable"; RefreshLabels(); };
                 _btnPanel.Click += delegate { ShowPanelMenuAt(Cursor.Position, _cfg, _panels); RefreshLabels(); };
                 _btnCarrier.Click += delegate { _cfg.WorkMode = "conduit"; ShowCarrierMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
-                _btnConductor.Click += delegate { _cfg.WorkMode = _cfg.ConductorMode == "cable" ? "cable" : "wires"; PromptCustomWiresDialog(_cfg); RefreshLabels(); };
+                _btnInstall.Click += delegate { PromptInstallationAndStickDialog(_db, _cfg); RefreshLabels(); };
+                _btnConductor.Click += delegate { _cfg.WorkMode = _cfg.ConductorMode == "cable" ? "cable" : "wires"; PromptCustomWiresDialog(_cfg, _db); RefreshLabels(); };
                 _btnColor.Click += delegate { ShowColorMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
                 _btnGeometry.Click += delegate { ShowGeometryAndElbowMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
                 _btnCrossing.Click += delegate { ShowCrossingMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
                 _btnOrtho.Click += delegate { ShowAngleLockMenuAt(Cursor.Position, _cfg); RefreshLabels(); };
+                _btnBoqMode.Click += delegate { _cfg.AutoUpdateBoqOnDraw = !_cfg.AutoUpdateBoqOnDraw; RefreshLabels(); };
 
+                row1.Controls.Add(_btnBoqMode);
                 row1.Controls.Add(_btnOrtho);
                 row1.Controls.Add(_btnCrossing);
                 row1.Controls.Add(_btnGeometry);
                 row1.Controls.Add(_btnColor);
                 row1.Controls.Add(_btnConductor);
+                row1.Controls.Add(_btnInstall);
                 row1.Controls.Add(_btnCarrier);
                 row1.Controls.Add(_btnPanel);
                 row1.Controls.Add(_btnModeCable);
                 row1.Controls.Add(_btnModeWires);
                 row1.Controls.Add(_btnModeConduit);
 
-                // Row 2: 1-click CAD actions (Draw Conduit + Direct Boxes + Wires + BOQ)
+                // Row 2: 1-click CAD actions (Draw Conduit + Curves + Split + Direct Boxes + Wires + BOQ)
                 FlowLayoutPanel row2 = new FlowLayoutPanel();
                 row2.AutoSize = true;
-                row2.WrapContents = false;
+                row2.WrapContents = true;
+                row2.MaximumSize = new Size(maxBarW - 20, 125);
                 row2.FlowDirection = WinFlowDirection.RightToLeft;
 
                 _btnDrawRoute = MakeTabBtn("▶ رسم مسار (ماوس)", Color.FromArgb(38, 132, 74));
                 _btnEditRoute = MakeTabBtn("+ نقطة/تعديل", Color.FromArgb(24, 128, 132));
+                _btnSplitRoute = MakeTabBtn("✂ قطع/فصل", Color.FromArgb(166, 62, 82));
+                _btnTraceCurve = MakeTabBtn("➰ تتبع منحنى", Color.FromArgb(28, 122, 168));
                 _btnTrayFitting = MakeTabBtn("┳/┗ تراي T/L", Color.FromArgb(40, 104, 152));
                 _btnFilletJoin = MakeTabBtn("🔧 فيليت/دمج", Color.FromArgb(148, 82, 46));
                 _btnRenumber = MakeTabBtn("🔄 ترقيم اللوحة", Color.FromArgb(62, 102, 138));
@@ -2602,6 +3004,16 @@ namespace AIEngineer.AutoCAD
                     if (!s_isInteractiveShopActive)
                         SendShopCmd("_AIENGSHOPCONVERT ");
                 };
+                _btnSplitRoute.Click += delegate
+                {
+                    if (!s_isInteractiveShopActive)
+                        SendShopCmd("_AIENGSHOPSPLIT ");
+                };
+                _btnTraceCurve.Click += delegate
+                {
+                    if (!s_isInteractiveShopActive)
+                        SendShopCmd("_AIENGSHOPCURVE ");
+                };
                 _btnBoxLamp.Click += delegate { TriggerBoxFromBar("lamp_box", "_AIENGSHOPBOX_LAMP "); };
                 _btnBoxAc.Click += delegate { TriggerBoxFromBar("ac_box", "_AIENGSHOPBOX_AC "); };
                 _btnBoxSock.Click += delegate { TriggerBoxFromBar("socket_box", "_AIENGSHOPBOX_SOCK "); };
@@ -2636,6 +3048,8 @@ namespace AIEngineer.AutoCAD
                 row2.Controls.Add(_btnRenumber);
                 row2.Controls.Add(_btnFilletJoin);
                 row2.Controls.Add(_btnTrayFitting);
+                row2.Controls.Add(_btnTraceCurve);
+                row2.Controls.Add(_btnSplitRoute);
                 row2.Controls.Add(_btnEditRoute);
                 row2.Controls.Add(_btnDrawRoute);
 
@@ -2669,6 +3083,11 @@ namespace AIEngineer.AutoCAD
                 _btnModeCable.BackColor = (wm == "cable") ? Color.FromArgb(118, 74, 152) : idleClr;
                 _btnPanel.Text = _cfg.PanelName + "/" + _cfg.CircuitName + " ▾";
                 _btnCarrier.Text = _cfg.FormatCarrierSummary() + " ▾";
+                bool isBuried = string.Equals(_cfg.InstallationType, "buried", StringComparison.OrdinalIgnoreCase);
+                _btnInstall.Text = isBuried
+                    ? string.Format(CultureInfo.InvariantCulture, "🏗 مدفون {0:0}سم | عود {1:0.##}م ▾", _cfg.TrenchDepthM * 100.0, _cfg.StandardStickLengthM)
+                    : string.Format(CultureInfo.InvariantCulture, "🏗 معلق/سطحي | عود {0:0.##}م ▾", _cfg.StandardStickLengthM);
+                _btnInstall.BackColor = isBuried ? Color.FromArgb(158, 94, 34) : Color.FromArgb(72, 86, 108);
                 _btnConductor.Text = _cfg.FormatConductorSummary() + " ▾";
                 _btnColor.Text = "لون: " + FormatColorLabelAr(_cfg.CustomColorIndex) + " ▾";
                 bool isTrayCfg = _cfg.CarrierKind == "tray" || _cfg.CarrierKind == "ladder" || _cfg.CarrierKind == "trunking";
@@ -2681,6 +3100,11 @@ namespace AIEngineer.AutoCAD
                     ? "∠ زاوية: حر ▾"
                     : string.Format(CultureInfo.InvariantCulture, "∠ زاوية: {0:0}° ▾", _cfg.SnapAngleStepDeg);
                 _btnOrtho.BackColor = (_cfg.OrthoLock && _cfg.SnapAngleStepDeg >= 1.0) ? Color.FromArgb(34, 106, 94) : Color.FromArgb(68, 72, 84);
+                _btnBoqMode.Text = _cfg.AutoUpdateBoqOnDraw ? "⚡ الحصر: فوري" : "⚡ الحصر: خفيف (يدوي)";
+                _btnBoqMode.BackColor = _cfg.AutoUpdateBoqOnDraw ? Color.FromArgb(162, 92, 32) : Color.FromArgb(38, 122, 82);
+                bool boqPending = IsShopBoqPending(_db);
+                _btnBoq.Text = boqPending ? "📊 تحديث BOQ*" : "📊 جدول BOQ";
+                _btnBoq.BackColor = boqPending ? Color.FromArgb(196, 102, 24) : Color.FromArgb(36, 96, 148);
             }
 
             private static Button MakeTabBtn(string text, Color bg)
@@ -3295,7 +3719,7 @@ namespace AIEngineer.AutoCAD
             }
         }
 
-        private static void PromptCustomWiresDialog(CadToolExecutor.ShopRouteConfig cfg)
+        private static void PromptCustomWiresDialog(CadToolExecutor.ShopRouteConfig cfg, Database db = null)
         {
             using (Form f = new Form())
             {
@@ -3304,8 +3728,8 @@ namespace AIEngineer.AutoCAD
                 f.StartPosition = FormStartPosition.Manual;
                 Point loc = Cursor.Position;
                 f.Location = new Point(Math.Max(20, loc.X - 240), Math.Max(20, loc.Y - 120));
-                f.Width = 520;
-                f.Height = 385;
+                f.Width = 545;
+                f.Height = 455;
                 f.RightToLeft = RightToLeft.Yes;
                 f.MinimizeBox = false;
                 f.MaximizeBox = false;
@@ -3495,7 +3919,79 @@ namespace AIEngineer.AutoCAD
                 }
                 f.Controls.Add(presetRow);
 
-                EventHandler refreshPrev = delegate { applyToCfg(); };
+                // Custom multi-run & free-text cable spec bar (e.g. "4x6+6" or "3x4x6+6")
+                Label runsLbl = new Label { Text = "عدد الكابلات المتوازية (Runs):", Left = 355, Top = 300, Width = 165, TextAlign = ContentAlignment.MiddleLeft };
+                NumericUpDown numRuns = new NumericUpDown
+                {
+                    Minimum = 1,
+                    Maximum = 12,
+                    Value = Math.Max(1, Math.Min(12, cfg.CableRunsCount)),
+                    Left = 285,
+                    Top = 298,
+                    Width = 60
+                };
+                TextBox txtQuickSpec = new TextBox
+                {
+                    Left = 108,
+                    Top = 298,
+                    Width = 166,
+                    Text = string.Equals(cfg.ConductorMode, "cable", StringComparison.OrdinalIgnoreCase)
+                        ? ((cfg.CableRunsCount > 1 ? cfg.CableRunsCount.ToString(CultureInfo.InvariantCulture) + "x" : "") +
+                           (cfg.CableCores ?? "4C").Replace("C", "").Replace("c", "") + "x" +
+                           cfg.CableSizeMm2.ToString("0.##", CultureInfo.InvariantCulture) +
+                           (cfg.CableEarthSizeMm2 > 0.1 ? "+" + cfg.CableEarthSizeMm2.ToString("0.##", CultureInfo.InvariantCulture) : ""))
+                        : "3x4x6+6"
+                };
+                Button btnParseSpec = new Button
+                {
+                    Text = "تطبيق النص",
+                    Left = 18,
+                    Top = 297,
+                    Width = 84,
+                    Height = 25,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.FromArgb(42, 96, 148),
+                    ForeColor = Color.White,
+                    Font = new WinFont("Segoe UI", 8f, FontStyle.Bold)
+                };
+                btnParseSpec.FlatAppearance.BorderSize = 0;
+                f.Controls.AddRange(new Control[] { runsLbl, numRuns, txtQuickSpec, btnParseSpec });
+
+                btnParseSpec.Click += delegate
+                {
+                    if (CadToolExecutor.ApplyCableSpecString(cfg, txtQuickSpec.Text))
+                    {
+                        rbCable.Checked = true;
+                        numRuns.Value = Math.Max(1, Math.Min(12, cfg.CableRunsCount));
+                        cbCabType.SelectedIndex = Math.Max(0, cbCabType.Items.IndexOf(cfg.CableType ?? "Cu/XLPE/PVC"));
+                        cbCabPhase.SelectedIndex = Math.Max(0, cbCabPhase.Items.IndexOf(cfg.CablePhaseSpec ?? "3L+N"));
+                        string szItem = cfg.CableSizeMm2.ToString("0.##", CultureInfo.InvariantCulture) + " mm²";
+                        if (!cbCabSz.Items.Contains(szItem)) cbCabSz.Items.Add(szItem);
+                        cbCabSz.SelectedIndex = Math.Max(0, cbCabSz.Items.IndexOf(szItem));
+                        if (cfg.CableEarthSizeMm2 > 0.1)
+                        {
+                            string eItem = "E=" + cfg.CableEarthSizeMm2.ToString("0.##", CultureInfo.InvariantCulture);
+                            if (!cbCabEarth.Items.Contains(eItem)) cbCabEarth.Items.Add(eItem);
+                            cbCabEarth.SelectedIndex = Math.Max(0, cbCabEarth.Items.IndexOf(eItem));
+                        }
+                        else
+                        {
+                            cbCabEarth.SelectedIndex = 0;
+                        }
+                        previewLbl.Text = "المعاينة: " + cfg.FormatConductorSummary();
+                    }
+                    else
+                    {
+                        MessageBox.Show("صيغة غير مفهومة. مثال صحيح: 4x6+6 أو 3x4x6+6 أو 4x25+16", "تنبيه", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                };
+
+                EventHandler refreshPrev = delegate
+                {
+                    cfg.CableRunsCount = (int)numRuns.Value;
+                    applyToCfg();
+                };
+                numRuns.ValueChanged += refreshPrev;
                 rbWires.CheckedChanged += refreshPrev;
                 rbCable.CheckedChanged += refreshPrev;
                 cbCabType.SelectedIndexChanged += refreshPrev;
@@ -3509,17 +4005,24 @@ namespace AIEngineer.AutoCAD
                     szs[i].SelectedIndexChanged += refreshPrev;
                 }
 
-                Button ok = new Button { Text = "✓ اعتماد التوصيف", Left = 18, Top = 304, Width = 145, Height = 30, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(36, 130, 74), ForeColor = Color.White };
-                Button cancel = new Button { Text = "إلغاء", Left = 172, Top = 304, Width = 85, Height = 30, DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(88, 46, 46), ForeColor = Color.White };
-                f.Controls.Add(ok);
-                f.Controls.Add(cancel);
+                int applyTargetMode = 0; // 0 = defaults only, 1 = selected routes, 2 = all routes
+                Button ok = new Button { Text = "✓ اعتماد للقادم", Left = 18, Top = 352, Width = 115, Height = 32, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(36, 130, 74), ForeColor = Color.White };
+                Button btnApplySel = new Button { Text = "↺ تطبيق على المحدد", Left = 140, Top = 352, Width = 135, Height = 32, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(24, 118, 168), ForeColor = Color.White };
+                Button btnApplyAll = new Button { Text = "↺ تطبيق على الكل", Left = 282, Top = 352, Width = 130, Height = 32, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(164, 96, 32), ForeColor = Color.White };
+                Button cancel = new Button { Text = "إلغاء", Left = 420, Top = 352, Width = 92, Height = 32, DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(88, 46, 46), ForeColor = Color.White };
+                btnApplySel.Click += delegate { applyTargetMode = 1; };
+                btnApplyAll.Click += delegate { applyTargetMode = 2; };
+                f.Controls.AddRange(new Control[] { ok, btnApplySel, btnApplyAll, cancel });
                 f.AcceptButton = ok;
                 f.CancelButton = cancel;
 
                 CadToolExecutor.ShopRouteConfig snapshot = cfg.Clone();
                 if (f.ShowDialog(new AcadMainWindowOwner()) == DialogResult.OK)
                 {
+                    cfg.CableRunsCount = (int)numRuns.Value;
                     applyToCfg();
+                    if (applyTargetMode == 1 || applyTargetMode == 2)
+                        RunApplyConfigUpdateToDrawing(db, cfg, applyTargetMode == 2);
                 }
                 else
                 {
@@ -3530,8 +4033,110 @@ namespace AIEngineer.AutoCAD
                     cfg.CablePhaseSpec = snapshot.CablePhaseSpec;
                     cfg.CableSizeMm2 = snapshot.CableSizeMm2;
                     cfg.CableEarthSizeMm2 = snapshot.CableEarthSizeMm2;
+                    cfg.CableRunsCount = snapshot.CableRunsCount;
                     cfg.Wires.Clear();
                     for (int i = 0; i < snapshot.Wires.Count; i++) cfg.Wires.Add(snapshot.Wires[i]);
+                }
+            }
+        }
+
+        private static void PromptInstallationAndStickDialog(Database db, CadToolExecutor.ShopRouteConfig cfg)
+        {
+            using (Form f = new Form())
+            {
+                f.Text = "إعدادات الدفن والتربة وطول العود القياسي (Buried Trench & Pipe Stick)";
+                f.FormBorderStyle = FormBorderStyle.FixedDialog;
+                f.StartPosition = FormStartPosition.Manual;
+                Point loc = Cursor.Position;
+                f.Location = new Point(Math.Max(20, loc.X - 210), Math.Max(20, loc.Y - 100));
+                f.Width = 460;
+                f.Height = 380;
+                f.RightToLeft = RightToLeft.Yes;
+                f.MinimizeBox = false;
+                f.MaximizeBox = false;
+                f.BackColor = Color.FromArgb(28, 32, 40);
+                f.ForeColor = Color.White;
+
+                bool wasBuried = string.Equals(cfg.InstallationType, "buried", StringComparison.OrdinalIgnoreCase);
+                RadioButton rbSurface = new RadioButton { Text = "تمديد معلق / سطحي (Ceiling / Surface)", Left = 230, Top = 18, Width = 205, Checked = !wasBuried };
+                RadioButton rbBuried = new RadioButton { Text = "مدفون تحت الأرض + رمل (Buried Trench)", Left = 18, Top = 18, Width = 210, Checked = wasBuried };
+                f.Controls.AddRange(new Control[] { rbSurface, rbBuried });
+
+                Label lStick = new Label { Text = "طول العود القياسي (متر):", Left = 240, Top = 56, Width = 190 };
+                RadioButton rbStick3 = new RadioButton { Text = "عود 3 م", Left = 145, Top = 54, Width = 80, Checked = Math.Abs(cfg.StandardStickLengthM - 3.0) < 0.5 };
+                RadioButton rbStick6 = new RadioButton { Text = "عود 6 م", Left = 55, Top = 54, Width = 80, Checked = Math.Abs(cfg.StandardStickLengthM - 6.0) < 0.5 };
+                f.Controls.AddRange(new Control[] { lStick, rbStick3, rbStick6 });
+
+                string[] lbls = new string[]
+                {
+                    "عمق الحفر الكلي (م) — افتراضي 0.80:",
+                    "عرض الخندق (م) — افتراضي 0.40:",
+                    "طبقة رمل أسفل الماسورة (م) — 0.10 = 10سم:",
+                    "طبقة رمل أعلى الماسورة (م) — 0.10 = 10سم:"
+                };
+                double[] initVals = new double[] { cfg.TrenchDepthM, cfg.TrenchWidthM, cfg.SandBottomThicknessM, cfg.SandTopThicknessM };
+                NumericUpDown[] nums = new NumericUpDown[4];
+                for (int i = 0; i < 4; i++)
+                {
+                    int y = 95 + i * 36;
+                    Label l = new Label { Text = lbls[i], Left = 165, Top = y + 4, Width = 270 };
+                    nums[i] = new NumericUpDown
+                    {
+                        DecimalPlaces = 2,
+                        Increment = 0.05m,
+                        Minimum = 0,
+                        Maximum = 5,
+                        Value = (decimal)Math.Max(0.0, Math.Min(5.0, initVals[i])),
+                        Left = 22,
+                        Top = y,
+                        Width = 115,
+                        Enabled = wasBuried
+                    };
+                    f.Controls.AddRange(new Control[] { l, nums[i] });
+                }
+
+                CheckBox cbTape = new CheckBox
+                {
+                    Text = "شريط تحذير أصفر بطول الخندق (Warning Tape)",
+                    Left = 95,
+                    Top = 244,
+                    Width = 340,
+                    Checked = cfg.IncludeWarningTape,
+                    Enabled = wasBuried
+                };
+                f.Controls.Add(cbTape);
+
+                EventHandler toggleBuriedUi = delegate
+                {
+                    bool b = rbBuried.Checked;
+                    for (int i = 0; i < 4; i++) nums[i].Enabled = b;
+                    cbTape.Enabled = b;
+                };
+                rbSurface.CheckedChanged += toggleBuriedUi;
+                rbBuried.CheckedChanged += toggleBuriedUi;
+
+                int applyMode = 0;
+                Button btnSave = new Button { Text = "✓ حفظ للقادم", Left = 18, Top = 290, Width = 105, Height = 32, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(36, 130, 74), ForeColor = Color.White };
+                Button btnSel = new Button { Text = "↺ تطبيق على المحدد", Left = 130, Top = 290, Width = 115, Height = 32, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(24, 118, 168), ForeColor = Color.White };
+                Button btnAll = new Button { Text = "↺ تطبيق على الكل", Left = 252, Top = 290, Width = 110, Height = 32, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(164, 96, 32), ForeColor = Color.White };
+                Button btnCancel = new Button { Text = "إلغاء", Left = 368, Top = 290, Width = 72, Height = 32, DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(88, 46, 46), ForeColor = Color.White };
+                btnSel.Click += delegate { applyMode = 1; };
+                btnAll.Click += delegate { applyMode = 2; };
+                f.Controls.AddRange(new Control[] { btnSave, btnSel, btnAll, btnCancel });
+                f.AcceptButton = btnSave;
+                f.CancelButton = btnCancel;
+
+                if (f.ShowDialog(new AcadMainWindowOwner()) == DialogResult.OK)
+                {
+                    cfg.InstallationType = rbBuried.Checked ? "buried" : "surface";
+                    cfg.StandardStickLengthM = rbStick6.Checked ? 6.0 : 3.0;
+                    cfg.TrenchDepthM = (double)nums[0].Value;
+                    cfg.TrenchWidthM = (double)nums[1].Value;
+                    cfg.SandBottomThicknessM = (double)nums[2].Value;
+                    cfg.SandTopThicknessM = (double)nums[3].Value;
+                    cfg.IncludeWarningTape = cbTape.Checked;
+                    if (applyMode == 1 || applyMode == 2)
+                        RunApplyConfigUpdateToDrawing(db, cfg, applyMode == 2);
                 }
             }
         }

@@ -412,8 +412,8 @@ namespace AIEngineer.AutoCAD
             double bendUB = GetEffectiveRouteBendM(routeB.Config, trayB) * upm;
 
             int e90, e45, eO; List<Point2d> ec; List<double> ea;
-            using (Polyline plA = BuildFilletedRoutePolyline(routeA.Vertices, bendUA, "0", 30, BuildCornerBoxSkipSet(routeA, upm), routeA.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
-            using (Polyline plB = BuildFilletedRoutePolyline(routeB.Vertices, bendUB, "0", 30, BuildCornerBoxSkipSet(routeB, upm), routeB.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
+            using (Polyline plA = BuildFilletedRoutePolyline(routeA.Vertices, routeA.SegmentBulges, bendUA, "0", 30, BuildCornerBoxSkipSet(routeA, upm), routeA.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
+            using (Polyline plB = BuildFilletedRoutePolyline(routeB.Vertices, routeB.SegmentBulges, bendUB, "0", 30, BuildCornerBoxSkipSet(routeB, upm), routeB.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
             {
                 if (plA.NumberOfVertices < 2 || plB.NumberOfVertices < 2) return hits;
                 double totalAM = 0.0, totalBM = 0.0;
@@ -1768,6 +1768,7 @@ namespace AIEngineer.AutoCAD
             r.NutsAndWashersSetsCount = 0;
 
             if (r.Config == null || !r.Config.IncludeSupportHardwareInBoq) return;
+            if (string.Equals(r.Config.InstallationType, "buried", StringComparison.OrdinalIgnoreCase)) return;
             string ck = (r.Config.CarrierKind ?? "conduit").Trim().ToLowerInvariant();
             if (ck == "direct_cable") return;
             if (r.TotalHorizontalM <= 0.25) return;

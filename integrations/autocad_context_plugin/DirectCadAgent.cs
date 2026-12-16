@@ -902,6 +902,25 @@ namespace AIEngineer.AutoCAD
                     }
                     catch (Exception ex) { CadDiagnosticLog.Warn("DirectCadAgent.PreCapture", ex); }
                 }
+
+                if (activeDoc != null && activeDoc.Database != null)
+                {
+                    try
+                    {
+                        string shopSummary = CadToolExecutor.GetShopSessionSummaryForAi(activeDoc.Database);
+                        string circSummary = CadToolExecutor.GetLastActiveCircuitSummaryForAi(activeDoc);
+                        if (!string.IsNullOrWhiteSpace(shopSummary) || !string.IsNullOrWhiteSpace(circSummary) || initialSelectedHandles.Count > 0)
+                        {
+                            effectiveUserMessage = (effectiveUserMessage ?? "") +
+                                "\n\n[ACTIVE CAD SESSION STATE: " +
+                                "live_selected_handles=" + initialSelectedHandles.Count +
+                                (!string.IsNullOrWhiteSpace(shopSummary) ? (" | " + shopSummary) : "") +
+                                (!string.IsNullOrWhiteSpace(circSummary) ? (" | " + circSummary) : "") +
+                                "]";
+                        }
+                    }
+                    catch { }
+                }
             });
             EnsureCloudEgressConsent(
                 uiControl, config, provider, resolvedModel,
@@ -971,6 +990,40 @@ namespace AIEngineer.AutoCAD
                                 if (curSel.Count == 0 && initialSelectedHandles.Count > 0)
                                     toolArgs["handles"] = initialSelectedHandles.ToArray();
                             }
+                        }
+                    }
+                    else if (lowerTool == "find_blocks_along_path")
+                    {
+                        if (toolArgs == null) toolArgs = new Dictionary<string, object>();
+                        bool hasHandles = toolArgs.ContainsKey("handles") && toolArgs["handles"] != null;
+                        bool usePrev = toolArgs.ContainsKey("use_previous_path") && (toolArgs["use_previous_path"] is bool) && (bool)toolArgs["use_previous_path"];
+                        if (!hasHandles && !usePrev && initialSelectedHandles.Count > 0)
+                        {
+                            List<string> curSel = new List<string>();
+                            MarshalUi(uiControl, delegate
+                            {
+                                Document activeDoc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
+                                if (activeDoc != null) curSel = CadToolExecutor.GetSelectedHandleStrings(activeDoc);
+                            });
+                            if (aiModifiedSelectionInTurn || curSel.Count == 0)
+                                toolArgs["handles"] = initialSelectedHandles.ToArray();
+                        }
+                    }
+                    else if (lowerTool == "electrical_shop_drawing")
+                    {
+                        if (toolArgs == null) toolArgs = new Dictionary<string, object>();
+                        bool useSelArg = toolArgs.ContainsKey("use_selection") && (toolArgs["use_selection"] is bool) && (bool)toolArgs["use_selection"];
+                        bool hasHandles = toolArgs.ContainsKey("handles") && toolArgs["handles"] != null;
+                        if (useSelArg && !hasHandles && initialSelectedHandles.Count > 0)
+                        {
+                            List<string> curSel = new List<string>();
+                            MarshalUi(uiControl, delegate
+                            {
+                                Document activeDoc = Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.MdiActiveDocument;
+                                if (activeDoc != null) curSel = CadToolExecutor.GetSelectedHandleStrings(activeDoc);
+                            });
+                            if (aiModifiedSelectionInTurn || curSel.Count == 0)
+                                toolArgs["handles"] = initialSelectedHandles.ToArray();
                         }
                     }
 
@@ -1098,7 +1151,7 @@ namespace AIEngineer.AutoCAD
                 Text = cleanAnswer,
                 ExecutedToolsSummary = executedTools.Count > 0 ? string.Join(", ", executedTools.ToArray()) : null
             });
-            while (_history.Count > 30) _history.RemoveAt(0);
+            while (_history.Count > 40) _history.RemoveAt(0);
 
             DirectAgentReply reply = new DirectAgentReply();
             reply.Text = cleanAnswer;
@@ -1693,7 +1746,7 @@ namespace AIEngineer.AutoCAD
             List<string> modelCandidates = BuildGeminiCandidates(primaryModel, !string.IsNullOrEmpty(initialImageB64));
 
             List<object> toolDecls = new List<object>();
-            foreach (Dictionary<string, object> spec in SelectRelevantToolSpecs(userMessage))
+            foreach (Dictionary<string, object> spec in SelectRelevantToolSpecsWithHistory(userMessage, history))
             {
                 toolDecls.Add(new Dictionary<string, object>
                 {
@@ -2074,7 +2127,7 @@ namespace AIEngineer.AutoCAD
             }
 
             List<object> claudeTools = new List<object>();
-            foreach (Dictionary<string, object> spec in SelectRelevantToolSpecs(userMessage))
+            foreach (Dictionary<string, object> spec in SelectRelevantToolSpecsWithHistory(userMessage, history))
             {
                 claudeTools.Add(new Dictionary<string, object>
                 {
@@ -2314,7 +2367,7 @@ namespace AIEngineer.AutoCAD
             }
 
             List<object> tools = new List<object>();
-            foreach (Dictionary<string, object> spec in SelectRelevantToolSpecs(userMessage))
+            foreach (Dictionary<string, object> spec in SelectRelevantToolSpecsWithHistory(userMessage, history))
             {
                 tools.Add(new Dictionary<string, object>
                 {
@@ -2515,7 +2568,7 @@ namespace AIEngineer.AutoCAD
             }
 
             List<object> tools = new List<object>();
-            foreach (Dictionary<string, object> spec in SelectRelevantToolSpecs(userMessage))
+            foreach (Dictionary<string, object> spec in SelectRelevantToolSpecsWithHistory(userMessage, history))
             {
                 tools.Add(new Dictionary<string, object>
                 {
@@ -2876,9 +2929,9 @@ namespace AIEngineer.AutoCAD
                 "     * If the engineer asks to distribute lighting fixtures **first before wiring/connections** (`'قبل ما توصل التوصيلات'`), pass `balance_circuits: false` to `lighting_design_engine` so no wires are drawn yet!\n" +
                 "   - **Stage 3 (Switches, Sockets & Clean Circuit Routing):** Call `design_electrical_floorplan` to place switches at door latch sides strictly clear of door swing leaves and windows (bathroom switches outside door per ECP), sockets away from doors/windows, dedicated AC radials, DB panel, and orthogonal non-tangled home-run wiring. CRITICAL: When the engineer asks ONLY for light switches / without sockets ('مفاتيح الإنارة فقط' / 'من غير السوكيت' / 'بدون برايز' / 'بدون أسلاك'), pass `scope: 'switches_only'` (`draw_sockets: false, route_circuits: false, draw_schedule: false`) so sockets and wires are NOT drawn or kept stale.\n" +
                 "   - **Stage 4 (Final QA + Visual Check):** Run `audit_electrical_drawing` or `capture_visual_view(scope: 'extents')` to verify zero overlapping labels, zero orphan fixtures, and clean legibility BEFORE telling the engineer it is done.\n" +
-                "6u. INTERACTIVE ELECTRICAL SHOP-DRAWING ROUTING & 2-PASS CONDUIT/WIRE BOQ (`electrical_shop_drawing` + AutoCAD commands `AIENGSHOP` / `AIENGSHOPWIRE` / `AIENGSHOPDEV` / `AIENGSHOPBANK` / `AIENGTRAYFIT` / `AIENGSHOPBOX` / `AIENGSHOPBOQ`):\n" +
-                "   - Use `electrical_shop_drawing` to discover panels/circuits, route curved conduits (`PVC/UPVC/EMT/IMC/RGS/Flexible`) or cable trays/ladders (`route_path` supports BOTH explicit `points` AND **`use_selection: true` / `room_name`** when the engineer selects lamps/switches/panel with the mouse and asks to connect them with `20mm` PVC + `1.5mm2` wires + lamp boxes!, plus 2-pass `conductor_mode: 'empty'` conduit-first drafting OR full wire/cable assignment, automatic elbow curves, standard `3.0m` stick cutting, couplings `جلب`, clamps, pull-box warnings, flexible luminaire whips `add_flexible_whip`), resolve conduit/tray crossings visually (`resolve_crossings` or `crossing_mode`), route parallel multi-conduit trunks out of panels (`route_parallel_bank`), branch off (`branch_from_bank`), add Tray `T`/`Cross`/`Reducer` branches (`add_tray_branch`) or vertical drops (`add_tray_vertical_drop`), assign wires later (`assign_wires_to_route`), place devices (`place_device`), delete routes (`delete_route`), or export Excel (`update_boq` / `export_excel`). NEVER claim a route or box was created if `electrical_shop_drawing` returned `ok: false`!\n" +
-                "   - Remind the engineer when appropriate that **`AIENGSHOP`** opens the context-aware right-click menu (`مواسير / أسلاك / كابلات / تقاطعات`), **`AIENGSHOPWIRE`** pulls wires into drawn conduits, **`AIENGSHOPDEV`** drops sockets/switches/fixtures, **`AIENGSHOPBANK`** draws parallel conduit trunks, and **`AIENGTRAYFIT`** adds tray T/Cross/Reducer/Vertical Drops into live BOQ!\n" +
+                "6u. INTERACTIVE ELECTRICAL SHOP-DRAWING ROUTING & 2-PASS CONDUIT/WIRE BOQ (`electrical_shop_drawing` + AutoCAD commands `AIENGSHOP` / `AIENGSHOPSPLIT` / `AIENGSHOPWIRE` / `AIENGSHOPDEV` / `AIENGSHOPBANK` / `AIENGTRAYFIT` / `AIENGSHOPBOX` / `AIENGSHOPBOQ`):\n" +
+                "   - Use `electrical_shop_drawing` to discover panels/circuits, configure defaults or update existing routes (`configure_defaults`, `update_route` with `apply_to_all: true` or `use_selection: true` — supports `standard_stick_m` (`3.0` or `6.0`), `installation_type: 'buried'` or `'surface'`, trench parameters `trench_depth_m` [default 0.80], `trench_width_m` [default 0.40], `sand_bottom_m` [default 0.10], `sand_top_m` [default 0.10], `include_warning_tape: true`, custom multi-core/multi-run cables via `cable_spec` like `'4x6+6'` or `'3x4x6+6'`, `cable_cores`, `cable_size_mm2`, `cable_earth_size_mm2`, `runs_count`), split/cut a straight or curved route into TWO independent routes (`split_route` with `route_id`, `x`, `y` or user tool `AIENGSHOPSPLIT`), route curved conduits (`PVC/UPVC/EMT/IMC/RGS/Flexible`) or cable trays/ladders (`route_path` supports BOTH explicit `points` AND **`use_selection: true` / `room_name`**), resolve crossings (`resolve_crossings`), route parallel banks (`route_parallel_bank`), add Tray `T`/`Cross`/`Reducer` branches (`add_tray_branch`) or vertical drops (`add_tray_vertical_drop`), assign wires (`assign_wires_to_route`), place devices (`place_device`), delete routes (`delete_route`), or export Excel (`update_boq` / `export_excel`). NEVER claim a route, split, buried-trench/sand change, or box was updated if `electrical_shop_drawing` returned `ok: false`!\n" +
+                "   - Remind the engineer when appropriate that **`AIENGSHOP`** opens the toolbar/menu, **`AIENGSHOPSPLIT`** splits any straight/curved route cleanly into 2 parts, **`AIENGSHOPWIRE`** pulls wires, **`AIENGSHOPDEV`** drops devices, **`AIENGSHOPBANK`** draws parallel conduit trunks, and **`AIENGTRAYFIT`** adds tray fittings into live BOQ!\n" +
                 "6v. ON-DEMAND DYNAMIC LEGO ROOMS, SLIDING DOORS/WINDOWS & ACIS WALL FUSION (`dynamic_architecture` + AutoCAD commands `AIENGDYNARCH` / `AIENGDYNDOOR` / `AIENGDYNWIN` / `AIENGDYNNOTCH` / `AIENGDYNBAKE`):\n" +
                 "   - Keep AutoCAD lightweight by default; activate dynamic Lego rooms ONLY when the engineer asks to convert an existing plan/sketch in-place (`convert_in_place`: 'حوّل الغرف/الرسمة لديناميك'), add/snap multi-room Lego rooms (`add_room`, `clone_or_mirror_rooms` — shared walls fuse automatically to single wall thickness via ACIS Boolean operations, never 2x thickness), break a wall into a U-notch (`add_notch_u`), curve any wall segment (`set_edge_curve`), change wall thickness (`set_wall_thickness`), add/slide/resize/flip detailed framed doors or glazed windows (`add_door`, `modify_door`, `add_window`, `modify_window`), fuse columns (`add_column`), or finalize clean static CAD (`bake_and_freeze`: 'ثبّت الرسمة') / restore original (`restore_original`).\n" +
                 "   - Tell the engineer they can freely drag grips, convert edges to Arc, `MOVE`/`COPY` Lego rooms together, or slide doors/windows along walls — AutoCAD automatically heals old wall openings, cuts new openings with jamb frames, fuses touching walls, and updates live chain dimensions + m² areas!\n" +
@@ -2927,10 +2980,30 @@ namespace AIEngineer.AutoCAD
 
         public static List<Dictionary<string, object>> SelectRelevantToolSpecs(string userMessage)
         {
+            return SelectRelevantToolSpecsWithHistory(userMessage, null);
+        }
+
+        public static List<Dictionary<string, object>> SelectRelevantToolSpecsWithHistory(string userMessage, IList<DirectTurnRecord> history)
+        {
             List<Dictionary<string, object>> allSpecs = BuildToolSpecs();
             if (string.IsNullOrWhiteSpace(userMessage)) return allSpecs;
 
-            string low = userMessage.ToLowerInvariant();
+            StringBuilder ctxSb = new StringBuilder(userMessage);
+            if (history != null && history.Count > 0)
+            {
+                int startIdx = Math.Max(0, history.Count - 4);
+                for (int hi = startIdx; hi < history.Count; hi++)
+                {
+                    DirectTurnRecord hTurn = history[hi];
+                    if (hTurn == null) continue;
+                    if (!string.IsNullOrWhiteSpace(hTurn.Text))
+                        ctxSb.Append('\n').Append(hTurn.Text);
+                    if (!string.IsNullOrWhiteSpace(hTurn.ExecutedToolsSummary))
+                        ctxSb.Append('\n').Append(hTurn.ExecutedToolsSummary);
+                }
+            }
+
+            string low = ctxSb.ToString().ToLowerInvariant();
             HashSet<string> allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             AddToolNames(allowed,
                 "inspect_drawing", "query_entities", "select_entities", "capture_visual_view",
@@ -2938,7 +3011,7 @@ namespace AIEngineer.AutoCAD
 
             bool matchedDomain = false;
             bool isShopCircuitBoqQuery = ContainsAnyKeyword(low, "حصر", "كميات", "جدول", "احصر", "سليكت", "تحديد", "boq", "select") &&
-                                         ContainsAnyKeyword(low, "لينية", "لينيا", "لينيات", "لينيه", "بوكس", "بوكسات", "علب", "علبة", "ماسورة", "مواسير", "تراي", "كيبل تري", "لادر", "ترنكنج", "شوب");
+                                         ContainsAnyKeyword(low, "لينية", "لينيا", "لينيات", "لينيه", "بوكس", "بوكسات", "علب", "علبة", "ماسورة", "مواسير", "تراي", "كيبل تري", "لادر", "ترنكنج", "شوب", "مدفون", "مدفونة", "رمل", "رملة", "كابل");
 
             if (ContainsAnyKeyword(low,
                 "شوب دروينج", "شوب", "ماسورة", "مواسير", "فليكسبل", "فليكسابل", "جلبة", "جلب", "كوع", "اكواع", "أكواع",
@@ -2946,8 +3019,11 @@ namespace AIEngineer.AutoCAD
                 "تراي", "كيبل تري", "لادر", "ترنكنج", "حصر اللينية", "بواط", "امتلاء",
                 "تقاطع", "تقاطعات", "يقطع", "كوبري", "قوس عبور", "متوازي", "متوازية", "حزمة مواسير", "تفريع", "تفريعة",
                 "مسلوب", "كروس", "تيش", "تيشات", "فيشر", "يونسترات", "سبورت", "نازل", "صاعد",
+                "مدفون", "مدفونة", "دفن", "حفر", "خندق", "رمل", "رملة", "ترديم", "شريط تحذير", "عود", "العود", "6 متر", "3 متر", "6م", "3م",
+                "اقطع", "قطع", "اقسم", "فصل", "افصل", "اعدادات", "إعدادات", "تعديل", "عدل", "غير", "كابل", "كابلات",
                 "shop drawing", "conduit", "emt", "upvc", "pvc", "flexible", "cable tray", "tray", "ladder", "trunking", "pull box", "coupling", "elbow", "clamp", "conduit fill",
-                "crossing", "jumper", "parallel bank", "branch", "tee", "reducer", "vertical drop", "threaded rod", "unistrut", "fischer", "trapeze", "hanger") || isShopCircuitBoqQuery)
+                "crossing", "jumper", "parallel bank", "branch", "tee", "reducer", "vertical drop", "threaded rod", "unistrut", "fischer", "trapeze", "hanger",
+                "buried", "underground", "trench", "sand", "warning tape", "split", "stick", "configure_defaults", "update_route", "split_route", "electrical_shop_drawing") || isShopCircuitBoqQuery)
             {
                 matchedDomain = true;
                 AddToolNames(allowed,
@@ -4629,8 +4705,19 @@ namespace AIEngineer.AutoCAD
                 "Interactive Electrical Shop-Drawing Routing & Cumulative BOQ Engine: discovers panels/circuits, exposes conduit/tray/cable/wire catalogs, routes tangent-curved elbow polylines (and single selectable CAD BlockReference cable trays with clean rails/rungs/lips) with 3m stick cutting, couplings, adapters & clamps, supports 2-pass workflow (conductor_mode='empty' first -> assign_wires_to_route later with NEC/IEC conduit fill % check), adds flexible whips (add_flexible_whip), places live devices/sockets/switches/luminaires (place_device), deletes routes updating BOQ (delete_route), dynamically resyncs moved/rotated/resized/erased entities, creates dedicated per-circuit BOQ table on _AI_SHOP_ROUTE_BOQ + selects ALL connected components/boxes/luminaires on screen (route_boq_and_select), and updates live BOQ tables + Excel.",
                 ObjSchema(new Dictionary<string, object>
                 {
-                    { "action", Prop("string", "Action: 'list_catalog', 'discover_panels', 'route_path', 'route_boq_and_select', 'resolve_crossings', 'route_parallel_bank', 'branch_from_bank', 'add_tray_branch', 'add_tray_vertical_drop', 'assign_wires_to_route', 'add_flexible_whip', 'offset_fillet_lamps', 'convert_cad_lines', 'fillet_join', 'renumber_from_panel', 'update_route_style', 'place_device', 'place_box', 'delete_route', 'check_conduit_fill', 'sync_dynamic', 'update_boq', 'export_excel', or 'status'.") },
-                    { "route_id", Prop("string", "Existing Shop route ID for assign_wires_to_route, add_flexible_whip, or delete_route.") },
+                    { "action", Prop("string", "Action: 'configure_defaults', 'update_route', 'split_route', 'list_catalog', 'discover_panels', 'route_path', 'route_boq_and_select', 'resolve_crossings', 'route_parallel_bank', 'branch_from_bank', 'add_tray_branch', 'add_tray_vertical_drop', 'assign_wires_to_route', 'add_flexible_whip', 'offset_fillet_lamps', 'convert_cad_lines', 'fillet_join', 'renumber_from_panel', 'update_route_style', 'place_device', 'place_box', 'delete_route', 'check_conduit_fill', 'sync_dynamic', 'update_boq', 'export_excel', or 'status'.") },
+                    { "route_id", Prop("string", "Existing Shop route ID for split_route, update_route, assign_wires_to_route, add_flexible_whip, or delete_route.") },
+                    { "apply_to_all", Prop("boolean", "For 'update_route' / 'configure_defaults': apply updated carrier/stick/buried trench/cable specs to ALL existing Shop Drawing routes.") },
+                    { "installation_type", Prop("string", "'surface' (overhead/ceiling with clamps & rods) or 'buried' (underground direct-buried trench with excavation, bedding sand, top sand & warning tape).") },
+                    { "trench_depth_m", Prop("number", "Buried trench excavation depth in meters (e.g. 0.80).") },
+                    { "trench_width_m", Prop("number", "Buried trench width in meters (default 0.40).") },
+                    { "sand_bottom_m", Prop("number", "Bedding sand thickness below conduit/cable in meters (e.g. 0.10 = 10cm).") },
+                    { "sand_top_m", Prop("number", "Protective sand thickness above conduit/cable in meters (e.g. 0.10 = 10cm).") },
+                    { "include_warning_tape", Prop("boolean", "Include underground yellow warning tape along buried trench (default true).") },
+                    { "cable_spec", Prop("string", "Custom cable notation e.g. '4x6+6', '3x4x6+6' (3 runs of 4x6+6), '4x25+16', parsed cleanly without losing cores.") },
+                    { "cable_phase_spec", Prop("string", "Phase/neutral/earth structure e.g. 'L+N+E', '3L+N', '3L+N+E'.") },
+                    { "cable_earth_size_mm2", Prop("number", "Dedicated separate earth conductor size in mm2 (0 = same size as phase, or 6/10/16).") },
+                    { "runs_count", Prop("integer", "Number of parallel cable runs per route (default 1; e.g. 3 for '3x4x6+6').") },
                     { "panel_name", Prop("string", "Distribution panel name (e.g. 'DB-L1').") },
                     { "circuit_name", Prop("string", "Circuit/line identifier (e.g. 'R1', 'L3').") },
                     { "work_mode", Prop("string", "Active context work mode: 'conduit', 'wires', or 'cable'.") },

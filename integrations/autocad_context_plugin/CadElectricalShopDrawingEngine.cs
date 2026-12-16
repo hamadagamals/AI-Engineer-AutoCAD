@@ -92,6 +92,13 @@ namespace AIEngineer.AutoCAD
             public string CablePhaseSpec = "3L+N+E";
             public double CableSizeMm2 = 16.0;
             public double CableEarthSizeMm2 = 0.0;
+            public int CableRunsCount = 1;
+            public string InstallationType = "surface"; // surface | buried
+            public double TrenchDepthM = 0.80;
+            public double TrenchWidthM = 0.40;
+            public double SandBottomThicknessM = 0.10;
+            public double SandTopThicknessM = 0.10;
+            public bool IncludeWarningTape = true;
             public double CeilingHeightM = 3.20;
             public double PanelMountHeightM = 1.50;
             public double SwitchHeightM = 1.20;
@@ -108,6 +115,7 @@ namespace AIEngineer.AutoCAD
             public double MountElevationM = 3.00;
             public string ThreadedRodSize = "M10"; // M8 | M10
             public bool IncludeSupportHardwareInBoq = true;
+            public bool AutoUpdateBoqOnDraw = false; // Lightweight default: defer heavy multi-thousand-entity BOQ table rebuilds until user clicks BOQ update
 
             public static ShopRouteConfig CreateDefault()
             {
@@ -129,6 +137,9 @@ namespace AIEngineer.AutoCAD
 
             public string FormatCarrierSummary()
             {
+                string buriedNote = string.Equals(InstallationType, "buried", StringComparison.OrdinalIgnoreCase)
+                    ? string.Format(CultureInfo.InvariantCulture, " | مدفون {0:0}سم", Math.Round(TrenchDepthM * 100.0))
+                    : "";
                 if (string.Equals(CarrierKind, "tray", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(CarrierKind, "ladder", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(CarrierKind, "trunking", StringComparison.OrdinalIgnoreCase))
@@ -136,13 +147,13 @@ namespace AIEngineer.AutoCAD
                     string kindName = CarrierKind == "ladder"
                         ? "Cable Ladder"
                         : (CarrierKind == "trunking" ? "Trunking" : "Cable Tray");
-                    return string.Format(CultureInfo.InvariantCulture, "{0} {1:0}x{2:0}mm ({3:0.##}m)",
-                        kindName, TrayWidthMm, TrayHeightMm, StandardStickLengthM);
+                    return string.Format(CultureInfo.InvariantCulture, "{0} {1:0}x{2:0}mm ({3:0.##}m){4}",
+                        kindName, TrayWidthMm, TrayHeightMm, StandardStickLengthM, buriedNote);
                 }
                 if (string.Equals(CarrierKind, "direct_cable", StringComparison.OrdinalIgnoreCase))
-                    return "Direct Cable Clip";
-                return string.Format(CultureInfo.InvariantCulture, "{0} {1:0}mm ({2:0.##}m)",
-                    ConduitType, ConduitDiameterMm, StandardStickLengthM);
+                    return "Direct Cable" + buriedNote;
+                return string.Format(CultureInfo.InvariantCulture, "{0} {1:0}mm ({2:0.##}m){3}",
+                    ConduitType, ConduitDiameterMm, StandardStickLengthM, buriedNote);
             }
 
             public string FormatConductorSummary()
@@ -152,18 +163,23 @@ namespace AIEngineer.AutoCAD
                 if (string.Equals(ConductorMode, "cable", StringComparison.OrdinalIgnoreCase))
                 {
                     int mainCores = ParseCableCoreCount(CableCores);
+                    int runs = Math.Max(1, CableRunsCount);
                     string phaseNote = string.IsNullOrWhiteSpace(CablePhaseSpec) ? "" : (" (" + CablePhaseSpec.Trim() + ")");
+                    string body;
                     if (CableEarthSizeMm2 > 0.1)
                     {
-                        return string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}mm² + 1x{2:0.##}mm²{3} {4}",
-                            Math.Max(1, mainCores - (CablePhaseSpec != null && CablePhaseSpec.Contains("E") ? 1 : 0)),
-                            CableSizeMm2,
-                            CableEarthSizeMm2,
-                            phaseNote,
-                            CableType);
+                        bool earthInsideCoreCount = string.Equals(CableCores, "4C+E", StringComparison.OrdinalIgnoreCase) ||
+                                                    (mainCores >= 5 && CablePhaseSpec != null && CablePhaseSpec.Contains("E"));
+                        int phaseNeutralCores = earthInsideCoreCount ? Math.Max(1, mainCores - 1) : mainCores;
+                        body = string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}mm² + 1x{2:0.##}mm²",
+                            phaseNeutralCores, CableSizeMm2, CableEarthSizeMm2);
                     }
-                    return string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}mm²{2} {3}",
-                        mainCores, CableSizeMm2, phaseNote, CableType);
+                    else
+                    {
+                        body = string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}mm²", mainCores, CableSizeMm2);
+                    }
+                    string runPrefix = runs > 1 ? (runs.ToString(CultureInfo.InvariantCulture) + "x(" + body + ")") : body;
+                    return string.Format(CultureInfo.InvariantCulture, "{0}{1} {2}", runPrefix, phaseNote, CableType);
                 }
                 if (Wires == null || Wires.Count == 0) return "No Wires";
 
@@ -254,6 +270,7 @@ namespace AIEngineer.AutoCAD
             public int RenderedVertCount = 0;
             public string RenderedStartPt = "";
             public string RenderedEndPt = "";
+            public string RenderedGeomSig = "";
         }
 
         internal sealed class ShopRouteRecord
@@ -262,6 +279,7 @@ namespace AIEngineer.AutoCAD
             public string CreatedUtc = "";
             public ShopRouteConfig Config = ShopRouteConfig.CreateDefault();
             public List<Point2d> Vertices = new List<Point2d>();
+            public List<double> SegmentBulges = new List<double>();
             public List<ShopBoxNodeRecord> Boxes = new List<ShopBoxNodeRecord>();
             public List<ShopSpanSummary> Spans = new List<ShopSpanSummary>();
             public List<string> SpanHandles = new List<string>();
@@ -301,6 +319,14 @@ namespace AIEngineer.AutoCAD
             public double UnistrutChannelTotalM;
             public int NutsAndWashersSetsCount;
             public double VerticalTrayRunM;
+            public bool IsBuried;
+            public double TrenchLengthM;
+            public double ExcavationM3;
+            public double LowerSandM3;
+            public double UpperSandM3;
+            public double TotalSandM3;
+            public double BackfillM3;
+            public double WarningTapeM;
             public string BlockHandle = "";
             public double RenderedOriginX;
             public double RenderedOriginY;
@@ -369,6 +395,63 @@ namespace AIEngineer.AutoCAD
                 s_shopStateByDb[key] = loaded;
             }
             return loaded;
+        }
+
+        internal static void InvalidateShopStateCache(Database db)
+        {
+            if (db == null) return;
+            IntPtr key = db.UnmanagedObject;
+            lock (s_lastCoordLock)
+            {
+                s_shopStateByDb.Remove(key);
+                s_mainExtCacheByDb.Remove(key);
+                s_shopUnitsPerMCacheByDb.Remove(key);
+            }
+        }
+
+        internal static string GetShopSessionSummaryForAi(Database db)
+        {
+            try
+            {
+#if !PANEL_MFG_STANDALONE
+                ShopRouteConfig cfg = ShopDrawingCommands.GetSharedShopConfigSnapshot();
+#else
+                ShopRouteConfig cfg = ShopRouteConfig.CreateDefault();
+#endif
+                StringBuilder sb = new StringBuilder();
+                sb.Append("ShopDefaults={carrier=").Append(cfg.FormatCarrierSummary())
+                  .Append(", install=").Append(cfg.InstallationType ?? "surface");
+                if (string.Equals(cfg.InstallationType, "buried", StringComparison.OrdinalIgnoreCase))
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, "({0:0.##}x{1:0.##}m,sand={2:0.##}/{3:0.##}m)", cfg.TrenchDepthM, cfg.TrenchWidthM, cfg.SandBottomThicknessM, cfg.SandTopThicknessM));
+                sb.Append(", stick=").Append(cfg.StandardStickLengthM.ToString("0.##", CultureInfo.InvariantCulture)).Append("m")
+                  .Append(", cond=").Append(cfg.FormatConductorSummary())
+                  .Append("}");
+
+                if (db != null)
+                {
+                    ShopDynamicNetworkState st = GetOrLoadShopState(db);
+                    if (st != null && st.Routes != null && st.Routes.Count > 0)
+                    {
+                        sb.Append(" | ShopRoutes=").Append(st.Routes.Count);
+                        int shown = Math.Min(6, st.Routes.Count);
+                        sb.Append(" [");
+                        for (int i = 0; i < shown; i++)
+                        {
+                            ShopRouteRecord r = st.Routes[i];
+                            if (i > 0) sb.Append("; ");
+                            sb.Append(r.RouteId).Append("(")
+                              .Append(r.Config.PanelName).Append("/").Append(r.Config.CircuitName)
+                              .Append(", ").Append(r.Config.FormatCarrierSummary())
+                              .Append(", ").Append(r.Config.FormatConductorSummary())
+                              .Append(", L=").Append(r.TotalHorizontalM.ToString("0.##", CultureInfo.InvariantCulture)).Append("m)");
+                        }
+                        if (st.Routes.Count > shown) sb.Append(" ...");
+                        sb.Append("]");
+                    }
+                }
+                return sb.ToString();
+            }
+            catch { return ""; }
         }
 
         private static ShopDynamicNetworkState LoadShopStateFromDwgNod(Database db)
@@ -622,6 +705,13 @@ namespace AIEngineer.AutoCAD
                 { "cable_phase_spec", cfg.CablePhaseSpec },
                 { "cable_size_mm2", cfg.CableSizeMm2 },
                 { "cable_earth_size_mm2", cfg.CableEarthSizeMm2 },
+                { "cable_runs_count", cfg.CableRunsCount },
+                { "installation_type", cfg.InstallationType },
+                { "trench_depth_m", cfg.TrenchDepthM },
+                { "trench_width_m", cfg.TrenchWidthM },
+                { "sand_bottom_m", cfg.SandBottomThicknessM },
+                { "sand_top_m", cfg.SandTopThicknessM },
+                { "include_warning_tape", cfg.IncludeWarningTape },
                 { "ceiling_height_m", cfg.CeilingHeightM },
                 { "panel_height_m", cfg.PanelMountHeightM },
                 { "switch_height_m", cfg.SwitchHeightM },
@@ -636,7 +726,8 @@ namespace AIEngineer.AutoCAD
                 { "slab_height_m", cfg.SlabHeightM },
                 { "mount_elevation_m", cfg.MountElevationM },
                 { "threaded_rod_size", cfg.ThreadedRodSize },
-                { "include_support_hardware", cfg.IncludeSupportHardwareInBoq }
+                { "include_support_hardware", cfg.IncludeSupportHardwareInBoq },
+                { "auto_update_boq", cfg.AutoUpdateBoqOnDraw }
             };
         }
 
@@ -672,6 +763,19 @@ namespace AIEngineer.AutoCAD
             cfg.CablePhaseSpec = GetStr(d, "cable_phase_spec") ?? cfg.CablePhaseSpec;
             cfg.CableSizeMm2 = Math.Max(1.0, GetDouble(d, "cable_size_mm2", cfg.CableSizeMm2));
             cfg.CableEarthSizeMm2 = Math.Max(0.0, GetDouble(d, "cable_earth_size_mm2", cfg.CableEarthSizeMm2));
+            cfg.CableRunsCount = Math.Max(1, Math.Min(12, GetInt(d, "cable_runs_count", GetInt(d, "runs_count", cfg.CableRunsCount))));
+            string inst = GetStr(d, "installation_type") ?? cfg.InstallationType;
+            cfg.InstallationType = string.Equals(inst, "buried", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(inst, "underground", StringComparison.OrdinalIgnoreCase)
+                ? "buried" : "surface";
+            cfg.TrenchDepthM = Math.Max(0.10, GetDouble(d, "trench_depth_m", cfg.TrenchDepthM));
+            cfg.TrenchWidthM = Math.Max(0.15, GetDouble(d, "trench_width_m", cfg.TrenchWidthM));
+            cfg.SandBottomThicknessM = Math.Max(0.0, GetDouble(d, "sand_bottom_m", cfg.SandBottomThicknessM));
+            cfg.SandTopThicknessM = Math.Max(0.0, GetDouble(d, "sand_top_m", cfg.SandTopThicknessM));
+            cfg.IncludeWarningTape = GetBool(d, "include_warning_tape", cfg.IncludeWarningTape);
+            string cableSpecStr = GetStr(d, "cable_spec");
+            if (!string.IsNullOrWhiteSpace(cableSpecStr))
+                ApplyCableSpecString(cfg, cableSpecStr);
             cfg.CeilingHeightM = Math.Max(1.5, GetDouble(d, "ceiling_height_m", cfg.CeilingHeightM));
             cfg.PanelMountHeightM = Math.Max(0.0, GetDouble(d, "panel_height_m", cfg.PanelMountHeightM));
             cfg.SwitchHeightM = Math.Max(0.0, GetDouble(d, "switch_height_m", cfg.SwitchHeightM));
@@ -688,6 +792,7 @@ namespace AIEngineer.AutoCAD
             cfg.MountElevationM = Math.Max(0.5, GetDouble(d, "mount_elevation_m", cfg.MountElevationM));
             cfg.ThreadedRodSize = GetStr(d, "threaded_rod_size") ?? cfg.ThreadedRodSize;
             cfg.IncludeSupportHardwareInBoq = GetBool(d, "include_support_hardware", cfg.IncludeSupportHardwareInBoq);
+            cfg.AutoUpdateBoqOnDraw = GetBool(d, "auto_update_boq", cfg.AutoUpdateBoqOnDraw);
 
             if (string.Equals(cfg.ConductorMode, "empty", StringComparison.OrdinalIgnoreCase))
             {
@@ -769,7 +874,8 @@ namespace AIEngineer.AutoCAD
                     { "conductor_override", s.ConductorOverrideSummary },
                     { "rendered_vert_count", s.RenderedVertCount },
                     { "rendered_start_pt", s.RenderedStartPt },
-                    { "rendered_end_pt", s.RenderedEndPt }
+                    { "rendered_end_pt", s.RenderedEndPt },
+                    { "rendered_geom_sig", s.RenderedGeomSig }
                 });
             }
 
@@ -790,6 +896,7 @@ namespace AIEngineer.AutoCAD
                 { "config", ShopConfigToDict(r.Config) },
                 { "conductors", r.Config.FormatConductorSummary() },
                 { "vertices", pts },
+                { "segment_bulges", r.SegmentBulges != null ? r.SegmentBulges.ToArray() : new double[0] },
                 { "boxes", boxes },
                 { "spans", spans },
                 { "span_handles", r.SpanHandles.ToArray() },
@@ -831,6 +938,14 @@ namespace AIEngineer.AutoCAD
                 { "unistrut_channel_total_m", Math.Round(r.UnistrutChannelTotalM, 2) },
                 { "nuts_and_washers_sets_count", r.NutsAndWashersSetsCount },
                 { "vertical_tray_run_m", Math.Round(r.VerticalTrayRunM, 2) },
+                { "is_buried", r.IsBuried },
+                { "trench_length_m", Math.Round(r.TrenchLengthM, 2) },
+                { "excavation_m3", Math.Round(r.ExcavationM3, 3) },
+                { "lower_sand_m3", Math.Round(r.LowerSandM3, 3) },
+                { "upper_sand_m3", Math.Round(r.UpperSandM3, 3) },
+                { "total_sand_m3", Math.Round(r.TotalSandM3, 3) },
+                { "backfill_m3", Math.Round(r.BackfillM3, 3) },
+                { "warning_tape_m", Math.Round(r.WarningTapeM, 2) },
                 { "block_handle", r.BlockHandle },
                 { "rendered_origin_x", Math.Round(r.RenderedOriginX, 4) },
                 { "rendered_origin_y", Math.Round(r.RenderedOriginY, 4) },
@@ -851,6 +966,10 @@ namespace AIEngineer.AutoCAD
                 List<object> xy = AsListObj(pts[i]);
                 if (xy.Count >= 2)
                     r.Vertices.Add(new Point2d(Convert.ToDouble(xy[0], CultureInfo.InvariantCulture), Convert.ToDouble(xy[1], CultureInfo.InvariantCulture)));
+            }
+            foreach (object bg in AsListObj(d.ContainsKey("segment_bulges") ? d["segment_bulges"] : null))
+            {
+                if (bg != null) r.SegmentBulges.Add(Convert.ToDouble(bg, CultureInfo.InvariantCulture));
             }
             List<object> bList = AsListObj(d.ContainsKey("boxes") ? d["boxes"] : null);
             for (int i = 0; i < bList.Count; i++)
@@ -897,6 +1016,7 @@ namespace AIEngineer.AutoCAD
                 s.RenderedVertCount = GetInt(sd, "rendered_vert_count", 0);
                 s.RenderedStartPt = GetStr(sd, "rendered_start_pt") ?? "";
                 s.RenderedEndPt = GetStr(sd, "rendered_end_pt") ?? "";
+                s.RenderedGeomSig = GetStr(sd, "rendered_geom_sig") ?? "";
                 r.Spans.Add(s);
             }
             foreach (object h in AsListObj(d.ContainsKey("span_handles") ? d["span_handles"] : null))
@@ -952,6 +1072,14 @@ namespace AIEngineer.AutoCAD
             r.UnistrutChannelTotalM = GetDouble(d, "unistrut_channel_total_m", 0.0);
             r.NutsAndWashersSetsCount = GetInt(d, "nuts_and_washers_sets_count", 0);
             r.VerticalTrayRunM = GetDouble(d, "vertical_tray_run_m", 0.0);
+            r.IsBuried = GetBool(d, "is_buried", string.Equals(r.Config.InstallationType, "buried", StringComparison.OrdinalIgnoreCase));
+            r.TrenchLengthM = GetDouble(d, "trench_length_m", 0.0);
+            r.ExcavationM3 = GetDouble(d, "excavation_m3", 0.0);
+            r.LowerSandM3 = GetDouble(d, "lower_sand_m3", 0.0);
+            r.UpperSandM3 = GetDouble(d, "upper_sand_m3", 0.0);
+            r.TotalSandM3 = GetDouble(d, "total_sand_m3", 0.0);
+            r.BackfillM3 = GetDouble(d, "backfill_m3", 0.0);
+            r.WarningTapeM = GetDouble(d, "warning_tape_m", 0.0);
             r.BlockHandle = GetStr(d, "block_handle") ?? "";
             r.RenderedOriginX = GetDouble(d, "rendered_origin_x", 0.0);
             r.RenderedOriginY = GetDouble(d, "rendered_origin_y", 0.0);
@@ -1020,6 +1148,13 @@ namespace AIEngineer.AutoCAD
         internal static double ComputeVerticalDropForNodeM(ShopRouteConfig cfg, string boxKind)
         {
             if (cfg == null) return 0.0;
+            if (string.Equals(cfg.InstallationType, "buried", StringComparison.OrdinalIgnoreCase))
+            {
+                string bk = (boxKind ?? "").Trim().ToLowerInvariant();
+                if (bk == "panel_exit" || bk == "lamp_box" || bk == "pole_base")
+                    return Math.Max(0.30, cfg.TrenchDepthM + cfg.SlackPerTerminationM);
+                return cfg.SlackPerTerminationM;
+            }
             string k = (boxKind ?? "").Trim().ToLowerInvariant();
             double slab = Math.Max(cfg.CeilingHeightM, cfg.BoxHeightM);
             if (k == "panel_exit") return Math.Max(0.2, Math.Abs(slab - cfg.PanelMountHeightM)) + cfg.SlackPerTerminationM;
@@ -1118,9 +1253,11 @@ namespace AIEngineer.AutoCAD
                     BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
                     BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
                     int scanned = 0;
+                    Autodesk.AutoCAD.Runtime.RXClass blockRefClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
                     foreach (ObjectId id in ms)
                     {
                         if (++scanned > 40000) break;
+                        if (id.IsErased || !id.ObjectClass.IsDerivedFrom(blockRefClass)) continue;
                         Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                         if (ent == null || ent.IsErased) continue;
 
@@ -1251,6 +1388,44 @@ namespace AIEngineer.AutoCAD
             out List<Point2d> elbowCenters,
             out List<double> elbowAnglesDeg)
         {
+            return BuildFilletedRoutePolyline(
+                vertices, null, bendRadiusUnits, layerName, colorIndex, skipFilletVertexIndices, elbowStyle,
+                out elbow90Count, out elbow45Count, out bendOtherCount, out elbowCenters, out elbowAnglesDeg);
+        }
+
+        internal static string ComputePolylineGeomSig(Polyline pl)
+        {
+            if (pl == null || pl.NumberOfVertices < 2) return "";
+            StringBuilder sb = new StringBuilder();
+            int n = pl.NumberOfVertices;
+            sb.Append(n).Append('|');
+            for (int i = 0; i < n; i++)
+            {
+                Point2d p = pl.GetPoint2dAt(i);
+                double b = pl.GetBulgeAt(i);
+                sb.Append(p.X.ToString("0.###", CultureInfo.InvariantCulture)).Append(',')
+                  .Append(p.Y.ToString("0.###", CultureInfo.InvariantCulture));
+                if (Math.Abs(b) > 1e-4)
+                    sb.Append(':').Append(b.ToString("0.###", CultureInfo.InvariantCulture));
+                sb.Append(';');
+            }
+            return sb.ToString();
+        }
+
+        internal static Polyline BuildFilletedRoutePolyline(
+            List<Point2d> vertices,
+            List<double> segmentBulges,
+            double bendRadiusUnits,
+            string layerName,
+            int colorIndex,
+            HashSet<int> skipFilletVertexIndices,
+            string elbowStyle,
+            out int elbow90Count,
+            out int elbow45Count,
+            out int bendOtherCount,
+            out List<Point2d> elbowCenters,
+            out List<double> elbowAnglesDeg)
+        {
             elbow90Count = 0;
             elbow45Count = 0;
             bendOtherCount = 0;
@@ -1261,10 +1436,15 @@ namespace AIEngineer.AutoCAD
             if (vertices == null || vertices.Count < 2) return pl;
 
             List<Point2d> clean = new List<Point2d>();
+            List<double> cleanBulges = new List<double>();
             for (int i = 0; i < vertices.Count; i++)
             {
+                double segB = (segmentBulges != null && i < segmentBulges.Count) ? segmentBulges[i] : 0.0;
                 if (clean.Count == 0 || clean[clean.Count - 1].GetDistanceTo(vertices[i]) > 1e-4)
+                {
                     clean.Add(vertices[i]);
+                    cleanBulges.Add(segB);
+                }
             }
             if (clean.Count < 2) return pl;
 
@@ -1273,13 +1453,15 @@ namespace AIEngineer.AutoCAD
             bool isChamfer = style == "chamfer" || style == "miter" || style == "miter_45" || style == "chamfer_45";
             double requestedR = Math.Max(1e-4, bendRadiusUnits);
             int vIdx = 0;
-            pl.AddVertexAt(vIdx++, clean[0], 0.0, 0.0, 0.0);
+            pl.AddVertexAt(vIdx++, clean[0], cleanBulges[0], 0.0, 0.0);
 
             for (int i = 1; i < clean.Count - 1; i++)
             {
                 Point2d prev = clean[i - 1];
                 Point2d curr = clean[i];
                 Point2d next = clean[i + 1];
+                double inBulge = cleanBulges[i - 1];
+                double outBulge = cleanBulges[i];
 
                 Vector2d vIn = curr - prev;
                 Vector2d vOut = next - curr;
@@ -1294,10 +1476,11 @@ namespace AIEngineer.AutoCAD
                 double turnRad = Math.Acos(dot);
                 double turnDeg = turnRad * (180.0 / Math.PI);
 
-                if (turnDeg < 4.0 || turnDeg > 178.0 || isSharp || (skipFilletVertexIndices != null && skipFilletVertexIndices.Contains(i)))
+                if (Math.Abs(inBulge) > 1e-4 || Math.Abs(outBulge) > 1e-4 ||
+                    turnDeg < 4.0 || turnDeg > 178.0 || isSharp || (skipFilletVertexIndices != null && skipFilletVertexIndices.Contains(i)))
                 {
-                    pl.AddVertexAt(vIdx++, curr, 0.0, 0.0, 0.0);
-                    if (turnDeg >= 4.0 && turnDeg <= 178.0)
+                    pl.AddVertexAt(vIdx++, curr, outBulge, 0.0, 0.0);
+                    if (Math.Abs(inBulge) <= 1e-4 && Math.Abs(outBulge) <= 1e-4 && turnDeg >= 4.0 && turnDeg <= 178.0)
                     {
                         elbowCenters.Add(curr);
                         elbowAnglesDeg.Add(turnDeg);
@@ -1439,9 +1622,10 @@ namespace AIEngineer.AutoCAD
             }
             summary.BoxAdapters = adapters;
 
-            // Clamps / Hangers along span
+            // Clamps / Hangers along span (skipped automatically for buried trenches and direct-buried cables)
+            bool skipClamps = isDirectCable || string.Equals(cfg.InstallationType, "buried", StringComparison.OrdinalIgnoreCase);
             double spacingM = Math.Max(0.35, cfg.ClampSpacingM);
-            if (lenM > 0.25)
+            if (!skipClamps && lenM > 0.25)
             {
                 int cCount = Math.Max(1, (int)Math.Floor(lenM / spacingM));
                 summary.Clamps = cCount;
@@ -1599,6 +1783,64 @@ namespace AIEngineer.AutoCAD
             return 3;
         }
 
+        internal static bool ApplyCableSpecString(ShopRouteConfig cfg, string rawSpec)
+        {
+            if (cfg == null || string.IsNullOrWhiteSpace(rawSpec)) return false;
+            string s = rawSpec.Trim();
+            cfg.ConductorMode = "cable";
+            cfg.WorkMode = "cable";
+            cfg.CableRunsCount = 1;
+            cfg.CableEarthSizeMm2 = 0.0;
+
+            string norm = s.Replace("×", "x").Replace("X", "x").Replace("*", "x");
+            // Pattern: e.g. "3x4x6+6" or "3x(4x6+6)" or "3 runs 4x6+6" -> runs=3, cores=4, size=6, earth=6
+            Match multiRun = Regex.Match(norm, @"(\d+)\s*x\s*\(?\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*(?:mm2|mm²)?(?:\s*\+\s*(?:1\s*x\s*)?(\d+(?:\.\d+)?))?\s*\)?", RegexOptions.IgnoreCase);
+            if (multiRun.Success)
+            {
+                int runs;
+                double coresVal, mainSz, earthSz = 0.0;
+                if (int.TryParse(multiRun.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out runs) &&
+                    double.TryParse(multiRun.Groups[2].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out coresVal) &&
+                    double.TryParse(multiRun.Groups[3].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out mainSz))
+                {
+                    if (multiRun.Groups[4].Success)
+                        double.TryParse(multiRun.Groups[4].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out earthSz);
+                    cfg.CableRunsCount = Math.Max(1, Math.Min(12, runs));
+                    int cInt = Math.Max(1, (int)Math.Round(coresVal));
+                    cfg.CableCores = cInt >= 5 ? "5C" : (cInt == 4 ? "4C" : (cInt == 2 ? "2C" : "3C"));
+                    cfg.CableSizeMm2 = Math.Max(1.0, mainSz);
+                    cfg.CableEarthSizeMm2 = Math.Max(0.0, earthSz);
+                    cfg.CablePhaseSpec = cInt >= 4
+                        ? (earthSz > 0.1 ? "3L+N+E" : "3L+N")
+                        : (cInt == 3 ? (earthSz > 0.1 ? "3L+E" : "L+N+E") : "L+N");
+                    return true;
+                }
+            }
+
+            // Standard cable: e.g. "4x6+6", "4x6 + 1x6", "3x25+16", "4x10"
+            Match stdCab = Regex.Match(norm, @"(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*(?:mm2|mm²)?(?:\s*\+\s*(?:1\s*x\s*)?(\d+(?:\.\d+)?))?", RegexOptions.IgnoreCase);
+            if (stdCab.Success)
+            {
+                double coresVal, mainSz, earthSz = 0.0;
+                if (double.TryParse(stdCab.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out coresVal) &&
+                    double.TryParse(stdCab.Groups[2].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out mainSz))
+                {
+                    if (stdCab.Groups[3].Success)
+                        double.TryParse(stdCab.Groups[3].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out earthSz);
+                    int cInt = Math.Max(1, (int)Math.Round(coresVal));
+                    cfg.CableCores = Math.Abs(coresVal - 3.5) < 0.15 ? "3.5C"
+                        : (cInt >= 5 ? "5C" : (cInt == 4 ? "4C" : (cInt == 2 ? "2C" : "3C")));
+                    cfg.CableSizeMm2 = Math.Max(1.0, mainSz);
+                    cfg.CableEarthSizeMm2 = Math.Max(0.0, earthSz);
+                    cfg.CablePhaseSpec = cInt >= 4
+                        ? (earthSz > 0.1 ? "3L+N+E" : "3L+N")
+                        : (cInt == 3 ? (earthSz > 0.1 ? "3L+E" : "L+N+E") : "L+N");
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // NEC Chapter 9 / IEC Conduit Fill Ratio check (1 wire <=53%, 2 wires <=31%, 3+ wires <=40%)
         internal static void ComputeConduitFillCheck(
             ShopRouteConfig cfg,
@@ -1634,11 +1876,15 @@ namespace AIEngineer.AutoCAD
             if (cm == "cable")
             {
                 int cores = ParseCableCoreCount(cfg.CableCores);
+                int effCores = cfg.CableEarthSizeMm2 > 0.1 && !string.Equals(cfg.CableCores, "4C+E", StringComparison.OrdinalIgnoreCase)
+                    ? cores + 1
+                    : cores;
                 double singleD = GetInsulatedWireOuterDiaMm(cfg.CableSizeMm2);
-                double cableOd = singleD * Math.Sqrt(Math.Max(2, cores)) * 1.28 + 3.2;
+                double cableOd = singleD * Math.Sqrt(Math.Max(2, effCores)) * 1.24 + 3.2;
                 double rCab = cableOd * 0.5;
-                wireAreaMm2 = Math.PI * rCab * rCab;
-                totalConductors = 1;
+                int runs = Math.Max(1, cfg.CableRunsCount);
+                wireAreaMm2 = runs * Math.PI * rCab * rCab;
+                totalConductors = runs;
             }
             else
             {
@@ -1772,7 +2018,36 @@ namespace AIEngineer.AutoCAD
 
             r.TotalHorizontalM = Math.Round(horiz, 3);
             r.TotalVerticalDropM = Math.Round(vert, 3);
-            r.TotalConductorRunM = Math.Round(condRun, 3);
+            int cabRuns = string.Equals(r.Config.ConductorMode, "cable", StringComparison.OrdinalIgnoreCase)
+                ? Math.Max(1, r.Config.CableRunsCount)
+                : 1;
+            r.TotalConductorRunM = Math.Round(condRun * cabRuns, 3);
+            r.IsBuried = string.Equals(r.Config.InstallationType, "buried", StringComparison.OrdinalIgnoreCase);
+            if (r.IsBuried && r.TotalHorizontalM > 0.05)
+            {
+                double tLen = r.TotalHorizontalM;
+                double tWid = Math.Max(0.15, r.Config.TrenchWidthM);
+                double tDep = Math.Max(0.10, r.Config.TrenchDepthM);
+                double botSand = Math.Max(0.0, r.Config.SandBottomThicknessM);
+                double topSand = Math.Max(0.0, r.Config.SandTopThicknessM);
+                r.TrenchLengthM = Math.Round(tLen, 3);
+                r.LowerSandM3 = Math.Round(tLen * tWid * botSand, 3);
+                r.UpperSandM3 = Math.Round(tLen * tWid * topSand, 3);
+                r.TotalSandM3 = Math.Round(r.LowerSandM3 + r.UpperSandM3, 3);
+                r.ExcavationM3 = Math.Round(tLen * tWid * tDep, 3);
+                r.BackfillM3 = Math.Round(Math.Max(0.0, r.ExcavationM3 - r.TotalSandM3), 3);
+                r.WarningTapeM = r.Config.IncludeWarningTape ? Math.Round(tLen, 3) : 0.0;
+            }
+            else
+            {
+                r.TrenchLengthM = 0.0;
+                r.LowerSandM3 = 0.0;
+                r.UpperSandM3 = 0.0;
+                r.TotalSandM3 = 0.0;
+                r.ExcavationM3 = 0.0;
+                r.BackfillM3 = 0.0;
+                r.WarningTapeM = 0.0;
+            }
             r.TotalSticksRaw = rawSticks;
             r.TotalSticksWithOffcutReuse = r.Config.ReuseCutOffcuts ? totalWithReuse : rawSticks;
             r.OffcutRemainingM = Math.Round(offcutRem, 3);
@@ -2075,14 +2350,26 @@ namespace AIEngineer.AutoCAD
             }
         }
 
+        private sealed class CachedUnitsEntry
+        {
+            public long NonAiVersion;
+            public double UnitsPerM;
+        }
+        private static readonly Dictionary<IntPtr, CachedUnitsEntry> s_shopUnitsPerMCacheByDb =
+            new Dictionary<IntPtr, CachedUnitsEntry>();
+
         internal static double GetShopUnitsPerMeters(Database db)
         {
             if (db == null) return 1.0;
+            long nonAiVer = GetShopNonAiDbVersion(db);
             lock (s_lastCoordLock)
             {
                 ArchPlanState arch;
                 if (s_archPlanByDb.TryGetValue(db.UnmanagedObject, out arch) && arch != null && arch.UnitsPerM > 1e-6)
                     return arch.UnitsPerM;
+                CachedUnitsEntry uc;
+                if (s_shopUnitsPerMCacheByDb.TryGetValue(db.UnmanagedObject, out uc) && uc != null && uc.NonAiVersion == nonAiVer && uc.UnitsPerM > 1e-6)
+                    return uc.UnitsPerM;
             }
             double unitsPerM = 1.0;
             try
@@ -2114,7 +2401,12 @@ namespace AIEngineer.AutoCAD
                 try { unitsPerM = Convert.ToDouble(GetUnitsInfo(db)["units_per_m"], CultureInfo.InvariantCulture); }
                 catch (Exception ex2) { CadDiagnosticLog.Warn("ShopDrawing.UnitsFallback", ex2); unitsPerM = 1.0; }
             }
-            return unitsPerM > 1e-6 ? unitsPerM : 1.0;
+            double validUpm = unitsPerM > 1e-6 ? unitsPerM : 1.0;
+            lock (s_lastCoordLock)
+            {
+                s_shopUnitsPerMCacheByDb[db.UnmanagedObject] = new CachedUnitsEntry { NonAiVersion = nonAiVer, UnitsPerM = validUpm };
+            }
+            return validUpm;
         }
 
         internal static bool ResolveNearestWallAlignment(
@@ -2382,11 +2674,22 @@ namespace AIEngineer.AutoCAD
             List<Point2d> verts,
             List<ShopBoxNodeRecord> boxes)
         {
+            return CommitShopRouteFromUI(doc, cfg, verts, boxes, null);
+        }
+
+        internal static ShopRouteRecord CommitShopRouteFromUI(
+            Document doc,
+            ShopRouteConfig cfg,
+            List<Point2d> verts,
+            List<ShopBoxNodeRecord> boxes,
+            List<double> segmentBulges)
+        {
             ShopRouteRecord route = new ShopRouteRecord();
             route.RouteId = Guid.NewGuid().ToString("N").Substring(0, 8);
             route.CreatedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
             route.Config = cfg.Clone();
             route.Vertices = new List<Point2d>(verts ?? new List<Point2d>());
+            route.SegmentBulges = segmentBulges != null ? new List<double>(segmentBulges) : new List<double>();
             route.Boxes = new List<ShopBoxNodeRecord>(boxes ?? new List<ShopBoxNodeRecord>());
 
             if (doc != null && doc.Database != null)
@@ -2423,7 +2726,7 @@ namespace AIEngineer.AutoCAD
 
             List<ObjectId> created = new List<ObjectId>();
             List<ObjectId> erased = new List<ObjectId>();
-            MaterializeShopRouteInDwg(doc, route, true, true, created, erased);
+            MaterializeShopRouteInDwg(doc, route, true, cfg.AutoUpdateBoqOnDraw, created, erased);
             PushUndoEntry(doc, new CadUndoEntry
             {
                 ToolName = "electrical_shop_drawing",
@@ -2498,7 +2801,7 @@ namespace AIEngineer.AutoCAD
                 List<Point2d> eCenters;
                 List<double> eAngles;
                 Polyline masterPl = BuildFilletedRoutePolyline(
-                    route.Vertices, bendUnits, carrierLayer, carrierColor, skipFilletVerts, route.Config.ElbowStyle,
+                    route.Vertices, route.SegmentBulges, bendUnits, carrierLayer, carrierColor, skipFilletVerts, route.Config.ElbowStyle,
                     out tmpE90, out tmpE45, out tmpEOth, out eCenters, out eAngles);
 
                 double totalMasterDist = 0.0;
@@ -2631,17 +2934,14 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    bool hasVisualBreaks = route.VisualBreakIntervalsM != null && route.VisualBreakIntervalsM.Count > 0;
-                    if (!hasVisualBreaks)
+                    try
                     {
-                        try
-                        {
-                            sSum.RenderedVertCount = segPl.NumberOfVertices;
-                            sSum.RenderedStartPt = segPl.StartPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + segPl.StartPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
-                            sSum.RenderedEndPt = segPl.EndPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + segPl.EndPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
-                        }
-                        catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.SpanMeta", ex); }
+                        sSum.RenderedVertCount = segPl.NumberOfVertices;
+                        sSum.RenderedStartPt = segPl.StartPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + segPl.StartPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
+                        sSum.RenderedEndPt = segPl.EndPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + segPl.EndPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
+                        sSum.RenderedGeomSig = ComputePolylineGeomSig(segPl);
                     }
+                    catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.SpanMeta", ex); }
 
                     if (isTray)
                     {
@@ -3327,7 +3627,7 @@ namespace AIEngineer.AutoCAD
                     bool rIsTray = IsCarrierTrayOrLadder(r.Config.CarrierKind);
                     double bendU = GetEffectiveRouteBendM(r.Config, rIsTray) * unitsPerM;
                     int e90, e45, eO; List<Point2d> ec; List<double> ea;
-                    using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, null, r.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
+                    using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, r.SegmentBulges, bendU, "0", 30, null, r.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
                     {
                         if (tempPl.NumberOfVertices < 2) continue;
                         Point3d p3 = tempPl.GetClosestPointTo(new Point3d(clickPt.X, clickPt.Y, 0.0), false);
@@ -3459,7 +3759,7 @@ namespace AIEngineer.AutoCAD
                     bool rIsTray = IsCarrierTrayOrLadder(r.Config.CarrierKind);
                     double bendU = GetEffectiveRouteBendM(r.Config, rIsTray) * unitsPerM;
                     int e90, e45, eO; List<Point2d> ec; List<double> ea;
-                    using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, null, r.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
+                    using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, r.SegmentBulges, bendU, "0", 30, null, r.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
                     {
                         if (tempPl.NumberOfVertices < 2) continue;
                         Point3d p3 = tempPl.GetClosestPointTo(new Point3d(targetPt.X, targetPt.Y, 0.0), false);
@@ -3509,16 +3809,24 @@ namespace AIEngineer.AutoCAD
 
         private static List<Point2d> ExtractEditableSpineFromSpanPolyline(Polyline spl, double unitsPerM)
         {
+            List<double> dummyBulges;
+            return ExtractEditableSpineFromSpanPolyline(spl, unitsPerM, out dummyBulges);
+        }
+
+        private static List<Point2d> ExtractEditableSpineFromSpanPolyline(Polyline spl, double unitsPerM, out List<double> outBulges)
+        {
             List<Point2d> res = new List<Point2d>();
+            outBulges = new List<double>();
             if (spl == null || spl.NumberOfVertices < 2) return res;
             int n = spl.NumberOfVertices;
             double maxFilletChord = 0.65 * Math.Max(1e-6, unitsPerM);
 
             res.Add(spl.GetPoint2dAt(0));
+            outBulges.Add(spl.GetBulgeAt(0));
             for (int i = 1; i < n - 1; i++)
             {
                 double b = spl.GetBulgeAt(i);
-                if (Math.Abs(b) > 0.04 && i - 1 >= 0 && i + 2 < n)
+                if (Math.Abs(b) > 0.04 && i - 1 >= 0 && i + 2 < n && Math.Abs(spl.GetBulgeAt(i - 1)) <= 1e-4 && Math.Abs(spl.GetBulgeAt(i + 1)) <= 1e-4)
                 {
                     Point2d pPrev = spl.GetPoint2dAt(i - 1);
                     Point2d t1 = spl.GetPoint2dAt(i);
@@ -3536,6 +3844,7 @@ namespace AIEngineer.AutoCAD
                             if (corner.GetDistanceTo(t1) <= maxFilletChord && corner.GetDistanceTo(t2) <= maxFilletChord)
                             {
                                 res.Add(corner);
+                                outBulges.Add(0.0);
                                 i++; // skip t2
                                 continue;
                             }
@@ -3544,16 +3853,27 @@ namespace AIEngineer.AutoCAD
                 }
                 Point2d pt = spl.GetPoint2dAt(i);
                 if (res.Count == 0 || res[res.Count - 1].GetDistanceTo(pt) > 1e-3 * unitsPerM)
+                {
                     res.Add(pt);
+                    outBulges.Add(b);
+                }
             }
             Point2d endPt = spl.GetPoint2dAt(n - 1);
             if (res.Count == 0 || res[res.Count - 1].GetDistanceTo(endPt) > 1e-3 * unitsPerM)
+            {
                 res.Add(endPt);
+                outBulges.Add(0.0);
+            }
             return res;
         }
 
-        // Dynamic synchronization after MOVE / ROTATE / STRETCH / ERASE on tagged boxes, routes, or devices
+        // Dynamic synchronization after MOVE / ROTATE / STRETCH / FILLET / ERASE on tagged boxes, routes, or devices
         internal static int SynchronizeDynamicShopNetwork(Document doc, List<ObjectId> createdIds, List<ObjectId> erasedIds)
+        {
+            return SynchronizeDynamicShopNetwork(doc, createdIds, erasedIds, true);
+        }
+
+        internal static int SynchronizeDynamicShopNetwork(Document doc, List<ObjectId> createdIds, List<ObjectId> erasedIds, bool updateBoqTable)
         {
             if (doc == null || doc.Database == null) return 0;
             Database db = doc.Database;
@@ -3679,7 +3999,9 @@ namespace AIEngineer.AutoCAD
                             if (spl == null || spl.IsErased || spl.NumberOfVertices < 2) continue;
                             string curStart = spl.StartPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + spl.StartPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
                             string curEnd = spl.EndPoint.X.ToString("0.###", CultureInfo.InvariantCulture) + ":" + spl.EndPoint.Y.ToString("0.###", CultureInfo.InvariantCulture);
+                            string curSig = ComputePolylineGeomSig(spl);
                             if (spl.NumberOfVertices != spSum.RenderedVertCount ||
+                                (!string.IsNullOrEmpty(spSum.RenderedGeomSig) && curSig != spSum.RenderedGeomSig) ||
                                 (!string.IsNullOrEmpty(spSum.RenderedStartPt) && curStart != spSum.RenderedStartPt) ||
                                 (!string.IsNullOrEmpty(spSum.RenderedEndPt) && curEnd != spSum.RenderedEndPt))
                             {
@@ -3697,10 +4019,12 @@ namespace AIEngineer.AutoCAD
                                     db.TryGetObjectId(new Handle(shv), out spOid) && !spOid.IsNull && !spOid.IsErased)
                                 {
                                     Polyline spl = tr.GetObject(spOid, OpenMode.ForRead, false) as Polyline;
-                                    List<Point2d> edited = spl != null ? ExtractEditableSpineFromSpanPolyline(spl, unitsPerM) : null;
+                                    List<double> editedBulges = null;
+                                    List<Point2d> edited = spl != null ? ExtractEditableSpineFromSpanPolyline(spl, unitsPerM, out editedBulges) : null;
                                     if (edited != null && edited.Count >= 2)
                                     {
                                         r.Vertices = edited;
+                                        r.SegmentBulges = editedBulges ?? new List<double>();
                                         routeDirty = true;
                                     }
                                 }
@@ -3708,6 +4032,7 @@ namespace AIEngineer.AutoCAD
                             else
                             {
                                 List<Point2d> rebuilt = new List<Point2d>();
+                                List<double> rebuiltBulges = new List<double>();
                                 for (int spi = 0; spi < r.Spans.Count; spi++)
                                 {
                                     long shv; ObjectId spOid;
@@ -3715,13 +4040,18 @@ namespace AIEngineer.AutoCAD
                                         db.TryGetObjectId(new Handle(shv), out spOid) && !spOid.IsNull && !spOid.IsErased)
                                     {
                                         Polyline spl = tr.GetObject(spOid, OpenMode.ForRead, false) as Polyline;
-                                        List<Point2d> segVerts = spl != null ? ExtractEditableSpineFromSpanPolyline(spl, unitsPerM) : null;
+                                        List<double> segBulges = null;
+                                        List<Point2d> segVerts = spl != null ? ExtractEditableSpineFromSpanPolyline(spl, unitsPerM, out segBulges) : null;
                                         if (segVerts != null)
                                         {
                                             for (int vi = 0; vi < segVerts.Count; vi++)
                                             {
+                                                double vb = (segBulges != null && vi < segBulges.Count) ? segBulges[vi] : 0.0;
                                                 if (rebuilt.Count == 0 || rebuilt[rebuilt.Count - 1].GetDistanceTo(segVerts[vi]) > 0.05 * unitsPerM)
+                                                {
                                                     rebuilt.Add(segVerts[vi]);
+                                                    rebuiltBulges.Add(vb);
+                                                }
                                             }
                                         }
                                     }
@@ -3729,12 +4059,16 @@ namespace AIEngineer.AutoCAD
                                     {
                                         Point2d bxPt = new Point2d(r.Boxes[spi].X, r.Boxes[spi].Y);
                                         if (rebuilt.Count == 0 || rebuilt[rebuilt.Count - 1].GetDistanceTo(bxPt) > 0.02 * unitsPerM)
+                                        {
                                             rebuilt.Add(bxPt);
+                                            rebuiltBulges.Add(0.0);
+                                        }
                                     }
                                 }
                                 if (rebuilt.Count >= 2)
                                 {
                                     r.Vertices = rebuilt;
+                                    r.SegmentBulges = rebuiltBulges;
                                     routeDirty = true;
                                 }
                             }
@@ -3852,16 +4186,38 @@ namespace AIEngineer.AutoCAD
             {
                 RecomputeAllShopCrossingsGlobally(doc, createdIds, erasedIds);
             }
-            if (dirtyRoutes.Count > 0 || deletedRoutes.Count > 0 || stateMutated)
+            if (updateBoqTable && (dirtyRoutes.Count > 0 || deletedRoutes.Count > 0 || stateMutated))
             {
                 UpsertShopBoqTable(doc, createdIds, erasedIds, false);
             }
             return dirtyRoutes.Count + deletedRoutes.Count;
         }
 
-        // Builds cumulative per-route + purchase-summary BOQ sheets and renders in AutoCAD
+        private sealed class CachedMainExtentsEntry
+        {
+            public long NonAiVersion;
+            public bool HasExt;
+            public Extents3d Ext;
+        }
+
+        private static readonly Dictionary<IntPtr, CachedMainExtentsEntry> s_mainExtCacheByDb =
+            new Dictionary<IntPtr, CachedMainExtentsEntry>();
+
+        // Builds cumulative per-route + purchase-summary BOQ sheets and renders in AutoCAD (cached per DB mutation version)
         private static Extents3d? ComputeShopMainDrawingExtents(BlockTableRecord ms, Transaction tr)
         {
+            Database db = ms != null ? ms.Database : null;
+            long nonAiVer = db != null ? GetShopNonAiDbVersion(db) : 0L;
+            if (db != null && db.UnmanagedObject != IntPtr.Zero)
+            {
+                lock (s_lastCoordLock)
+                {
+                    CachedMainExtentsEntry cached;
+                    if (s_mainExtCacheByDb.TryGetValue(db.UnmanagedObject, out cached) && cached != null && cached.NonAiVersion == nonAiVer)
+                        return cached.HasExt ? (Extents3d?)cached.Ext : null;
+                }
+            }
+
             Extents3d? mainExt = null;
             int scanned = 0;
             foreach (ObjectId id in ms)
@@ -3884,6 +4240,19 @@ namespace AIEngineer.AutoCAD
                     }
                 }
                 catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.TagExtent", ex); }
+            }
+
+            if (db != null && db.UnmanagedObject != IntPtr.Zero)
+            {
+                lock (s_lastCoordLock)
+                {
+                    s_mainExtCacheByDb[db.UnmanagedObject] = new CachedMainExtentsEntry
+                    {
+                        NonAiVersion = nonAiVer,
+                        HasExt = mainExt.HasValue,
+                        Ext = mainExt.HasValue ? mainExt.Value : new Extents3d()
+                    };
+                }
             }
             return mainExt;
         }
@@ -4119,6 +4488,48 @@ namespace AIEngineer.AutoCAD
                 }
             }
 
+            // Underground / Buried trench takeoff (deduplicated per shared BankId so parallel conduits share 1 trench)
+            HashSet<string> talliedTrenchGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int ri = 0; ri < state.Routes.Count; ri++)
+            {
+                ShopRouteRecord r = state.Routes[ri];
+                if (r == null || !r.IsBuried || r.TrenchLengthM <= 0.05) continue;
+                string grp = !string.IsNullOrEmpty(r.BankId) ? ("BANK:" + r.BankId) : ("ROUTE:" + r.RouteId);
+                if (!talliedTrenchGroups.Add(grp)) continue;
+
+                string depthCm = Math.Round(r.Config.TrenchDepthM * 100.0).ToString("0", CultureInfo.InvariantCulture);
+                string widthCm = Math.Round(r.Config.TrenchWidthM * 100.0).ToString("0", CultureInfo.InvariantCulture);
+                string botCm = Math.Round(r.Config.SandBottomThicknessM * 100.0).ToString("0", CultureInfo.InvariantCulture);
+                string topCm = Math.Round(r.Config.SandTopThicknessM * 100.0).ToString("0", CultureInfo.InvariantCulture);
+
+                AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                    "طول مسار الحفر المدفون (عرض " + widthCm + "سم × عمق " + depthCm + "سم)",
+                    r.TrenchLengthM, "م.ط", "أعمال حفر ودفن تحت الأرض");
+                AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                    "حفر خندق كابلات/مواسير مدفونة (عمق " + depthCm + "سم × عرض " + widthCm + "سم)",
+                    r.ExcavationM3, "م³", "أعمال حفر ودفن تحت الأرض");
+                if (r.LowerSandM3 > 1e-4)
+                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                        "رملة ناعمة فرشة أسفل المواسير (سمك " + botCm + "سم)",
+                        r.LowerSandM3, "م³", "أعمال حفر ودفن تحت الأرض");
+                if (r.UpperSandM3 > 1e-4)
+                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                        "رملة ناعمة غطاء أعلى المواسير (سمك " + topCm + "سم)",
+                        r.UpperSandM3, "م³", "أعمال حفر ودفن تحت الأرض");
+                if (r.TotalSandM3 > 1e-4)
+                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                        "إجمالي الرمل الناعم المطلوب (فرشة + غطاء)",
+                        r.TotalSandM3, "م³", "أعمال حفر ودفن تحت الأرض");
+                if (r.BackfillM3 > 1e-4)
+                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                        "ردم ودمك ناتج الحفر فوق الرمل",
+                        r.BackfillM3, "م³", "أعمال حفر ودفن تحت الأرض");
+                if (r.WarningTapeM > 1e-4)
+                    AccumulateMat(qtyByMaterialKey, unitByMaterialKey, catByMaterialKey,
+                        "شريط تحذير كابلات مدفونة (Warning Tape)",
+                        r.WarningTapeM, "م.ط", "أعمال حفر ودفن تحت الأرض");
+            }
+
             CollectLiveDrawingDevicesForShopBoq(db, state, qtyByMaterialKey, unitByMaterialKey, catByMaterialKey);
 
             if (state.TrayFittings != null)
@@ -4145,7 +4556,7 @@ namespace AIEngineer.AutoCAD
                 string k = keys[i];
                 double val = qtyByMaterialKey[k];
                 string unit = unitByMaterialKey[k];
-                string formatted = unit == "م.ط"
+                string formatted = (unit == "م.ط" || unit == "م³")
                     ? val.ToString("0.00", CultureInfo.InvariantCulture)
                     : Math.Ceiling(val).ToString("0", CultureInfo.InvariantCulture);
                 summarySheet.Rows.Add(new List<string> { k, catByMaterialKey[k], formatted, unit });
@@ -4209,9 +4620,11 @@ namespace AIEngineer.AutoCAD
                     BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
                     BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
                     int scanned = 0;
+                    Autodesk.AutoCAD.Runtime.RXClass blockRefClass = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
                     foreach (ObjectId id in ms)
                     {
                         if (++scanned > 40000) break;
+                        if (id.IsErased || !id.ObjectClass.IsDerivedFrom(blockRefClass)) continue;
                         Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                         if (ent == null || ent.IsErased) continue;
                         if (IsAiAnnotationLayer(ent.Layer) || IsLegendOrHighlightLayer(ent.Layer)) continue;
@@ -4320,7 +4733,7 @@ namespace AIEngineer.AutoCAD
                         bool rIsTray = IsCarrierTrayOrLadder(r.Config.CarrierKind);
                         double bendU = GetEffectiveRouteBendM(r.Config, rIsTray) * unitsPerM;
                         int e90, e45, eO; List<Point2d> ec; List<double> ea;
-                        using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, bendU, "0", 30, null, r.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
+                        using (Polyline tempPl = BuildFilletedRoutePolyline(r.Vertices, r.SegmentBulges, bendU, "0", 30, null, r.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
                         {
                             if (tempPl.NumberOfVertices < 2) continue;
                             Point3d p3 = tempPl.GetClosestPointTo(new Point3d(nearPt.Value.X, nearPt.Value.Y, 0.0), false);
@@ -5587,6 +6000,850 @@ namespace AIEngineer.AutoCAD
             return result;
         }
 
+        internal static bool TrySplitShopRouteAtPoint(
+            Document doc,
+            string routeId,
+            Point2d clickPt,
+            out ShopRouteRecord partA,
+            out ShopRouteRecord partB,
+            out string statusMsg)
+        {
+            return TrySplitShopRouteAtPoint(doc, routeId, clickPt, true, out partA, out partB, out statusMsg);
+        }
+
+        internal static bool TrySplitShopRouteAtPoint(
+            Document doc,
+            string routeId,
+            Point2d clickPt,
+            bool updateBoq,
+            out ShopRouteRecord partA,
+            out ShopRouteRecord partB,
+            out string statusMsg)
+        {
+            partA = null;
+            partB = null;
+            statusMsg = "";
+            if (doc == null || doc.Database == null)
+            {
+                statusMsg = "لا توجد لوحة أوتوكاد مفتوحة.";
+                return false;
+            }
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+            if (state.Routes.Count == 0)
+            {
+                statusMsg = "لا توجد مسارات شوب دروينج مسجلة لفصلها.";
+                return false;
+            }
+
+            ShopRouteRecord target = !string.IsNullOrWhiteSpace(routeId)
+                ? FindBestShopRouteTarget(db, state, routeId, clickPt, null, null)
+                : FindBestShopRouteTarget(db, state, null, clickPt, null, null);
+            if (target == null || target.Vertices == null || target.Vertices.Count < 2)
+            {
+                statusMsg = "لم يتم العثور على مسار شوب دروينج قريب من نقطة الفصل.";
+                return false;
+            }
+
+            // Project click point onto actual route vertices (or curved span polyline mapped to spine segments)
+            List<Point2d> spine = target.Vertices;
+            int bestSeg = 0;
+            Point2d splitPt = spine[0];
+            double bestDistSq = double.MaxValue;
+            double totalSpineLen = 0.0;
+            List<double> cumLen = new List<double> { 0.0 };
+
+            for (int si = 0; si < spine.Count - 1; si++)
+            {
+                Point2d a = spine[si];
+                Point2d b = spine[si + 1];
+                double dx = b.X - a.X, dy = b.Y - a.Y;
+                double segLen = Math.Sqrt(dx * dx + dy * dy);
+                totalSpineLen += segLen;
+                cumLen.Add(totalSpineLen);
+                if (segLen < 1e-6) continue;
+                double t = Math.Max(0.0, Math.Min(1.0, ((clickPt.X - a.X) * dx + (clickPt.Y - a.Y) * dy) / (segLen * segLen)));
+                Point2d cand = new Point2d(a.X + t * dx, a.Y + t * dy);
+                double d2 = (cand.X - clickPt.X) * (cand.X - clickPt.X) + (cand.Y - clickPt.Y) * (cand.Y - clickPt.Y);
+                if (d2 < bestDistSq)
+                {
+                    bestDistSq = d2;
+                    bestSeg = si;
+                    splitPt = cand;
+                }
+            }
+
+            // Also check curved filleted geometry distance if user clicked directly on a smooth elbow curve
+            bool clickedOnFilletCorner = false;
+            try
+            {
+                bool rIsTray = IsCarrierTrayOrLadder(target.Config.CarrierKind);
+                double bendU = GetEffectiveRouteBendM(target.Config, rIsTray) * unitsPerM;
+                int e90, e45, eO; List<Point2d> ec; List<double> ea;
+                using (Polyline curvPl = BuildFilletedRoutePolyline(spine, target.SegmentBulges, bendU, "0", 30, null, target.Config.ElbowStyle, out e90, out e45, out eO, out ec, out ea))
+                {
+                    if (curvPl.NumberOfVertices >= 2)
+                    {
+                        Point3d cp = curvPl.GetClosestPointTo(new Point3d(clickPt.X, clickPt.Y, 0.0), false);
+                        double curveDist = cp.DistanceTo(new Point3d(clickPt.X, clickPt.Y, 0.0));
+                        if (curveDist * curveDist < bestDistSq * 0.85 || (target.SegmentBulges != null && target.SegmentBulges.Count > 0))
+                        {
+                            Point2d cp2 = new Point2d(cp.X, cp.Y);
+                            bool hasBulges = target.SegmentBulges != null && target.SegmentBulges.Count > 0;
+                            if (!hasBulges)
+                            {
+                                for (int ci = 1; ci < spine.Count - 1; ci++)
+                                {
+                                    if (spine[ci].GetDistanceTo(cp2) <= Math.Max(bendU * 1.4, 0.35 * unitsPerM))
+                                    {
+                                        splitPt = spine[ci];
+                                        bestSeg = ci - 1;
+                                        clickedOnFilletCorner = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!clickedOnFilletCorner)
+                            {
+                                splitPt = cp2;
+                                try
+                                {
+                                    double prm = curvPl.GetParameterAtPoint(cp);
+                                    int cSeg = Math.Max(0, Math.Min(spine.Count - 2, (int)Math.Floor(prm)));
+                                    if (hasBulges && cSeg < target.SegmentBulges.Count && Math.Abs(target.SegmentBulges[cSeg]) > 1e-4)
+                                        bestSeg = cSeg;
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.SplitCurveProject", ex); }
+
+            double endTolU = Math.Max(0.05 * unitsPerM, 1e-3);
+            double splitStationU = cumLen[bestSeg] + spine[bestSeg].GetDistanceTo(splitPt);
+            if (splitStationU <= endTolU || splitStationU >= totalSpineLen - endTolU)
+            {
+                statusMsg = "نقطة الفصل قريبة جداً من بداية أو نهاية المسار. اضغط داخل منتصف المسار أو على الكيرف.";
+                return false;
+            }
+
+            List<Point2d> vertsA = new List<Point2d>();
+            List<double> bulgesA = new List<double>();
+            List<Point2d> vertsB = new List<Point2d>();
+            List<double> bulgesB = new List<double>();
+
+            double segOrigLen = spine[bestSeg].GetDistanceTo(spine[bestSeg + 1]);
+            double splitOrigBulge = (target.SegmentBulges != null && bestSeg < target.SegmentBulges.Count) ? target.SegmentBulges[bestSeg] : 0.0;
+            double frac = Math.Abs(splitOrigBulge) > 1e-4
+                ? ComputeArcSweepFraction(spine[bestSeg], spine[bestSeg + 1], splitOrigBulge, splitPt)
+                : (segOrigLen > 1e-6 ? Math.Max(0.05, Math.Min(0.95, spine[bestSeg].GetDistanceTo(splitPt) / segOrigLen)) : 0.5);
+            double bA = Math.Abs(splitOrigBulge) > 1e-4 ? Math.Tan(Math.Atan(splitOrigBulge) * frac) : 0.0;
+            double bB = Math.Abs(splitOrigBulge) > 1e-4 ? Math.Tan(Math.Atan(splitOrigBulge) * (1.0 - frac)) : 0.0;
+
+            for (int i = 0; i <= bestSeg; i++)
+            {
+                vertsA.Add(spine[i]);
+                double sb = (target.SegmentBulges != null && i < target.SegmentBulges.Count) ? target.SegmentBulges[i] : 0.0;
+                bulgesA.Add(i == bestSeg ? bA : sb);
+            }
+            if (vertsA[vertsA.Count - 1].GetDistanceTo(splitPt) > 1e-3)
+            {
+                vertsA.Add(splitPt);
+                bulgesA.Add(0.0);
+            }
+
+            vertsB.Add(splitPt);
+            bulgesB.Add(bB);
+            for (int i = bestSeg + 1; i < spine.Count; i++)
+            {
+                if (vertsB[vertsB.Count - 1].GetDistanceTo(spine[i]) > 1e-3)
+                {
+                    vertsB.Add(spine[i]);
+                    double sb = (target.SegmentBulges != null && i < target.SegmentBulges.Count) ? target.SegmentBulges[i] : 0.0;
+                    bulgesB.Add(sb);
+                }
+            }
+
+            if (vertsA.Count < 2 || vertsB.Count < 2)
+            {
+                statusMsg = "تعذر تقسيم المسار عند هذه النقطة.";
+                return false;
+            }
+
+            List<ShopBoxNodeRecord> boxesA = new List<ShopBoxNodeRecord>();
+            List<ShopBoxNodeRecord> boxesB = new List<ShopBoxNodeRecord>();
+            if (target.Boxes != null)
+            {
+                for (int bi = 0; bi < target.Boxes.Count; bi++)
+                {
+                    ShopBoxNodeRecord bx = target.Boxes[bi];
+                    if (bx == null) continue;
+                    double stU = bx.StationAlongRouteUnits > 0.0
+                        ? bx.StationAlongRouteUnits
+                        : ComputeStationAlongVertices(spine, new Point2d(bx.X, bx.Y));
+                    if (stU <= splitStationU + 1e-3)
+                        boxesA.Add(bx);
+                    else
+                        boxesB.Add(bx);
+                }
+            }
+
+            List<ObjectId> created = new List<ObjectId>();
+            List<ObjectId> erased = new List<ObjectId>();
+            using (Transaction trDel = db.TransactionManager.StartTransaction())
+            {
+                EraseHandlesSafe(db, trDel, target.SpanHandles, erased);
+                EraseHandlesSafe(db, trDel, target.FittingHandles, erased);
+                EraseHandlesSafe(db, trDel, target.TagHandles, erased);
+                EraseHandlesSafe(db, trDel, target.CrossingArcHandles, erased);
+                if (!string.IsNullOrEmpty(target.BlockHandle))
+                    EraseHandlesSafe(db, trDel, new string[] { target.BlockHandle }, erased);
+                trDel.Commit();
+            }
+
+            target.Vertices = vertsA;
+            target.SegmentBulges = bulgesA;
+            target.Boxes = boxesA;
+            target.SpanHandles.Clear();
+            target.FittingHandles.Clear();
+            target.TagHandles.Clear();
+            target.CrossingArcHandles.Clear();
+            target.VisualBreakIntervalsM.Clear();
+            target.BlockHandle = "";
+
+            ShopRouteRecord second = new ShopRouteRecord();
+            second.RouteId = Guid.NewGuid().ToString("N").Substring(0, 8);
+            second.CreatedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+            second.Config = target.Config.Clone();
+            second.Config.RouteId = second.RouteId;
+            if (!string.IsNullOrWhiteSpace(second.Config.CircuitName) && !second.Config.CircuitName.EndsWith("-B", StringComparison.OrdinalIgnoreCase))
+                second.Config.CircuitName = second.Config.CircuitName + "-B";
+            second.Vertices = vertsB;
+            second.SegmentBulges = bulgesB;
+            second.Boxes = boxesB;
+
+            int origIdx = state.Routes.IndexOf(target);
+            if (origIdx >= 0 && origIdx + 1 <= state.Routes.Count)
+                state.Routes.Insert(origIdx + 1, second);
+            else
+                state.Routes.Add(second);
+
+            MaterializeShopRouteInDwg(doc, target, true, false, created, erased, true);
+            MaterializeShopRouteInDwg(doc, second, true, updateBoq, created, erased, true);
+
+            PushUndoEntry(doc, new CadUndoEntry
+            {
+                ToolName = "electrical_shop_drawing",
+                Summary = "Split Route into 2 Independent Parts (" + target.Config.PanelName + "/" + target.Config.CircuitName + ")",
+                CreatedIds = created,
+                ErasedIds = erased
+            });
+
+            partA = target;
+            partB = second;
+            statusMsg = string.Format(CultureInfo.InvariantCulture,
+                "تم فصل المسار بنجاح إلى جزئين مستقلين: [{0} بطول {1:0.00}م] و [{2} بطول {3:0.00}م] مع تحديث الحصر BOQ.",
+                target.Config.CircuitName, target.TotalHorizontalM,
+                second.Config.CircuitName, second.TotalHorizontalM);
+            return true;
+        }
+
+        private static double ComputeStationAlongVertices(List<Point2d> verts, Point2d pt)
+        {
+            if (verts == null || verts.Count < 2) return 0.0;
+            double bestD2 = double.MaxValue;
+            double bestStation = 0.0;
+            double cum = 0.0;
+            for (int i = 0; i < verts.Count - 1; i++)
+            {
+                Point2d a = verts[i];
+                Point2d b = verts[i + 1];
+                double dx = b.X - a.X, dy = b.Y - a.Y;
+                double len = Math.Sqrt(dx * dx + dy * dy);
+                if (len > 1e-6)
+                {
+                    double t = Math.Max(0.0, Math.Min(1.0, ((pt.X - a.X) * dx + (pt.Y - a.Y) * dy) / (len * len)));
+                    Point2d p = new Point2d(a.X + t * dx, a.Y + t * dy);
+                    double d2 = (p.X - pt.X) * (p.X - pt.X) + (p.Y - pt.Y) * (p.Y - pt.Y);
+                    if (d2 < bestD2)
+                    {
+                        bestD2 = d2;
+                        bestStation = cum + t * len;
+                    }
+                }
+                cum += len;
+            }
+            return bestStation;
+        }
+
+        internal static int TryRecoverNativeBreakRoutes(Document doc, List<ObjectId> createdIds, List<ObjectId> erasedIds)
+        {
+            if (doc == null || doc.Database == null) return 0;
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+            if (state.Routes.Count == 0) return 0;
+
+            HashSet<string> knownSpanHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int ri = 0; ri < state.Routes.Count; ri++)
+            {
+                ShopRouteRecord rr = state.Routes[ri];
+                if (rr.SpanHandles == null) continue;
+                for (int si = 0; si < rr.SpanHandles.Count; si++)
+                {
+                    if (!string.IsNullOrWhiteSpace(rr.SpanHandles[si]))
+                        knownSpanHandles.Add(rr.SpanHandles[si].Trim());
+                }
+            }
+
+            Autodesk.AutoCAD.Runtime.RXClass polyRx = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Polyline));
+            List<KeyValuePair<ObjectId, List<Point2d>>> orphanPolys = new List<KeyValuePair<ObjectId, List<Point2d>>>();
+
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                BlockTable bt = tr.GetObject(db.BlockTableId, OpenMode.ForRead) as BlockTable;
+                BlockTableRecord ms = tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead) as BlockTableRecord;
+                foreach (ObjectId oid in ms)
+                {
+                    if (oid.IsNull || oid.IsErased || !oid.ObjectClass.IsDerivedFrom(polyRx)) continue;
+                    Polyline pl = tr.GetObject(oid, OpenMode.ForRead, false) as Polyline;
+                    if (pl == null || pl.IsErased || pl.NumberOfVertices < 2) continue;
+                    if (!string.Equals(pl.Layer, ShopRouteLayer, StringComparison.OrdinalIgnoreCase)) continue;
+                    string hStr = pl.Handle.ToString();
+                    if (knownSpanHandles.Contains(hStr)) continue;
+
+                    List<Point2d> pts = new List<Point2d>();
+                    for (int vi = 0; vi < pl.NumberOfVertices; vi++)
+                        pts.Add(pl.GetPoint2dAt(vi));
+                    orphanPolys.Add(new KeyValuePair<ObjectId, List<Point2d>>(oid, pts));
+                }
+                tr.Commit();
+            }
+
+            if (orphanPolys.Count == 0) return 0;
+
+            double matchTol = Math.Max(0.25 * unitsPerM, 1e-2);
+            double endTol = Math.Max(0.15 * unitsPerM, 1e-2);
+            List<ShopRouteRecord> snapshot = new List<ShopRouteRecord>(state.Routes);
+            int recovered = 0;
+
+            for (int oi = 0; oi < orphanPolys.Count; oi++)
+            {
+                ObjectId orphanId = orphanPolys[oi].Key;
+                List<Point2d> opts = orphanPolys[oi].Value;
+                if (opts.Count < 2) continue;
+                Point2d oStart = opts[0];
+                Point2d oEnd = opts[opts.Count - 1];
+                Point2d oMid = opts[opts.Count / 2];
+
+                ShopRouteRecord matchedRoute = null;
+                double bestErr = double.MaxValue;
+                for (int ri = 0; ri < snapshot.Count; ri++)
+                {
+                    ShopRouteRecord cand = snapshot[ri];
+                    if (cand.Vertices == null || cand.Vertices.Count < 2) continue;
+                    double dS = DistanceToPolylineSegments(cand.Vertices, oStart);
+                    double dE = DistanceToPolylineSegments(cand.Vertices, oEnd);
+                    double dM = DistanceToPolylineSegments(cand.Vertices, oMid);
+                    double err = Math.Max(dS, Math.Max(dE, dM));
+                    if (err <= matchTol && err < bestErr)
+                    {
+                        bestErr = err;
+                        matchedRoute = cand;
+                    }
+                }
+
+                if (matchedRoute == null) continue;
+
+                Point2d rStart = matchedRoute.Vertices[0];
+                Point2d rEnd = matchedRoute.Vertices[matchedRoute.Vertices.Count - 1];
+                Point2d splitPt;
+                bool startInterior = oStart.GetDistanceTo(rStart) > endTol && oStart.GetDistanceTo(rEnd) > endTol;
+                bool endInterior = oEnd.GetDistanceTo(rStart) > endTol && oEnd.GetDistanceTo(rEnd) > endTol;
+                if (startInterior && !endInterior) splitPt = oStart;
+                else if (endInterior && !startInterior) splitPt = oEnd;
+                else if (startInterior) splitPt = oStart;
+                else splitPt = oMid;
+
+                try
+                {
+                    using (Transaction tr = db.TransactionManager.StartTransaction())
+                    {
+                        Entity ent = tr.GetObject(orphanId, OpenMode.ForWrite, false) as Entity;
+                        if (ent != null && !ent.IsErased) ent.Erase(true);
+                        tr.Commit();
+                    }
+                }
+                catch { }
+
+                ShopRouteRecord partA;
+                ShopRouteRecord partB;
+                string splitMsg;
+                if (TrySplitShopRouteAtPoint(doc, matchedRoute.RouteId, splitPt, out partA, out partB, out splitMsg))
+                {
+                    recovered++;
+                    snapshot = new List<ShopRouteRecord>(GetOrLoadShopState(db).Routes);
+                }
+            }
+
+            return recovered;
+        }
+
+        private static double DistanceToPolylineSegments(List<Point2d> verts, Point2d pt)
+        {
+            if (verts == null || verts.Count < 2) return double.MaxValue;
+            double best = double.MaxValue;
+            for (int i = 0; i < verts.Count - 1; i++)
+            {
+                Point2d a = verts[i];
+                Point2d b = verts[i + 1];
+                double dx = b.X - a.X, dy = b.Y - a.Y;
+                double len2 = dx * dx + dy * dy;
+                double t = len2 > 1e-12 ? Math.Max(0.0, Math.Min(1.0, ((pt.X - a.X) * dx + (pt.Y - a.Y) * dy) / len2)) : 0.0;
+                Point2d proj = new Point2d(a.X + t * dx, a.Y + t * dy);
+                double d = proj.GetDistanceTo(pt);
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        internal static double ComputeThreePointArcBulge(Point2d pStart, Point2d pMid, Point2d pEnd)
+        {
+            double ax = pStart.X, ay = pStart.Y;
+            double bx = pMid.X, by = pMid.Y;
+            double cx = pEnd.X, cy = pEnd.Y;
+            double d = 2.0 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+            if (Math.Abs(d) < 1e-8) return 0.0; // collinear -> straight line
+
+            double a2 = ax * ax + ay * ay;
+            double b2 = bx * bx + by * by;
+            double c2 = cx * cx + cy * cy;
+            double ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+            double uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+
+            double aStart = Math.Atan2(ay - uy, ax - ux);
+            double aMid = Math.Atan2(by - uy, bx - ux);
+            double aEnd = Math.Atan2(cy - uy, cx - ux);
+
+            // Check orientation: is cross product > 0 (CCW) or < 0 (CW)?
+            bool isCcw = ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) > 0.0;
+            double sweep = isCcw ? (aEnd - aStart) : (aStart - aEnd);
+            while (sweep <= 0.0) sweep += 2.0 * Math.PI;
+            while (sweep > 2.0 * Math.PI) sweep -= 2.0 * Math.PI;
+
+            double midDelta = isCcw ? (aMid - aStart) : (aStart - aMid);
+            while (midDelta < 0.0) midDelta += 2.0 * Math.PI;
+            while (midDelta >= 2.0 * Math.PI) midDelta -= 2.0 * Math.PI;
+            if (midDelta > sweep)
+                sweep = 2.0 * Math.PI - sweep;
+
+            double bulge = Math.Tan(sweep * 0.25);
+            return isCcw ? bulge : -bulge;
+        }
+
+        private static double ComputeArcSweepFraction(Point2d pA, Point2d pB, double bulge, Point2d pt)
+        {
+            if (Math.Abs(bulge) < 1e-4) return 0.5;
+            double dx = pB.X - pA.X, dy = pB.Y - pA.Y;
+            double chord = Math.Sqrt(dx * dx + dy * dy);
+            if (chord < 1e-6) return 0.5;
+            double halfC = chord * 0.5;
+            double nx = -dy / chord, ny = dx / chord;
+            double cotHalf = (1.0 - bulge * bulge) / (2.0 * bulge);
+            double cx = (pA.X + pB.X) * 0.5 + nx * halfC * cotHalf;
+            double cy = (pA.Y + pB.Y) * 0.5 + ny * halfC * cotHalf;
+
+            double a0 = Math.Atan2(pA.Y - cy, pA.X - cx);
+            double aP = Math.Atan2(pt.Y - cy, pt.X - cx);
+            double totalSweep = 4.0 * Math.Atan(bulge);
+            double delta = aP - a0;
+            if (totalSweep > 0)
+            {
+                while (delta < 0) delta += 2.0 * Math.PI;
+                while (delta > 2.0 * Math.PI) delta -= 2.0 * Math.PI;
+            }
+            else
+            {
+                while (delta > 0) delta -= 2.0 * Math.PI;
+                while (delta < -2.0 * Math.PI) delta += 2.0 * Math.PI;
+            }
+            double frac = delta / totalSweep;
+            return Math.Max(0.05, Math.Min(0.95, frac));
+        }
+
+        internal static bool TryCreateRouteFromCadCurve(
+            Document doc,
+            ObjectId curveId,
+            Point2d? sideClickPt,
+            double? explicitOffsetM,
+            ShopRouteConfig cfg,
+            bool updateBoq,
+            out ShopRouteRecord outRoute,
+            out string statusMsg)
+        {
+            outRoute = null;
+            statusMsg = "";
+            if (doc == null || doc.Database == null || curveId.IsNull || curveId.IsErased)
+            {
+                statusMsg = "لم يتم تحديد خط أو منحنى صالح.";
+                return false;
+            }
+            Database db = doc.Database;
+            double unitsPerM = GetShopUnitsPerMeters(db);
+
+            List<Point2d> verts = new List<Point2d>();
+            List<double> bulges = new List<double>();
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                Curve srcCurve = tr.GetObject(curveId, OpenMode.ForRead, false) as Curve;
+                if (srcCurve == null || srcCurve.IsErased)
+                {
+                    statusMsg = "العنصر المختار ليس خطاً أو منحنى صالحاً.";
+                    return false;
+                }
+
+                Curve targetCurve = srcCurve;
+                Curve offsetOwned = null;
+                try
+                {
+                    double offsetDistU = 0.0;
+                    if (explicitOffsetM.HasValue && Math.Abs(explicitOffsetM.Value) > 1e-4)
+                        offsetDistU = Math.Abs(explicitOffsetM.Value) * unitsPerM;
+                    else if (sideClickPt.HasValue)
+                    {
+                        Point3d cp = srcCurve.GetClosestPointTo(new Point3d(sideClickPt.Value.X, sideClickPt.Value.Y, 0.0), false);
+                        offsetDistU = cp.DistanceTo(new Point3d(sideClickPt.Value.X, sideClickPt.Value.Y, 0.0));
+                    }
+
+                    if (offsetDistU > 0.02 * unitsPerM)
+                    {
+                        DBObjectCollection candPos = null;
+                        DBObjectCollection candNeg = null;
+                        try { candPos = srcCurve.GetOffsetCurves(offsetDistU); } catch { }
+                        try { candNeg = srcCurve.GetOffsetCurves(-offsetDistU); } catch { }
+
+                        Curve bestOff = null;
+                        double bestOffDist = double.MaxValue;
+                        foreach (DBObjectCollection col in new DBObjectCollection[] { candPos, candNeg })
+                        {
+                            if (col == null) continue;
+                            foreach (DBObject dbo in col)
+                            {
+                                Curve cc = dbo as Curve;
+                                if (cc == null) { dbo.Dispose(); continue; }
+                                if (sideClickPt.HasValue)
+                                {
+                                    Point3d cp = cc.GetClosestPointTo(new Point3d(sideClickPt.Value.X, sideClickPt.Value.Y, 0.0), false);
+                                    double d = cp.DistanceTo(new Point3d(sideClickPt.Value.X, sideClickPt.Value.Y, 0.0));
+                                    if (d < bestOffDist)
+                                    {
+                                        if (bestOff != null) bestOff.Dispose();
+                                        bestOffDist = d;
+                                        bestOff = cc;
+                                        continue;
+                                    }
+                                }
+                                else if (bestOff == null)
+                                {
+                                    bestOff = cc;
+                                    continue;
+                                }
+                                cc.Dispose();
+                            }
+                        }
+                        if (bestOff != null)
+                        {
+                            offsetOwned = bestOff;
+                            targetCurve = bestOff;
+                        }
+                    }
+
+                    if (targetCurve is Polyline)
+                    {
+                        Polyline pl = (Polyline)targetCurve;
+                        for (int i = 0; i < pl.NumberOfVertices; i++)
+                        {
+                            verts.Add(pl.GetPoint2dAt(i));
+                            bulges.Add(pl.GetBulgeAt(i));
+                        }
+                        if (pl.Closed && verts.Count >= 2)
+                        {
+                            verts.Add(pl.GetPoint2dAt(0));
+                            bulges.Add(0.0);
+                        }
+                    }
+                    else if (targetCurve is Arc)
+                    {
+                        Arc arc = (Arc)targetCurve;
+                        double sweep = arc.TotalAngle;
+                        double b = Math.Tan(sweep * 0.25) * (arc.Normal.Z < 0 ? -1.0 : 1.0);
+                        verts.Add(new Point2d(arc.StartPoint.X, arc.StartPoint.Y));
+                        bulges.Add(b);
+                        verts.Add(new Point2d(arc.EndPoint.X, arc.EndPoint.Y));
+                        bulges.Add(0.0);
+                    }
+                    else
+                    {
+                        double totalLen = 0.0;
+                        try { totalLen = targetCurve.GetDistanceAtParameter(targetCurve.EndParam); } catch { totalLen = 0.0; }
+                        if (totalLen > 1e-4)
+                        {
+                            int segs = (targetCurve is Line) ? 1 : Math.Max(6, Math.Min(36, (int)Math.Ceiling(totalLen / Math.Max(0.5 * unitsPerM, 1e-3))));
+                            for (int si = 0; si <= segs; si++)
+                            {
+                                double d = (totalLen * si) / segs;
+                                Point3d p = targetCurve.GetPointAtDist(Math.Min(totalLen, Math.Max(0.0, d)));
+                                verts.Add(new Point2d(p.X, p.Y));
+                                bulges.Add(0.0);
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    if (offsetOwned != null) offsetOwned.Dispose();
+                }
+                tr.Commit();
+            }
+
+            if (verts.Count < 2)
+            {
+                statusMsg = "تعذر استخراج نقاط المنحنى.";
+                return false;
+            }
+
+            ShopRouteConfig runCfg = (cfg != null ? cfg : ShopRouteConfig.CreateDefault()).Clone();
+            runCfg.AutoUpdateBoqOnDraw = updateBoq;
+            outRoute = CommitShopRouteFromUI(doc, runCfg, verts, null, bulges);
+            statusMsg = string.Format(CultureInfo.InvariantCulture,
+                "تم تتبع المنحنى وإنشاء مسار {0}/{1} بطول {2:0.00}م ({3} أعواد {4:0.##}م).",
+                outRoute.Config.PanelName, outRoute.Config.CircuitName, outRoute.TotalHorizontalM,
+                outRoute.TotalSticksWithOffcutReuse, outRoute.Config.StandardStickLengthM);
+            return true;
+        }
+
+        private static Dictionary<string, object> ExecuteConfigureOrUpdateShopRoutesAction(
+            Document doc,
+            Dictionary<string, object> args,
+            bool updateExistingRoutes)
+        {
+            if (doc == null || doc.Database == null)
+                return Err("لا يوجد مستند أوتوكاد نشط.");
+            Database db = doc.Database;
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+
+            Action<ShopRouteConfig> applyArgsToCfg = delegate(ShopRouteConfig cfg)
+            {
+                if (cfg == null || args == null) return;
+                if (args.ContainsKey("panel_name") && args["panel_name"] != null) cfg.PanelName = GetStr(args, "panel_name") ?? cfg.PanelName;
+                if (args.ContainsKey("circuit_name") && args["circuit_name"] != null) cfg.CircuitName = GetStr(args, "circuit_name") ?? cfg.CircuitName;
+                if (args.ContainsKey("carrier_kind") && args["carrier_kind"] != null) cfg.CarrierKind = GetStr(args, "carrier_kind") ?? cfg.CarrierKind;
+                if (args.ContainsKey("conduit_type") && args["conduit_type"] != null) cfg.ConduitType = GetStr(args, "conduit_type") ?? cfg.ConduitType;
+                if (args.ContainsKey("conduit_diameter_mm") && args["conduit_diameter_mm"] != null) cfg.ConduitDiameterMm = Math.Max(10.0, GetDouble(args, "conduit_diameter_mm", cfg.ConduitDiameterMm));
+                if (args.ContainsKey("tray_width_mm") && args["tray_width_mm"] != null) cfg.TrayWidthMm = Math.Max(25.0, GetDouble(args, "tray_width_mm", cfg.TrayWidthMm));
+                if (args.ContainsKey("tray_height_mm") && args["tray_height_mm"] != null) cfg.TrayHeightMm = Math.Max(25.0, GetDouble(args, "tray_height_mm", cfg.TrayHeightMm));
+                if (args.ContainsKey("standard_stick_m") && args["standard_stick_m"] != null) cfg.StandardStickLengthM = Math.Max(0.5, GetDouble(args, "standard_stick_m", cfg.StandardStickLengthM));
+                if (args.ContainsKey("clamp_spacing_m") && args["clamp_spacing_m"] != null) cfg.ClampSpacingM = Math.Max(0.3, GetDouble(args, "clamp_spacing_m", cfg.ClampSpacingM));
+                if (args.ContainsKey("conduit_line_width_mm") && args["conduit_line_width_mm"] != null) cfg.ConduitLineWidthMm = Math.Max(0.0, Math.Min(500.0, GetDouble(args, "conduit_line_width_mm", cfg.ConduitLineWidthMm)));
+                if (args.ContainsKey("elbow_radius_m") && args["elbow_radius_m"] != null)
+                {
+                    cfg.ElbowRadiusM = Math.Max(0.005, GetDouble(args, "elbow_radius_m", cfg.ElbowRadiusM));
+                    cfg.CustomElbowRadius = true;
+                }
+                if (args.ContainsKey("elbow_style") && args["elbow_style"] != null) cfg.ElbowStyle = GetStr(args, "elbow_style") ?? cfg.ElbowStyle;
+                if (args.ContainsKey("installation_type") && args["installation_type"] != null)
+                {
+                    string iv = (GetStr(args, "installation_type") ?? "").Trim().ToLowerInvariant();
+                    cfg.InstallationType = (iv == "buried" || iv == "underground") ? "buried" : "surface";
+                }
+                if (args.ContainsKey("trench_depth_m") && args["trench_depth_m"] != null)
+                {
+                    cfg.TrenchDepthM = Math.Max(0.10, GetDouble(args, "trench_depth_m", cfg.TrenchDepthM));
+                    cfg.InstallationType = "buried";
+                }
+                if (args.ContainsKey("trench_width_m") && args["trench_width_m"] != null)
+                    cfg.TrenchWidthM = Math.Max(0.15, GetDouble(args, "trench_width_m", cfg.TrenchWidthM));
+                if (args.ContainsKey("sand_bottom_m") && args["sand_bottom_m"] != null)
+                {
+                    cfg.SandBottomThicknessM = Math.Max(0.0, GetDouble(args, "sand_bottom_m", cfg.SandBottomThicknessM));
+                    cfg.InstallationType = "buried";
+                }
+                if (args.ContainsKey("sand_top_m") && args["sand_top_m"] != null)
+                {
+                    cfg.SandTopThicknessM = Math.Max(0.0, GetDouble(args, "sand_top_m", cfg.SandTopThicknessM));
+                    cfg.InstallationType = "buried";
+                }
+                if (args.ContainsKey("include_warning_tape"))
+                    cfg.IncludeWarningTape = GetBool(args, "include_warning_tape", cfg.IncludeWarningTape);
+
+                if (args.ContainsKey("conductor_mode") && args["conductor_mode"] != null)
+                {
+                    cfg.ConductorMode = GetStr(args, "conductor_mode") ?? cfg.ConductorMode;
+                    cfg.WorkMode = string.Equals(cfg.ConductorMode, "cable", StringComparison.OrdinalIgnoreCase) ? "cable" : "wires";
+                }
+                if (args.ContainsKey("cable_spec") && args["cable_spec"] != null)
+                    ApplyCableSpecString(cfg, GetStr(args, "cable_spec"));
+                if (args.ContainsKey("cable_type") && args["cable_type"] != null) cfg.CableType = GetStr(args, "cable_type") ?? cfg.CableType;
+                if (args.ContainsKey("cable_cores") && args["cable_cores"] != null)
+                {
+                    cfg.CableCores = GetStr(args, "cable_cores") ?? cfg.CableCores;
+                    cfg.ConductorMode = "cable"; cfg.WorkMode = "cable";
+                }
+                if (args.ContainsKey("cable_phase_spec") && args["cable_phase_spec"] != null) cfg.CablePhaseSpec = GetStr(args, "cable_phase_spec") ?? cfg.CablePhaseSpec;
+                if (args.ContainsKey("cable_size_mm2") && args["cable_size_mm2"] != null)
+                {
+                    cfg.CableSizeMm2 = Math.Max(1.0, GetDouble(args, "cable_size_mm2", cfg.CableSizeMm2));
+                    cfg.ConductorMode = "cable"; cfg.WorkMode = "cable";
+                }
+                if (args.ContainsKey("cable_earth_size_mm2") && args["cable_earth_size_mm2"] != null)
+                    cfg.CableEarthSizeMm2 = Math.Max(0.0, GetDouble(args, "cable_earth_size_mm2", cfg.CableEarthSizeMm2));
+                if (args.ContainsKey("runs_count") && args["runs_count"] != null)
+                    cfg.CableRunsCount = Math.Max(1, Math.Min(12, GetInt(args, "runs_count", cfg.CableRunsCount)));
+                if (args.ContainsKey("cable_runs_count") && args["cable_runs_count"] != null)
+                    cfg.CableRunsCount = Math.Max(1, Math.Min(12, GetInt(args, "cable_runs_count", cfg.CableRunsCount)));
+                if (args.ContainsKey("wire_preset") && args["wire_preset"] != null)
+                    ApplyWirePreset(cfg, GetStr(args, "wire_preset"), GetDouble(args, "wire_size_mm2", 2.5));
+                if (args.ContainsKey("wire_size_mm2") && args["wire_size_mm2"] != null && !args.ContainsKey("wire_preset") && !args.ContainsKey("cable_spec") && cfg.Wires != null)
+                {
+                    double wSz = Math.Max(1.0, GetDouble(args, "wire_size_mm2", 2.5));
+                    for (int wi = 0; wi < cfg.Wires.Count; wi++) cfg.Wires[wi].SizeMm2 = wSz;
+                }
+                if (args.ContainsKey("reuse_offcuts")) cfg.ReuseCutOffcuts = GetBool(args, "reuse_offcuts", cfg.ReuseCutOffcuts);
+            };
+
+            // Also update the active toolbar shared defaults so future interactive mouse draws match immediately
+#if !PANEL_MFG_STANDALONE
+            ShopDrawingCommands.ApplySharedConfigMutation(applyArgsToCfg);
+#endif
+
+            bool applyAll = GetBool(args, "apply_to_all", false);
+            bool useSel = GetBool(args, "use_selection", false);
+            string reqRouteId = GetStr(args, "route_id");
+            string reqCircuit = GetStr(args, "circuit_name");
+            string reqPanel = GetStr(args, "panel_name");
+
+            List<ShopRouteRecord> targets = new List<ShopRouteRecord>();
+            if ((updateExistingRoutes || applyAll || useSel || !string.IsNullOrWhiteSpace(reqRouteId) || !string.IsNullOrWhiteSpace(reqCircuit)) && state.Routes.Count > 0)
+            {
+                if (!string.IsNullOrWhiteSpace(reqRouteId) || !string.IsNullOrWhiteSpace(reqCircuit))
+                {
+                    ShopRouteRecord one = FindBestShopRouteTarget(db, state, reqRouteId, null, reqPanel, reqCircuit);
+                    if (one != null) targets.Add(one);
+                }
+                if (targets.Count == 0 && !applyAll && doc.Editor != null)
+                {
+                    HashSet<string> selIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    try
+                    {
+                        PromptSelectionResult sel = doc.Editor.SelectImplied();
+                        if (sel != null && sel.Status == PromptStatus.OK && sel.Value != null)
+                        {
+                            using (Transaction trSel = db.TransactionManager.StartTransaction())
+                            {
+                                foreach (SelectedObject so in sel.Value)
+                                {
+                                    if (so == null || so.ObjectId.IsNull || so.ObjectId.IsErased) continue;
+                                    Entity e = trSel.GetObject(so.ObjectId, OpenMode.ForRead, false) as Entity;
+                                    if (e == null) continue;
+                                    string raw = ReadShopXData(e, ShopRouteRegApp);
+                                    if (string.IsNullOrWhiteSpace(raw)) continue;
+                                    string rid = ExtractShopRouteIdFromXDataPayload(raw);
+                                    if (!string.IsNullOrWhiteSpace(rid)) selIds.Add(rid);
+                                }
+                                trSel.Commit();
+                            }
+                        }
+                    }
+                    catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.ReadSelectedRoutes", ex); }
+
+                    for (int i = 0; i < state.Routes.Count; i++)
+                        if (selIds.Contains(state.Routes[i].RouteId)) targets.Add(state.Routes[i]);
+                }
+                if (targets.Count == 0 && (applyAll || updateExistingRoutes))
+                    targets.AddRange(state.Routes);
+            }
+
+            List<ObjectId> created = new List<ObjectId>();
+            List<ObjectId> erased = new List<ObjectId>();
+            if (targets.Count > 0)
+            {
+                for (int ti = 0; ti < targets.Count; ti++)
+                {
+                    ShopRouteRecord trRoute = targets[ti];
+                    applyArgsToCfg(trRoute.Config);
+                    if (trRoute.Boxes != null)
+                    {
+                        for (int bi = 0; bi < trRoute.Boxes.Count; bi++)
+                            trRoute.Boxes[bi].VerticalDropM = ComputeVerticalDropForNodeM(trRoute.Config, trRoute.Boxes[bi].BoxKind);
+                    }
+                    trRoute.VisualBreakIntervalsM.Clear();
+                    MaterializeShopRouteInDwg(doc, trRoute, true, false, created, erased, true);
+                }
+                RecomputeAllShopCrossingsGlobally(doc, created, erased);
+                UpsertShopBoqTable(doc, created, erased, GetBool(args, "export_excel", false));
+                PushUndoEntry(doc, new CadUndoEntry
+                {
+                    ToolName = "electrical_shop_drawing",
+                    Summary = "Update Shop Route Settings (" + targets.Count + " route(s))",
+                    CreatedIds = created,
+                    ErasedIds = erased
+                });
+            }
+
+            double totLen = 0.0, totSandBot = 0.0, totSandTop = 0.0, totSand = 0.0, totExcav = 0.0, totTape = 0.0;
+            int totSticks = 0;
+            HashSet<string> trenchGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < state.Routes.Count; i++)
+            {
+                ShopRouteRecord r = state.Routes[i];
+                RecomputeRouteTotals(r);
+                totLen += r.TotalHorizontalM;
+                totSticks += r.TotalSticksWithOffcutReuse;
+                if (r.IsBuried)
+                {
+                    string grp = !string.IsNullOrEmpty(r.BankId) ? ("BANK:" + r.BankId) : ("ROUTE:" + r.RouteId);
+                    if (trenchGroups.Add(grp))
+                    {
+                        totSandBot += r.LowerSandM3;
+                        totSandTop += r.UpperSandM3;
+                        totSand += r.TotalSandM3;
+                        totExcav += r.ExcavationM3;
+                        totTape += r.WarningTapeM;
+                    }
+                }
+            }
+
+#if !PANEL_MFG_STANDALONE
+            ShopRouteConfig activeCfg = ShopDrawingCommands.GetSharedShopConfigSnapshot();
+#else
+            ShopRouteConfig activeCfg = ShopRouteConfig.CreateDefault();
+#endif
+            return new Dictionary<string, object>
+            {
+                { "ok", true },
+                { "updated_routes_count", targets.Count },
+                { "total_routes_count", state.Routes.Count },
+                { "carrier_summary", activeCfg.FormatCarrierSummary() },
+                { "conductor_summary", activeCfg.FormatConductorSummary() },
+                { "standard_stick_m", activeCfg.StandardStickLengthM },
+                { "installation_type", activeCfg.InstallationType },
+                { "trench_depth_m", activeCfg.TrenchDepthM },
+                { "trench_width_m", activeCfg.TrenchWidthM },
+                { "sand_bottom_m", activeCfg.SandBottomThicknessM },
+                { "sand_top_m", activeCfg.SandTopThicknessM },
+                { "total_horizontal_m", Math.Round(totLen, 2) },
+                { "total_sticks_with_reuse", totSticks },
+                { "excavation_m3", Math.Round(totExcav, 2) },
+                { "lower_sand_m3", Math.Round(totSandBot, 2) },
+                { "upper_sand_m3", Math.Round(totSandTop, 2) },
+                { "total_sand_m3", Math.Round(totSand, 2) },
+                { "warning_tape_m", Math.Round(totTape, 2) }
+            };
+        }
+
         // Dispatcher entry point exposed to CadToolExecutor & AI Agent
         internal static Dictionary<string, object> ExecuteElectricalShopDrawing(Document doc, Dictionary<string, object> args)
         {
@@ -5958,6 +7215,28 @@ namespace AIEngineer.AutoCAD
                 string msg;
                 int ren = RenumberPanelCircuitsFromPanelOrder(doc, out msg);
                 return new Dictionary<string, object> { { "ok", true }, { "renumbered_routes", ren }, { "message", msg } };
+            }
+
+            if (action == "split_route")
+            {
+                if (!args.ContainsKey("x") || !args.ContainsKey("y"))
+                    return Err("أدخل إحداثيات نقطة الفصل (x, y) أو استخدم زر قطع المسار من الشريط.");
+                ShopRouteRecord pA, pB; string sMsg;
+                bool ok = TrySplitShopRouteAtPoint(doc, GetStr(args, "route_id"),
+                    new Point2d(GetDouble(args, "x", 0.0), GetDouble(args, "y", 0.0)), out pA, out pB, out sMsg);
+                return new Dictionary<string, object>
+                {
+                    { "ok", ok },
+                    { "message", sMsg },
+                    { "part_a_route_id", pA != null ? pA.RouteId : "" },
+                    { "part_b_route_id", pB != null ? pB.RouteId : "" }
+                };
+            }
+
+            if (action == "configure_defaults" || action == "update_route")
+            {
+                bool applyExisting = (action == "update_route") || GetBool(args, "apply_to_all", false) || GetBool(args, "use_selection", false);
+                return ExecuteConfigureOrUpdateShopRoutesAction(doc, args, applyExisting);
             }
 
             // Default: status

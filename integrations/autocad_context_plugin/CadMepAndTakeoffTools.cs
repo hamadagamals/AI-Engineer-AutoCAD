@@ -3290,6 +3290,16 @@ namespace AIEngineer.AutoCAD
             return null;
         }
 
+        private sealed class CircuitMetricCacheEntry
+        {
+            public long NonAiVersion;
+            public bool VisibleOnly;
+            public double DrawingSpan;
+            public double MedianFixtureSpan;
+        }
+        private static readonly Dictionary<IntPtr, CircuitMetricCacheEntry> s_circuitMetricCacheByDb =
+            new Dictionary<IntPtr, CircuitMetricCacheEntry>();
+
         private static void ScanCircuitSeedEntities(
             Database db,
             Transaction tr,
@@ -3312,48 +3322,86 @@ namespace AIEngineer.AutoCAD
             skippedAiLayerCount = 0;
             drawingSpan = 0.0;
             medianFixtureSpan = 0.0;
+
             BlockTableRecord msPre = (BlockTableRecord)tr.GetObject(
                 SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
             Dictionary<string, bool> preHidden = BuildLayerHiddenMap(db, tr);
-            Extents3d? dwgEx = null;
-            List<double> candidateBlockSpans = new List<double>();
-            foreach (ObjectId mid in msPre)
-            {
-                if (mid.IsErased) continue;
-                Entity me = tr.GetObject(mid, OpenMode.ForRead) as Entity;
-                if (me == null || me.IsErased || IsAiAnnotationLayer(me.Layer)) continue;
-                if (visibleOnly && !IsEntityVisible(me, preHidden)) continue;
-                Extents3d mex;
-                try { mex = me.GeometricExtents; } catch { continue; }
-                if (!IsFiniteBounds(mex)) continue;
-                if (!dwgEx.HasValue) dwgEx = mex;
-                else { Extents3d u = dwgEx.Value; u.AddExtents(mex); dwgEx = u; }
 
-                BlockReference mbr = me as BlockReference;
-                if (mbr != null)
+            long nonAiVer = db != null ? GetShopNonAiDbVersion(db) : 0L;
+            bool cacheHit = false;
+            if (db != null && db.UnmanagedObject != IntPtr.Zero)
+            {
+                lock (s_lastCoordLock)
                 {
-                    string mbn = ResolveBlockName(tr, mbr);
-                    if (!string.IsNullOrEmpty(mbn) && !IsAnonymousBlockName(mbn) && !IsSystemBlockName(mbn) &&
-                        !IsPanelOrFrameBlockName(mbn) && !IsCircuitTerminatorArrowBlock(mbn) && !IsPanelDistributionBlockName(mbn))
+                    CircuitMetricCacheEntry cached;
+                    if (s_circuitMetricCacheByDb.TryGetValue(db.UnmanagedObject, out cached) &&
+                        cached != null &&
+                        cached.NonAiVersion == nonAiVer &&
+                        cached.VisibleOnly == visibleOnly)
                     {
-                        double sp = Math.Max(mex.MaxPoint.X - mex.MinPoint.X, mex.MaxPoint.Y - mex.MinPoint.Y);
-                        if (sp > 1e-4) candidateBlockSpans.Add(sp);
+                        drawingSpan = cached.DrawingSpan;
+                        medianFixtureSpan = cached.MedianFixtureSpan;
+                        cacheHit = true;
                     }
                 }
             }
-            if (dwgEx.HasValue)
-                drawingSpan = Math.Max(dwgEx.Value.MaxPoint.X - dwgEx.Value.MinPoint.X, dwgEx.Value.MaxPoint.Y - dwgEx.Value.MinPoint.Y);
-            List<double> smallSpans = new List<double>();
-            for (int si = 0; si < candidateBlockSpans.Count; si++)
+
+            if (!cacheHit)
             {
-                double sp = candidateBlockSpans[si];
-                if (drawingSpan <= 1e-3 || sp < drawingSpan * 0.08)
-                    smallSpans.Add(sp);
-            }
-            if (smallSpans.Count > 0)
-            {
-                smallSpans.Sort();
-                medianFixtureSpan = smallSpans[smallSpans.Count / 2];
+                Extents3d? dwgEx = null;
+                List<double> candidateBlockSpans = new List<double>();
+                foreach (ObjectId mid in msPre)
+                {
+                    if (mid.IsErased) continue;
+                    Entity me = tr.GetObject(mid, OpenMode.ForRead) as Entity;
+                    if (me == null || me.IsErased || IsAiAnnotationLayer(me.Layer)) continue;
+                    if (visibleOnly && !IsEntityVisible(me, preHidden)) continue;
+                    Extents3d mex;
+                    try { mex = me.GeometricExtents; } catch { continue; }
+                    if (!IsFiniteBounds(mex)) continue;
+                    if (!dwgEx.HasValue) dwgEx = mex;
+                    else { Extents3d u = dwgEx.Value; u.AddExtents(mex); dwgEx = u; }
+
+                    BlockReference mbr = me as BlockReference;
+                    if (mbr != null)
+                    {
+                        string mbn = ResolveBlockName(tr, mbr);
+                        if (!string.IsNullOrEmpty(mbn) && !IsAnonymousBlockName(mbn) && !IsSystemBlockName(mbn) &&
+                            !IsPanelOrFrameBlockName(mbn) && !IsCircuitTerminatorArrowBlock(mbn) && !IsPanelDistributionBlockName(mbn))
+                        {
+                            double sp = Math.Max(mex.MaxPoint.X - mex.MinPoint.X, mex.MaxPoint.Y - mex.MinPoint.Y);
+                            if (sp > 1e-4) candidateBlockSpans.Add(sp);
+                        }
+                    }
+                }
+                if (dwgEx.HasValue)
+                    drawingSpan = Math.Max(dwgEx.Value.MaxPoint.X - dwgEx.Value.MinPoint.X, dwgEx.Value.MaxPoint.Y - dwgEx.Value.MinPoint.Y);
+                List<double> smallSpans = new List<double>();
+                for (int si = 0; si < candidateBlockSpans.Count; si++)
+                {
+                    double sp = candidateBlockSpans[si];
+                    if (drawingSpan <= 1e-3 || sp < drawingSpan * 0.08)
+                        smallSpans.Add(sp);
+                }
+                if (smallSpans.Count > 0)
+                {
+                    smallSpans.Sort();
+                    medianFixtureSpan = smallSpans[smallSpans.Count / 2];
+                }
+
+                if (db != null && db.UnmanagedObject != IntPtr.Zero)
+                {
+                    lock (s_lastCoordLock)
+                    {
+                        s_circuitMetricCacheByDb[db.UnmanagedObject] = new CircuitMetricCacheEntry
+                        {
+                            NonAiVersion = nonAiVer,
+                            VisibleOnly = visibleOnly,
+                            DrawingSpan = drawingSpan,
+                            MedianFixtureSpan = medianFixtureSpan
+                        };
+                    }
+                }
             }
 
             int selBlockCount = 0;
@@ -4918,6 +4966,25 @@ namespace AIEngineer.AutoCAD
                 EnsureSidecarLoadedLocked(doc, doc.Database);
                 string nm;
                 return s_lastActiveCircuitNameByDb.TryGetValue(doc.Database.UnmanagedObject, out nm) ? (nm ?? "") : "";
+            }
+        }
+
+        internal static string GetLastActiveCircuitSummaryForAi(Document doc)
+        {
+            if (doc == null || doc.Database == null || doc.Database.UnmanagedObject == IntPtr.Zero) return "";
+            lock (s_lastCoordLock)
+            {
+                EnsureSidecarLoadedLocked(doc, doc.Database);
+                string lastNm = "";
+                s_lastActiveCircuitNameByDb.TryGetValue(doc.Database.UnmanagedObject, out lastNm);
+                Dictionary<string, SavedCircuitRecord> bucket;
+                if (!s_savedCircuitsByDb.TryGetValue(doc.Database.UnmanagedObject, out bucket) || bucket == null || bucket.Count == 0)
+                    return string.IsNullOrWhiteSpace(lastNm) ? "" : ("ActiveCircuit=" + lastNm);
+
+                StringBuilder sb = new StringBuilder();
+                if (!string.IsNullOrWhiteSpace(lastNm)) sb.Append("ActiveCircuit=").Append(lastNm).Append(" | ");
+                sb.Append("SavedCircuits=").Append(bucket.Count);
+                return sb.ToString();
             }
         }
 
@@ -6554,8 +6621,10 @@ namespace AIEngineer.AutoCAD
                     }
                 }
 
-                // Case 3: Recall or find circuit directly by circuit_name (ignoring accidentally selected AI table entities!)
-                if (!string.IsNullOrWhiteSpace(requestedCircuitName))
+                // Case 3: Recall or find circuit directly by circuit_name ONLY when user has NOT selected live curves/blocks in AutoCAD!
+                if (!string.IsNullOrWhiteSpace(requestedCircuitName) &&
+                    pathCurveIds.Count == 0 &&
+                    selectedBlockIds.Count == 0)
                 {
                     SavedCircuitRecord savedRec;
                     if (TryGetSavedCircuitRecord(doc, requestedCircuitName, out savedRec))
