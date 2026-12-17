@@ -2034,8 +2034,23 @@ namespace AIEngineer.AutoCAD
             double joinTol = 0.045 * unitsPerM;
 
             List<List<Point2d>> polylinesRaw = new List<List<Point2d>>();
+            List<List<double>> bulgesRaw = new List<List<double>>();
             List<Point2d[]> segList = new List<Point2d[]>();
+            List<double> segBulgeList = new List<double>();
             List<ObjectId> eraseAfter = new List<ObjectId>();
+
+            ShopDynamicNetworkState existingState = GetOrLoadShopState(db);
+            HashSet<string> activeSpanHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (existingState != null && existingState.Routes != null)
+            {
+                for (int ri = 0; ri < existingState.Routes.Count; ri++)
+                {
+                    ShopRouteRecord rr = existingState.Routes[ri];
+                    if (rr.SpanHandles == null) continue;
+                    for (int si = 0; si < rr.SpanHandles.Count; si++)
+                        activeSpanHandles.Add(rr.SpanHandles[si]);
+                }
+            }
 
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
@@ -2043,8 +2058,8 @@ namespace AIEngineer.AutoCAD
                 {
                     Entity ent = tr.GetObject(entIds[i], OpenMode.ForRead, false) as Entity;
                     if (ent == null || ent.IsErased) continue;
-                    // Skip existing tracked shop entities & architectural layers
-                    if (ReadShopXData(ent, ShopRouteRegApp) != null || ReadShopXData(ent, ShopBoxRegApp) != null) continue;
+                    // Skip ALREADY-tracked Shop route spans & boxes (allow untracked/copied CAD polylines) & architectural A- walls
+                    if (activeSpanHandles.Contains(ent.Handle.ToString()) || ReadShopXData(ent, ShopBoxRegApp) != null) continue;
                     string lyr = (ent.Layer ?? "").ToUpperInvariant();
                     if (lyr.StartsWith("A-")) continue;
 
@@ -2053,10 +2068,12 @@ namespace AIEngineer.AutoCAD
                         Polyline pl = (Polyline)ent;
                         if (pl.NumberOfVertices >= 2)
                         {
-                            List<Point2d> verts = ExtractEditableSpineFromSpanPolyline(pl, unitsPerM);
+                            List<double> bgs = null;
+                            List<Point2d> verts = ExtractEditableSpineFromSpanPolyline(pl, unitsPerM, out bgs);
                             if (verts.Count >= 2)
                             {
                                 polylinesRaw.Add(verts);
+                                bulgesRaw.Add(bgs ?? new List<double>());
                                 eraseAfter.Add(ent.ObjectId);
                             }
                         }
@@ -2069,6 +2086,7 @@ namespace AIEngineer.AutoCAD
                         if (p1.GetDistanceTo(p2) > 0.02 * unitsPerM)
                         {
                             segList.Add(new Point2d[] { p1, p2 });
+                            segBulgeList.Add(0.0);
                             eraseAfter.Add(ent.ObjectId);
                         }
                     }
@@ -2079,21 +2097,48 @@ namespace AIEngineer.AutoCAD
                         Point2d p2 = new Point2d(arc.EndPoint.X, arc.EndPoint.Y);
                         if (p1.GetDistanceTo(p2) > 0.01 * unitsPerM)
                         {
+                            double b = Math.Tan(arc.TotalAngle * 0.25) * (arc.Normal.Z < 0 ? -1.0 : 1.0);
                             segList.Add(new Point2d[] { p1, p2 });
+                            segBulgeList.Add(b);
                             eraseAfter.Add(ent.ObjectId);
+                        }
+                    }
+                    else if (ent is Spline)
+                    {
+                        Curve cv = (Curve)ent;
+                        double tl = 0.0;
+                        try { tl = cv.GetDistanceAtParameter(cv.EndParam); } catch { tl = 0.0; }
+                        if (tl > 0.02 * unitsPerM)
+                        {
+                            int segs = Math.Max(6, Math.Min(36, (int)Math.Ceiling(tl / Math.Max(0.5 * unitsPerM, 1e-3))));
+                            List<Point2d> spPts = new List<Point2d>();
+                            List<double> spBgs = new List<double>();
+                            for (int si = 0; si <= segs; si++)
+                            {
+                                Point3d p = cv.GetPointAtDist(Math.Min(tl, (tl * si) / segs));
+                                spPts.Add(new Point2d(p.X, p.Y));
+                                spBgs.Add(0.0);
+                            }
+                            if (spPts.Count >= 2)
+                            {
+                                polylinesRaw.Add(spPts);
+                                bulgesRaw.Add(spBgs);
+                                eraseAfter.Add(ent.ObjectId);
+                            }
                         }
                     }
                 }
                 tr.Commit();
             }
 
-            // Chain connected Lines/Arcs into continuous multi-vertex paths
+            // Chain connected Lines/Arcs into continuous multi-vertex paths preserving Bulges
             bool[] used = new bool[segList.Count];
             for (int i = 0; i < segList.Count; i++)
             {
                 if (used[i]) continue;
                 used[i] = true;
                 List<Point2d> chain = new List<Point2d> { segList[i][0], segList[i][1] };
+                List<double> chainBgs = new List<double> { segBulgeList[i], 0.0 };
                 bool grew = true;
                 while (grew)
                 {
@@ -2105,43 +2150,55 @@ namespace AIEngineer.AutoCAD
                         if (used[j]) continue;
                         Point2d a = segList[j][0];
                         Point2d b = segList[j][1];
+                        double jb = segBulgeList[j];
                         if (a.GetDistanceTo(tail) <= joinTol)
                         {
-                            chain.Add(b); used[j] = true; grew = true; break;
+                            chainBgs[chainBgs.Count - 1] = jb;
+                            chain.Add(b); chainBgs.Add(0.0); used[j] = true; grew = true; break;
                         }
                         if (b.GetDistanceTo(tail) <= joinTol)
                         {
-                            chain.Add(a); used[j] = true; grew = true; break;
+                            chainBgs[chainBgs.Count - 1] = -jb;
+                            chain.Add(a); chainBgs.Add(0.0); used[j] = true; grew = true; break;
                         }
                         if (b.GetDistanceTo(head) <= joinTol)
                         {
-                            chain.Insert(0, a); used[j] = true; grew = true; break;
+                            chain.Insert(0, a); chainBgs.Insert(0, jb); used[j] = true; grew = true; break;
                         }
                         if (a.GetDistanceTo(head) <= joinTol)
                         {
-                            chain.Insert(0, b); used[j] = true; grew = true; break;
+                            chain.Insert(0, b); chainBgs.Insert(0, -jb); used[j] = true; grew = true; break;
                         }
                     }
                 }
                 if (chain.Count >= 2)
+                {
                     polylinesRaw.Add(chain);
+                    bulgesRaw.Add(chainBgs);
+                }
             }
 
             if (polylinesRaw.Count == 0)
             {
-                statusMsg = "لم يتم العثور على خطوط أو بولي لاين صالحة للتحويل ضمن العناصر المختارة.";
+                statusMsg = "لم يتم العثور على خطوط أو بولي لاين جديدة صالحة للتحويل ضمن العناصر المختارة (تأكد أن الخط المختار ليس مسار شوب مسجل مسبقاً أو طبقة معمارية A-).";
                 return 0;
             }
 
-            // Collect all scene luminaires/switches/sockets once to auto-drop Lamp Boxes & Wall Switch Boxes along converted chains
+            // Collect scene luminaires/switches once using RXClass pre-filter (zero lag on 87k+ entities!)
             List<Point2d> lampCenters = new List<Point2d>();
             List<Point2d> switchCenters = new List<Point2d>();
+            Autodesk.AutoCAD.Runtime.RXClass blockRx = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
+            Autodesk.AutoCAD.Runtime.RXClass circRx = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Circle));
             using (Transaction tr = db.TransactionManager.StartTransaction())
             {
                 BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
                 BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                int scanned = 0;
                 foreach (ObjectId oid in ms)
                 {
+                    if (++scanned > 120000 || oid.IsNull || oid.IsErased) continue;
+                    Autodesk.AutoCAD.Runtime.RXClass oc = oid.ObjectClass;
+                    if (oc == null || (!oc.IsDerivedFrom(blockRx) && !oc.IsDerivedFrom(circRx))) continue;
                     Entity e = tr.GetObject(oid, OpenMode.ForRead, false) as Entity;
                     if (e == null || e.IsErased) continue;
                     string lyr = (e.Layer ?? "").ToUpperInvariant();
@@ -2185,9 +2242,11 @@ namespace AIEngineer.AutoCAD
             ShopRouteConfig cfg = (baseCfg ?? ShopRouteConfig.CreateDefault()).Clone();
             double attachTolU = 0.28 * unitsPerM;
 
+            bool finalUpdateBoq = cfg.AutoUpdateBoqOnDraw;
             for (int pi = 0; pi < polylinesRaw.Count; pi++)
             {
                 List<Point2d> verts = polylinesRaw[pi];
+                List<double> bgs = pi < bulgesRaw.Count ? bulgesRaw[pi] : null;
                 List<ShopBoxNodeRecord> boxes = new List<ShopBoxNodeRecord>();
                 for (int li = 0; li < lampCenters.Count; li++)
                 {
@@ -2223,12 +2282,14 @@ namespace AIEngineer.AutoCAD
                     }
                 }
 
-                CommitShopRouteFromUI(doc, cfg, verts, boxes);
+                ShopRouteConfig perCfg = cfg.Clone();
+                perCfg.AutoUpdateBoqOnDraw = (pi == polylinesRaw.Count - 1) && finalUpdateBoq;
+                CommitShopRouteFromUI(doc, perCfg, verts, boxes, bgs);
                 createdCount++;
             }
 
             statusMsg = string.Format(CultureInfo.InvariantCulture,
-                "تم تحويل {0} مسار من الخطوط/الأوفست والفيليت إلى شوب دروينج كامل بخصائص اللمبات والكميات والـ BOQ.",
+                "تم تحويل {0} مسار من الخطوط/الأوفست والمنحنيات إلى شوب دروينج كامل بخصائص المسار والحصر.",
                 createdCount);
             return createdCount;
         }
@@ -2247,15 +2308,97 @@ namespace AIEngineer.AutoCAD
             return false;
         }
 
+        private static ObjectId[] ResolveSelectionOrHandlesIds(Document doc, Dictionary<string, object> args)
+        {
+            List<ObjectId> ids = new List<ObjectId>();
+            if (doc == null || doc.Database == null) return ids.ToArray();
+            Database db = doc.Database;
+            if (args != null && args.ContainsKey("handles") && args["handles"] != null)
+            {
+                foreach (object ho in AsListObj(args["handles"]))
+                {
+                    if (ho == null) continue;
+                    ObjectId oid = ResolveHandle(db, ho.ToString());
+                    if (!oid.IsNull && !oid.IsErased && !ids.Contains(oid))
+                        ids.Add(oid);
+                }
+            }
+            if (ids.Count == 0)
+            {
+                Autodesk.AutoCAD.EditorInput.PromptSelectionResult sel = doc.Editor.SelectImplied();
+                if (sel != null && sel.Status == Autodesk.AutoCAD.EditorInput.PromptStatus.OK && sel.Value != null)
+                {
+                    foreach (ObjectId oid in sel.Value.GetObjectIds())
+                    {
+                        if (!oid.IsNull && !oid.IsErased && !ids.Contains(oid))
+                            ids.Add(oid);
+                    }
+                }
+            }
+            return ids.ToArray();
+        }
+
         private static Dictionary<string, object> ExecuteConvertCadLinesAction(Document doc, Dictionary<string, object> args)
         {
-            Autodesk.AutoCAD.EditorInput.PromptSelectionResult sel = doc.Editor.SelectImplied();
-            ObjectId[] ids = (sel != null && sel.Status == Autodesk.AutoCAD.EditorInput.PromptStatus.OK && sel.Value != null)
-                ? sel.Value.GetObjectIds()
-                : new ObjectId[0];
+            ObjectId[] ids = ResolveSelectionOrHandlesIds(doc, args);
+            ShopRouteConfig baseDef = GetActiveShopDefaultsForDb(doc != null ? doc.Database : null);
+            ShopRouteConfig cfg = DictToShopConfig(args, baseDef);
+            cfg.AutoUpdateBoqOnDraw = GetBool(args, "update_boq", true);
             string msg;
-            int cnt = ConvertCadSelectionToShopRoutes(doc, ids, DictToShopConfig(args), out msg);
-            return new Dictionary<string, object> { { "ok", cnt > 0 }, { "routes_converted", cnt }, { "message", msg } };
+            int cnt = ConvertCadSelectionToShopRoutes(doc, ids, cfg, out msg);
+            ShopDynamicNetworkState st = doc != null && doc.Database != null ? GetOrLoadShopState(doc.Database) : new ShopDynamicNetworkState();
+            return new Dictionary<string, object>
+            {
+                { "ok", cnt > 0 },
+                { "routes_converted", cnt },
+                { "routes_count", st.Routes != null ? st.Routes.Count : cnt },
+                { "carrier_summary", cfg.FormatCarrierSummary() },
+                { "conductor_summary", cfg.FormatConductorSummary() },
+                { "installation_type", cfg.InstallationType },
+                { "standard_stick_m", cfg.StandardStickLengthM },
+                { "message", msg }
+            };
+        }
+
+        private static Dictionary<string, object> ExecuteTraceCurveAction(Document doc, Dictionary<string, object> args)
+        {
+            ObjectId[] ids = ResolveSelectionOrHandlesIds(doc, args);
+            if (ids.Length == 0)
+                return Err("لم يتم تحديد أي خط أو منحنى في أوتوكاد لتحويله.");
+            ShopRouteConfig baseDef = GetActiveShopDefaultsForDb(doc != null ? doc.Database : null);
+            ShopRouteConfig cfg = DictToShopConfig(args, baseDef);
+            bool updateBoq = GetBool(args, "update_boq", true);
+            Point2d? sidePt = (args != null && args.ContainsKey("x") && args.ContainsKey("y"))
+                ? (Point2d?)new Point2d(GetDouble(args, "x", 0.0), GetDouble(args, "y", 0.0))
+                : null;
+            double? offM = (args != null && args.ContainsKey("offset_m") && args["offset_m"] != null)
+                ? (double?)GetDouble(args, "offset_m", 0.0)
+                : null;
+
+            List<string> createdIds = new List<string>();
+            string lastMsg = "";
+            for (int i = 0; i < ids.Length; i++)
+            {
+                ShopRouteRecord rOut;
+                string sMsg;
+                bool doBoq = updateBoq && (i == ids.Length - 1);
+                if (TryCreateRouteFromCadCurve(doc, ids[i], sidePt, offM, cfg, doBoq, out rOut, out sMsg) && rOut != null)
+                {
+                    createdIds.Add(rOut.RouteId);
+                    lastMsg = sMsg;
+                }
+            }
+            ShopDynamicNetworkState st = doc != null && doc.Database != null ? GetOrLoadShopState(doc.Database) : new ShopDynamicNetworkState();
+            return new Dictionary<string, object>
+            {
+                { "ok", createdIds.Count > 0 },
+                { "routes_converted", createdIds.Count },
+                { "converted_route_ids", createdIds.ToArray() },
+                { "routes_count", st.Routes != null ? st.Routes.Count : createdIds.Count },
+                { "carrier_summary", cfg.FormatCarrierSummary() },
+                { "conductor_summary", cfg.FormatConductorSummary() },
+                { "message", string.IsNullOrEmpty(lastMsg) ? "تعذر تحويل العناصر المختارة." : lastMsg }
+            };
         }
 
         // ==================== Fillet & Merge Two Routes / CAD Offset Lines + Panel-Outward Renumbering ====================

@@ -731,9 +731,19 @@ namespace AIEngineer.AutoCAD
             };
         }
 
-        private static ShopRouteConfig DictToShopConfig(Dictionary<string, object> d)
+        private static ShopRouteConfig GetActiveShopDefaultsForDb(Database db)
         {
+#if !PANEL_MFG_STANDALONE
+            ShopRouteConfig cfg = ShopDrawingCommands.GetSharedShopConfigSnapshot();
+#else
             ShopRouteConfig cfg = ShopRouteConfig.CreateDefault();
+#endif
+            return cfg != null ? cfg : ShopRouteConfig.CreateDefault();
+        }
+
+        private static ShopRouteConfig DictToShopConfig(Dictionary<string, object> d, ShopRouteConfig baseDefaults = null)
+        {
+            ShopRouteConfig cfg = baseDefaults != null ? baseDefaults.Clone() : ShopRouteConfig.CreateDefault();
             if (d == null) return cfg;
             cfg.RouteId = GetStr(d, "route_id") ?? "";
             cfg.PanelName = GetStr(d, "panel_name") ?? cfg.PanelName;
@@ -5274,24 +5284,77 @@ namespace AIEngineer.AutoCAD
             List<ShopBoxNodeRecord> boxes,
             double unitsPerM)
         {
+            List<double> dummyBulges;
+            PopulateAutoShopRouteFromSelectionOrRoom(doc, args, cfg, verts, boxes, unitsPerM, out dummyBulges);
+        }
+
+        private static void PopulateAutoShopRouteFromSelectionOrRoom(
+            Document doc,
+            Dictionary<string, object> args,
+            ShopRouteConfig cfg,
+            List<Point2d> verts,
+            List<ShopBoxNodeRecord> boxes,
+            double unitsPerM,
+            out List<double> outCurveBulges)
+        {
+            outCurveBulges = new List<double>();
             if (doc == null || doc.Database == null) return;
             Database db = doc.Database;
             List<Point2d> panelPts = new List<Point2d>();
             List<Point2d> switchPts = new List<Point2d>();
             List<Point2d> lumPts = new List<Point2d>();
+            List<ObjectId> selectedIds = new List<ObjectId>();
             string targetRoom = (GetStr(args, "room_name") ?? "").Trim();
 
             try
             {
-                PromptSelectionResult selRes = doc.Editor.SelectImplied();
-                if (selRes != null && selRes.Status == PromptStatus.OK && selRes.Value != null && selRes.Value.Count > 0)
+                if (args != null && args.ContainsKey("handles") && args["handles"] != null)
                 {
-            using (Transaction tr = db.TransactionManager.StartTransaction())
+                    foreach (object ho in AsListObj(args["handles"]))
+                    {
+                        if (ho == null) continue;
+                        ObjectId hOid = ResolveHandle(db, ho.ToString());
+                        if (!hOid.IsNull && !hOid.IsErased && !selectedIds.Contains(hOid))
+                            selectedIds.Add(hOid);
+                    }
+                }
+                if (selectedIds.Count == 0)
+                {
+                    PromptSelectionResult selRes = doc.Editor.SelectImplied();
+                    if (selRes != null && selRes.Status == PromptStatus.OK && selRes.Value != null && selRes.Value.Count > 0)
                     {
                         foreach (SelectedObject so in selRes.Value)
                         {
-                            if (so == null) continue;
-                            Entity ent = tr.GetObject(so.ObjectId, OpenMode.ForRead, false) as Entity;
+                            if (so != null && !so.ObjectId.IsNull && !so.ObjectId.IsErased && !selectedIds.Contains(so.ObjectId))
+                                selectedIds.Add(so.ObjectId);
+                        }
+                    }
+                }
+
+                if (selectedIds.Count > 0)
+                {
+                    ShopDynamicNetworkState st = GetOrLoadShopState(db);
+                    HashSet<string> trackedSpans = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (st != null && st.Routes != null)
+                    {
+                        for (int ri = 0; ri < st.Routes.Count; ri++)
+                        {
+                            if (st.Routes[ri].SpanHandles == null) continue;
+                            for (int si = 0; si < st.Routes[ri].SpanHandles.Count; si++)
+                                trackedSpans.Add(st.Routes[ri].SpanHandles[si]);
+                        }
+                    }
+
+                    List<Point2d> directCurveVerts = new List<Point2d>();
+                    List<double> directCurveBulges = new List<double>();
+                    List<Point2d[]> lineSegs = new List<Point2d[]>();
+                    List<double> lineSegBulges = new List<double>();
+
+                    using (Transaction tr = db.TransactionManager.StartTransaction())
+                    {
+                        foreach (ObjectId oid in selectedIds)
+                        {
+                            Entity ent = tr.GetObject(oid, OpenMode.ForRead, false) as Entity;
                             if (ent == null || ent.IsErased) continue;
                             string lyr = (ent.Layer ?? "").ToUpperInvariant();
                             Point2d? ptOpt = null;
@@ -5305,6 +5368,61 @@ namespace AIEngineer.AutoCAD
                                 Point3d p = ((Circle)ent).Center;
                                 ptOpt = new Point2d(p.X, p.Y);
                             }
+                            else if ((ent is Polyline || ent is Line || ent is Arc || ent is Spline) &&
+                                     !trackedSpans.Contains(ent.Handle.ToString()))
+                            {
+                                if (ent is Polyline)
+                                {
+                                    Polyline pl = (Polyline)ent;
+                                    if (pl.NumberOfVertices >= 2)
+                                    {
+                                        List<double> bgs = null;
+                                        List<Point2d> pPts = ExtractEditableSpineFromSpanPolyline(pl, unitsPerM, out bgs);
+                                        if (pPts != null && pPts.Count >= 2 && directCurveVerts.Count == 0)
+                                        {
+                                            directCurveVerts.AddRange(pPts);
+                                            if (bgs != null) directCurveBulges.AddRange(bgs);
+                                        }
+                                    }
+                                }
+                                else if (ent is Line)
+                                {
+                                    Line ln = (Line)ent;
+                                    Point2d p1 = new Point2d(ln.StartPoint.X, ln.StartPoint.Y);
+                                    Point2d p2 = new Point2d(ln.EndPoint.X, ln.EndPoint.Y);
+                                    if (p1.GetDistanceTo(p2) > 0.02 * unitsPerM)
+                                    {
+                                        lineSegs.Add(new Point2d[] { p1, p2 });
+                                        lineSegBulges.Add(0.0);
+                                    }
+                                }
+                                else if (ent is Arc)
+                                {
+                                    Arc arc = (Arc)ent;
+                                    Point2d p1 = new Point2d(arc.StartPoint.X, arc.StartPoint.Y);
+                                    Point2d p2 = new Point2d(arc.EndPoint.X, arc.EndPoint.Y);
+                                    double b = Math.Tan(arc.TotalAngle * 0.25) * (arc.Normal.Z < 0 ? -1.0 : 1.0);
+                                    lineSegs.Add(new Point2d[] { p1, p2 });
+                                    lineSegBulges.Add(b);
+                                }
+                                else if (ent is Spline)
+                                {
+                                    Curve cv = (Curve)ent;
+                                    double tl = 0.0;
+                                    try { tl = cv.GetDistanceAtParameter(cv.EndParam); } catch { tl = 0.0; }
+                                    if (tl > 0.02 * unitsPerM && directCurveVerts.Count == 0)
+                                    {
+                                        int segs = Math.Max(6, Math.Min(36, (int)Math.Ceiling(tl / Math.Max(0.5 * unitsPerM, 1e-3))));
+                                        for (int si = 0; si <= segs; si++)
+                                        {
+                                            Point3d sp = cv.GetPointAtDist(Math.Min(tl, (tl * si) / segs));
+                                            directCurveVerts.Add(new Point2d(sp.X, sp.Y));
+                                            directCurveBulges.Add(0.0);
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
                             if (!ptOpt.HasValue) continue;
                             if (lyr == "E-PANEL") panelPts.Add(ptOpt.Value);
                             else if (lyr == "E-LTG-SW" || lyr == "E-LTG-SW-BOX") switchPts.Add(ptOpt.Value);
@@ -5313,6 +5431,64 @@ namespace AIEngineer.AutoCAD
                             else if (ent is BlockReference) lumPts.Add(ptOpt.Value);
                         }
                         tr.Commit();
+                    }
+
+                    // If engineer directly selected a CAD Polyline / Line / Arc / Spline (with no separate fixture selection overriding it), route along that curve!
+                    if (directCurveVerts.Count < 2 && lineSegs.Count > 0)
+                    {
+                        double joinTol = 0.05 * unitsPerM;
+                        bool[] used = new bool[lineSegs.Count];
+                        used[0] = true;
+                        directCurveVerts.Add(lineSegs[0][0]);
+                        directCurveVerts.Add(lineSegs[0][1]);
+                        directCurveBulges.Add(lineSegBulges[0]);
+                        directCurveBulges.Add(0.0);
+                        bool grew = true;
+                        while (grew)
+                        {
+                            grew = false;
+                            Point2d tail = directCurveVerts[directCurveVerts.Count - 1];
+                            Point2d head = directCurveVerts[0];
+                            for (int j = 0; j < lineSegs.Count; j++)
+                            {
+                                if (used[j]) continue;
+                                Point2d a = lineSegs[j][0], b = lineSegs[j][1];
+                                double jb = lineSegBulges[j];
+                                if (a.GetDistanceTo(tail) <= joinTol)
+                                {
+                                    directCurveBulges[directCurveBulges.Count - 1] = jb;
+                                    directCurveVerts.Add(b);
+                                    directCurveBulges.Add(0.0);
+                                    used[j] = true; grew = true; break;
+                                }
+                                if (b.GetDistanceTo(tail) <= joinTol)
+                                {
+                                    directCurveBulges[directCurveBulges.Count - 1] = -jb;
+                                    directCurveVerts.Add(a);
+                                    directCurveBulges.Add(0.0);
+                                    used[j] = true; grew = true; break;
+                                }
+                                if (b.GetDistanceTo(head) <= joinTol)
+                                {
+                                    directCurveVerts.Insert(0, a);
+                                    directCurveBulges.Insert(0, jb);
+                                    used[j] = true; grew = true; break;
+                                }
+                                if (a.GetDistanceTo(head) <= joinTol)
+                                {
+                                    directCurveVerts.Insert(0, b);
+                                    directCurveBulges.Insert(0, -jb);
+                                    used[j] = true; grew = true; break;
+                                }
+                            }
+                        }
+                    }
+
+                    if (directCurveVerts.Count >= 2 && verts.Count == 0 && lumPts.Count == 0 && switchPts.Count == 0)
+                    {
+                        verts.AddRange(directCurveVerts);
+                        outCurveBulges.AddRange(directCurveBulges);
+                        return;
                     }
                 }
             }
@@ -6692,14 +6868,27 @@ namespace AIEngineer.AutoCAD
                     cfg.CableCores = GetStr(args, "cable_cores") ?? cfg.CableCores;
                     cfg.ConductorMode = "cable"; cfg.WorkMode = "cable";
                 }
-                if (args.ContainsKey("cable_phase_spec") && args["cable_phase_spec"] != null) cfg.CablePhaseSpec = GetStr(args, "cable_phase_spec") ?? cfg.CablePhaseSpec;
+                if (args.ContainsKey("cable_phase_spec") && args["cable_phase_spec"] != null)
+                {
+                    cfg.CablePhaseSpec = GetStr(args, "cable_phase_spec") ?? cfg.CablePhaseSpec;
+                    if (!args.ContainsKey("wire_preset") && !string.Equals(GetStr(args, "conductor_mode"), "wires", StringComparison.OrdinalIgnoreCase))
+                    {
+                        cfg.ConductorMode = "cable"; cfg.WorkMode = "cable";
+                    }
+                }
                 if (args.ContainsKey("cable_size_mm2") && args["cable_size_mm2"] != null)
                 {
                     cfg.CableSizeMm2 = Math.Max(1.0, GetDouble(args, "cable_size_mm2", cfg.CableSizeMm2));
                     cfg.ConductorMode = "cable"; cfg.WorkMode = "cable";
                 }
                 if (args.ContainsKey("cable_earth_size_mm2") && args["cable_earth_size_mm2"] != null)
+                {
                     cfg.CableEarthSizeMm2 = Math.Max(0.0, GetDouble(args, "cable_earth_size_mm2", cfg.CableEarthSizeMm2));
+                    if (!args.ContainsKey("wire_preset") && !string.Equals(GetStr(args, "conductor_mode"), "wires", StringComparison.OrdinalIgnoreCase))
+                    {
+                        cfg.ConductorMode = "cable"; cfg.WorkMode = "cable";
+                    }
+                }
                 if (args.ContainsKey("runs_count") && args["runs_count"] != null)
                     cfg.CableRunsCount = Math.Max(1, Math.Min(12, GetInt(args, "runs_count", cfg.CableRunsCount)));
                 if (args.ContainsKey("cable_runs_count") && args["cable_runs_count"] != null)
@@ -6892,7 +7081,8 @@ namespace AIEngineer.AutoCAD
 
             if (action == "route_path" || action == "route_selected")
             {
-                ShopRouteConfig cfg = DictToShopConfig(args.ContainsKey("config") ? args["config"] as Dictionary<string, object> : args);
+                ShopRouteConfig baseDef = GetActiveShopDefaultsForDb(db);
+                ShopRouteConfig cfg = DictToShopConfig(args.ContainsKey("config") ? args["config"] as Dictionary<string, object> : args, baseDef);
                 if (string.IsNullOrWhiteSpace(cfg.RouteId))
                     cfg.RouteId = Guid.NewGuid().ToString("N").Substring(0, 8);
                 string wirePreset = GetStr(args, "wire_preset");
@@ -6909,19 +7099,22 @@ namespace AIEngineer.AutoCAD
                 }
 
                 List<ShopBoxNodeRecord> autoBoxes = new List<ShopBoxNodeRecord>();
+                List<double> curveBulges = null;
                 if (verts.Count < 2 || GetBool(args, "use_selection", false) || action == "route_selected")
                 {
                     double uPerM = GetShopUnitsPerMeters(db);
-                    PopulateAutoShopRouteFromSelectionOrRoom(doc, args, cfg, verts, autoBoxes, uPerM);
+                    PopulateAutoShopRouteFromSelectionOrRoom(doc, args, cfg, verts, autoBoxes, uPerM, out curveBulges);
                 }
                 if (verts.Count < 2)
-                    return new Dictionary<string, object> { { "ok", false }, { "error", "route_path requires at least 2 [x,y] points or selected fixtures/switches/panel in AutoCAD." } };
+                    return new Dictionary<string, object> { { "ok", false }, { "error", "route_path requires at least 2 [x,y] points, a selected Line/Polyline/Arc, or selected fixtures/switches/panel in AutoCAD." } };
 
                 ShopRouteRecord route = new ShopRouteRecord();
                 route.RouteId = cfg.RouteId;
                 route.CreatedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
                 route.Config = cfg;
                 route.Vertices = verts;
+                if (curveBulges != null && curveBulges.Count > 0)
+                    route.SegmentBulges = curveBulges;
 
                 foreach (object bObj in AsListObj(args.ContainsKey("boxes") ? args["boxes"] : null))
                 {
@@ -7206,6 +7399,9 @@ namespace AIEngineer.AutoCAD
 
             if (action == "convert_cad_lines")
                 return ExecuteConvertCadLinesAction(doc, args);
+
+            if (action == "trace_curve")
+                return ExecuteTraceCurveAction(doc, args);
 
             if (action == "fillet_join")
                 return ExecuteFilletJoinAction(doc, args);
