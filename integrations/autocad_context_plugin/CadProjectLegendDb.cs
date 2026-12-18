@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
+using Autodesk.AutoCAD.Runtime;
 
 namespace AIEngineer.AutoCAD
 {
@@ -1786,11 +1787,20 @@ namespace AIEngineer.AutoCAD
             }
             if (validSegs.Count < 6) return result;
 
-            // Group touching/intersecting grid lines into connected table components
+            // Group touching/intersecting grid lines into connected table components in O(N) via SpatialGrid2D
             double connTol = Math.Max(1e-3, medSpan * 0.45);
             int nSeg = validSegs.Count;
+            double gridCellSize = Math.Max(connTol * 4.0, Math.Max(1e-2, medSpan * 2.5));
+            SpatialGrid2D<int> segGrid = new SpatialGrid2D<int>(gridCellSize);
+            for (int i = 0; i < nSeg; i++)
+            {
+                LegendGridSegment s = validSegs[i];
+                segGrid.Add(s.MinX, s.MinY, s.MaxX, s.MaxY, i);
+            }
+
             bool[] vis = new bool[nSeg];
             List<List<LegendGridSegment>> clusters = new List<List<LegendGridSegment>>();
+            List<int> candSegIndices = new List<int>(64);
             for (int i = 0; i < nSeg; i++)
             {
                 if (vis[i]) continue;
@@ -1802,8 +1812,10 @@ namespace AIEngineer.AutoCAD
                 {
                     int curIdx = q.Dequeue();
                     LegendGridSegment cs = validSegs[curIdx];
-                    for (int j = 0; j < nSeg; j++)
+                    segGrid.Query(cs.MinX - connTol, cs.MinY - connTol, cs.MaxX + connTol, cs.MaxY + connTol, candSegIndices);
+                    for (int ni = 0; ni < candSegIndices.Count; ni++)
                     {
+                        int j = candSegIndices[ni];
                         if (vis[j]) continue;
                         LegendGridSegment os = validSegs[j];
                         if (os.MaxX + connTol < cs.MinX || os.MinX - connTol > cs.MaxX ||
@@ -1812,9 +1824,12 @@ namespace AIEngineer.AutoCAD
                         vis[j] = true;
                         comp.Add(os);
                         q.Enqueue(j);
+                        if (comp.Count >= 6000) break;
                     }
+                    if (comp.Count >= 6000) break;
                 }
-                clusters.Add(comp);
+                if (comp.Count < 6000)
+                    clusters.Add(comp);
             }
 
             double axisTol = Math.Max(1e-3, medSpan * 0.28);
@@ -2273,6 +2288,244 @@ namespace AIEngineer.AutoCAD
             return result;
         }
 
+        private static bool IsLegendAnchorHintText(string txt)
+        {
+            if (string.IsNullOrWhiteSpace(txt)) return false;
+            string low = txt.ToLowerInvariant();
+            if (low.Contains("legend") || low.Contains("symbol") || low.Contains("description") ||
+                low.Contains("luminaire") || low.Contains("schedule") || low.Contains("lighting") ||
+                low.Contains("fixture") || low.Contains("supply") || low.Contains("install") ||
+                low.Contains("outdoor") || low.Contains("pole") || low.Contains("remarks") ||
+                low.Contains("الرموز") || low.Contains("دليل") || low.Contains("جدول") ||
+                low.Contains("كشاف") || low.Contains("وصف") || low.Contains("عمود"))
+                return true;
+            if (Regex.IsMatch(low, @"\b\d+(?:\.\d+)?\s*(?:w|watt|va|kw|kva|lm|lumen|mm2|ip\d{2})\b", RegexOptions.IgnoreCase))
+                return true;
+            return false;
+        }
+
+        private static void AddOrMergeLegendAnchorBox(List<double[]> boxes, double minX, double minY, double maxX, double maxY)
+        {
+            if (boxes == null || double.IsNaN(minX) || double.IsNaN(minY) || double.IsNaN(maxX) || double.IsNaN(maxY))
+                return;
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                double[] b = boxes[i];
+                if (maxX >= b[0] && minX <= b[2] && maxY >= b[1] && minY <= b[3])
+                {
+                    if (minX < b[0]) b[0] = minX;
+                    if (minY < b[1]) b[1] = minY;
+                    if (maxX > b[2]) b[2] = maxX;
+                    if (maxY > b[3]) b[3] = maxY;
+                    return;
+                }
+            }
+            if (boxes.Count < 48)
+                boxes.Add(new double[] { minX, minY, maxX, maxY });
+        }
+
+        private static bool IsPointInsideAnyBox(double x, double y, List<double[]> boxes)
+        {
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                double[] b = boxes[i];
+                if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsEntitySampleNearAnyBox(Entity ent, List<double[]> boxes)
+        {
+            if (ent == null || boxes == null || boxes.Count == 0) return false;
+            Line ln = ent as Line;
+            if (ln != null)
+            {
+                Point3d p0 = ln.StartPoint;
+                Point3d p1 = ln.EndPoint;
+                double minX = Math.Min(p0.X, p1.X), maxX = Math.Max(p0.X, p1.X);
+                double minY = Math.Min(p0.Y, p1.Y), maxY = Math.Max(p0.Y, p1.Y);
+                for (int i = 0; i < boxes.Count; i++)
+                {
+                    double[] b = boxes[i];
+                    if (maxX >= b[0] && minX <= b[2] && maxY >= b[1] && minY <= b[3])
+                        return true;
+                }
+                return false;
+            }
+            Polyline pl = ent as Polyline;
+            if (pl != null)
+            {
+                int vn = pl.NumberOfVertices;
+                if (vn == 0) return false;
+                Point2d p0 = pl.GetPoint2dAt(0);
+                if (IsPointInsideAnyBox(p0.X, p0.Y, boxes)) return true;
+                if (vn > 1)
+                {
+                    Point2d pLast = pl.GetPoint2dAt(vn - 1);
+                    if (IsPointInsideAnyBox(pLast.X, pLast.Y, boxes)) return true;
+                }
+                return false;
+            }
+            Circle cir = ent as Circle;
+            if (cir != null) return IsPointInsideAnyBox(cir.Center.X, cir.Center.Y, boxes);
+            Arc arc = ent as Arc;
+            if (arc != null) return IsPointInsideAnyBox(arc.Center.X, arc.Center.Y, boxes);
+            try
+            {
+                Extents3d ex = ent.GeometricExtents;
+                if (!IsFiniteBounds(ex)) return false;
+                for (int i = 0; i < boxes.Count; i++)
+                {
+                    double[] b = boxes[i];
+                    if (ex.MaxPoint.X >= b[0] && ex.MinPoint.X <= b[2] && ex.MaxPoint.Y >= b[1] && ex.MinPoint.Y <= b[3])
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static Dictionary<string, int> CountPlacedBlocksFast(Database db, bool visibleOnly)
+        {
+            Dictionary<string, int> counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (db == null) return counts;
+            RXClass rxBlock = RXObject.GetClass(typeof(BlockReference));
+            using (Transaction tr = db.TransactionManager.StartTransaction())
+            {
+                Dictionary<string, bool> hiddenMap = visibleOnly ? BuildLayerHiddenMap(db, tr) : null;
+                BlockTableRecord ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                foreach (ObjectId mid in ms)
+                {
+                    if (mid.IsErased) continue;
+                    RXClass oc = mid.ObjectClass;
+                    if (oc == null || !oc.IsDerivedFrom(rxBlock)) continue;
+                    BlockReference br = tr.GetObject(mid, OpenMode.ForRead) as BlockReference;
+                    if (br == null || br.IsErased) continue;
+                    if (IsLegendOrHighlightLayer(br.Layer) || IsAiAnnotationLayer(br.Layer)) continue;
+                    if (visibleOnly && hiddenMap != null && !IsEntityVisible(br, hiddenMap)) continue;
+                    string bn = ResolveBlockName(tr, br);
+                    if (string.IsNullOrEmpty(bn) || IsAnonymousBlockName(bn) || IsSystemBlockName(bn)) continue;
+                    int c = 0;
+                    counts.TryGetValue(bn, out c);
+                    counts[bn] = c + 1;
+                }
+                tr.Commit();
+            }
+            return counts;
+        }
+
+        private static List<ProjectLegendSpecItem> SearchProjectLegendCatalog(
+            Document doc,
+            Database db,
+            string query,
+            string categoryFilter,
+            bool autoExtractIfEmpty)
+        {
+            List<ProjectLegendSpecItem> matches = new List<ProjectLegendSpecItem>();
+            if (doc == null || db == null || string.IsNullOrWhiteSpace(query)) return matches;
+            IntPtr dbPtr = db.UnmanagedObject;
+
+            int existingCount = 0;
+            lock (s_lastCoordLock)
+            {
+                EnsureProjectLegendDbLoadedLocked(doc, db);
+                Dictionary<string, ProjectLegendSpecItem> cat;
+                if (s_legendCatalogByDb.TryGetValue(dbPtr, out cat) && cat != null)
+                    existingCount = cat.Count;
+            }
+            if (existingCount == 0 && autoExtractIfEmpty)
+                EnsureAutoDrawingLegendExtracted(doc, null);
+
+            string qTrim = query.Trim();
+            string qLow = qTrim.ToLowerInvariant();
+            string[] rawTokens = Regex.Split(qLow, @"[^a-z0-9\u0600-\u06FF\.]+");
+            HashSet<string> stopWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "and", "or", "the", "of", "for", "with", "in", "on", "to", "a", "an",
+                "supply", "installation", "testing", "commissioning", "complete",
+                "توريد", "تركيب", "اختبار", "تشغيل", "مع", "من", "في", "على", "الى", "إلى", "كامل"
+            };
+            List<string> strongTokens = new List<string>();
+            List<string> weakTokens = new List<string>();
+            for (int i = 0; i < rawTokens.Length; i++)
+            {
+                string tk = (rawTokens[i] ?? "").Trim();
+                if (tk.Length < 2 && !char.IsDigit(tk.Length > 0 ? tk[0] : ' ')) continue;
+                if (stopWords.Contains(tk)) weakTokens.Add(tk);
+                else if (!strongTokens.Contains(tk)) strongTokens.Add(tk);
+            }
+            if (strongTokens.Count == 0) strongTokens.AddRange(weakTokens);
+
+            List<KeyValuePair<double, ProjectLegendSpecItem>> scored = new List<KeyValuePair<double, ProjectLegendSpecItem>>();
+            lock (s_lastCoordLock)
+            {
+                Dictionary<string, ProjectLegendSpecItem> cat;
+                if (!s_legendCatalogByDb.TryGetValue(dbPtr, out cat) || cat == null)
+                    return matches;
+
+                foreach (ProjectLegendSpecItem item in cat.Values)
+                {
+                    if (item == null) continue;
+                    if (!string.IsNullOrWhiteSpace(categoryFilter) &&
+                        !string.Equals(item.Category, categoryFilter.Trim(), StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string hay = (
+                        (item.BlockName ?? "") + " " +
+                        (item.LegendTag ?? "") + " " +
+                        (item.Description ?? "") + " " +
+                        (item.Category ?? "") + " " +
+                        (item.Watt.HasValue ? (item.Watt.Value.ToString("0.##", CultureInfo.InvariantCulture) + "w") : "") + " " +
+                        (item.IpRating ?? "")
+                    ).ToLowerInvariant();
+
+                    double score = 0.0;
+                    if (string.Equals(item.BlockName, qTrim, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(item.LegendTag, qTrim, StringComparison.OrdinalIgnoreCase))
+                        score += 1000.0;
+                    else if (!string.IsNullOrEmpty(item.Description) && item.Description.ToLowerInvariant().Contains(qLow))
+                        score += 500.0;
+
+                    int matchedStrong = 0;
+                    for (int ti = 0; ti < strongTokens.Count; ti++)
+                    {
+                        string tk = strongTokens[ti];
+                        if (hay.Contains(tk))
+                        {
+                            matchedStrong++;
+                            score += Regex.IsMatch(tk, @"\d") ? 25.0 : 12.0;
+                        }
+                    }
+                    int matchedWeak = 0;
+                    for (int wi = 0; wi < weakTokens.Count; wi++)
+                    {
+                        if (hay.Contains(weakTokens[wi]))
+                        {
+                            matchedWeak++;
+                            score += 3.0;
+                        }
+                    }
+
+                    double ratio = strongTokens.Count > 0 ? ((double)matchedStrong / strongTokens.Count) : 0.0;
+                    if (score >= 500.0 || (strongTokens.Count == 1 && matchedStrong == 1) ||
+                        (strongTokens.Count >= 2 && matchedStrong >= Math.Max(2, (int)Math.Ceiling(strongTokens.Count * 0.45))))
+                    {
+                        score += ratio * 100.0 + matchedWeak;
+                        scored.Add(new KeyValuePair<double, ProjectLegendSpecItem>(score, CloneLegendSpec(item)));
+                    }
+                }
+            }
+
+            scored.Sort(delegate(KeyValuePair<double, ProjectLegendSpecItem> a, KeyValuePair<double, ProjectLegendSpecItem> b)
+            {
+                int cmp = b.Key.CompareTo(a.Key);
+                return cmp != 0 ? cmp : string.Compare(a.Value.BlockName, b.Value.BlockName, StringComparison.OrdinalIgnoreCase);
+            });
+            for (int i = 0; i < scored.Count; i++) matches.Add(scored[i].Value);
+            return matches;
+        }
+
         private static List<ProjectLegendSpecItem> ExtractLegendFromEntities(
             Document doc,
             Database db,
@@ -2318,6 +2571,17 @@ namespace AIEngineer.AutoCAD
                     SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
 
                 List<Entity> scopeEnts = new List<Entity>();
+                List<ObjectId> deferredCurveOrHatchIds = new List<ObjectId>();
+                RXClass rxTable = RXObject.GetClass(typeof(Table));
+                RXClass rxBlock = RXObject.GetClass(typeof(BlockReference));
+                RXClass rxText = RXObject.GetClass(typeof(DBText));
+                RXClass rxMText = RXObject.GetClass(typeof(MText));
+                RXClass rxLine = RXObject.GetClass(typeof(Line));
+                RXClass rxPoly = RXObject.GetClass(typeof(Polyline));
+                RXClass rxCircle = RXObject.GetClass(typeof(Circle));
+                RXClass rxArc = RXObject.GetClass(typeof(Arc));
+                RXClass rxHatch = RXObject.GetClass(typeof(Hatch));
+
                 if (fromSelectionOnly)
                 {
                     foreach (string sh in selHandles)
@@ -2331,9 +2595,19 @@ namespace AIEngineer.AutoCAD
                 }
                 else
                 {
+                    // Pass 1: Read only Tables, BlockReferences, and DBText/MText via RXClass pre-filtering.
+                    // Defer Lines/Polylines/Circles/Arcs/Hatches so 80k+ site plans don't trigger GeometricExtents on every road segment.
                     foreach (ObjectId mid in ms)
                     {
                         if (mid.IsErased) continue;
+                        RXClass oc = mid.ObjectClass;
+                        if (oc != null && (oc.IsDerivedFrom(rxLine) || oc.IsDerivedFrom(rxPoly) || oc.IsDerivedFrom(rxCircle) || oc.IsDerivedFrom(rxArc) || oc.IsDerivedFrom(rxHatch)))
+                        {
+                            deferredCurveOrHatchIds.Add(mid);
+                            continue;
+                        }
+                        if (oc == null || !(oc.IsDerivedFrom(rxTable) || oc.IsDerivedFrom(rxBlock) || oc.IsDerivedFrom(rxText) || oc.IsDerivedFrom(rxMText)))
+                            continue;
                         Entity ent = tr.GetObject(mid, OpenMode.ForRead) as Entity;
                         if (ent == null || ent.IsErased || IsLegendOrHighlightLayer(ent.Layer) || IsAiAnnotationLayer(ent.Layer)) continue;
                         if (visibleOnly && !IsEntityVisible(ent, hiddenMap)) continue;
@@ -2415,7 +2689,8 @@ namespace AIEngineer.AutoCAD
                     }
                 }
 
-                // B. Collect symbols & texts (handling loose entities and nested LEGEND block containers)
+                // B. Collect symbols & texts first (from scopeEnts + selection geometry)
+                List<double[]> legendAnchorBoxes = new List<double[]>();
                 for (int i = 0; i < scopeEnts.Count; i++)
                 {
                     Entity ent = scopeEnts[i];
@@ -2495,6 +2770,13 @@ namespace AIEngineer.AutoCAD
                             MaxY = ex.MaxPoint.Y,
                             Height = h
                         });
+                        if (!fromSelectionOnly && IsLegendAnchorHintText(txt))
+                        {
+                            double tw = Math.Max(h * 5.0, ex.MaxPoint.X - ex.MinPoint.X);
+                            double padX = Math.Max(tw * 6.0, h * 120.0);
+                            double padY = Math.Max(tw * 4.0, h * 150.0);
+                            AddOrMergeLegendAnchorBox(legendAnchorBoxes, ex.MinPoint.X - padX, ex.MinPoint.Y - padY, ex.MaxPoint.X + padX, ex.MaxPoint.Y + padY);
+                        }
                     }
                     else if (ent is BlockReference)
                     {
@@ -2535,6 +2817,76 @@ namespace AIEngineer.AutoCAD
                                 MaxY = ex.MaxPoint.Y,
                                 Span = sp
                             });
+                        }
+                    }
+                }
+
+                // Pass 2: On large full-drawing scans (>3,500 curves), only open Lines/Polylines/Circles/Arcs/Hatches
+                // that fall inside detected Legend anchor ROIs (never calling GeometricExtents on 50k+ road/site lines).
+                if (!fromSelectionOnly && deferredCurveOrHatchIds.Count > 0)
+                {
+                    bool filterByRoi = deferredCurveOrHatchIds.Count > 3500;
+                    if (!filterByRoi || legendAnchorBoxes.Count > 0)
+                    {
+                        for (int di = 0; di < deferredCurveOrHatchIds.Count; di++)
+                        {
+                            ObjectId mid = deferredCurveOrHatchIds[di];
+                            Entity ent = tr.GetObject(mid, OpenMode.ForRead) as Entity;
+                            if (ent == null || ent.IsErased || IsLegendOrHighlightLayer(ent.Layer) || IsAiAnnotationLayer(ent.Layer)) continue;
+                            if (visibleOnly && !IsEntityVisible(ent, hiddenMap)) continue;
+                            if (filterByRoi && !IsEntitySampleNearAnyBox(ent, legendAnchorBoxes)) continue;
+
+                            if (ent is Line || ent is Polyline)
+                            {
+                                if (gridSegs.Count < 15000)
+                                    CollectLegendGridSegmentsFromEntity(ent, Matrix3d.Identity, gridSegs);
+                                if (!IsGenericNonFixtureLayerName(ent.Layer) && looseIconEnts.Count < 12000)
+                                {
+                                    try
+                                    {
+                                        Extents3d exL = ent.GeometricExtents;
+                                        if (IsFiniteBounds(exL))
+                                        {
+                                            double spL = Math.Max(exL.MaxPoint.X - exL.MinPoint.X, exL.MaxPoint.Y - exL.MinPoint.Y);
+                                            if (spL > 1e-4)
+                                            {
+                                                looseIconEnts.Add(new LegendLooseIconEntity
+                                                {
+                                                    Layer = ent.Layer.Trim(),
+                                                    Cx = (exL.MinPoint.X + exL.MaxPoint.X) * 0.5,
+                                                    Cy = (exL.MinPoint.Y + exL.MaxPoint.Y) * 0.5,
+                                                    Span = spL,
+                                                    IsRichShape = (ent is Polyline)
+                                                });
+                                            }
+                                        }
+                                    }
+                                    catch (System.Exception __swallowed16b) { CadDiagnosticLog.Warn("CadProjectLegendDb:L2204b", __swallowed16b); }
+                                }
+                            }
+                            else if ((ent is Circle || ent is Arc || ent is Hatch) && !IsGenericNonFixtureLayerName(ent.Layer) && looseIconEnts.Count < 12000)
+                            {
+                                try
+                                {
+                                    Extents3d exC = ent.GeometricExtents;
+                                    if (IsFiniteBounds(exC))
+                                    {
+                                        double spC = Math.Max(exC.MaxPoint.X - exC.MinPoint.X, exC.MaxPoint.Y - exC.MinPoint.Y);
+                                        if (spC > 1e-4)
+                                        {
+                                            looseIconEnts.Add(new LegendLooseIconEntity
+                                            {
+                                                Layer = ent.Layer.Trim(),
+                                                Cx = (exC.MinPoint.X + exC.MaxPoint.X) * 0.5,
+                                                Cy = (exC.MinPoint.Y + exC.MaxPoint.Y) * 0.5,
+                                                Span = spC,
+                                                IsRichShape = true
+                                            });
+                                        }
+                                    }
+                                }
+                                catch (System.Exception __swallowed17b) { CadDiagnosticLog.Warn("CadProjectLegendDb:L2231b", __swallowed17b); }
+                            }
                         }
                     }
                 }
@@ -3413,15 +3765,17 @@ namespace AIEngineer.AutoCAD
                     {
                         try
                         {
+                            RXClass rxBlkSel = RXObject.GetClass(typeof(BlockReference));
                             using (Transaction trBlk = db.TransactionManager.StartTransaction())
                             {
                                 BlockTableRecord msBlk = (BlockTableRecord)trBlk.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
                                 foreach (ObjectId mid in msBlk)
                                 {
                                     if (mid.IsErased) continue;
-                                    Entity ent = trBlk.GetObject(mid, OpenMode.ForRead) as Entity;
-                                    BlockReference br = ent as BlockReference;
-                                    if (br == null || IsLegendOrHighlightLayer(ent.Layer) || IsAiAnnotationLayer(ent.Layer)) continue;
+                                    RXClass oc = mid.ObjectClass;
+                                    if (oc == null || !oc.IsDerivedFrom(rxBlkSel)) continue;
+                                    BlockReference br = trBlk.GetObject(mid, OpenMode.ForRead) as BlockReference;
+                                    if (br == null || IsLegendOrHighlightLayer(br.Layer) || IsAiAnnotationLayer(br.Layer)) continue;
                                     string bn = ResolveBlockName(trBlk, br);
                                     if (!string.IsNullOrEmpty(bn) && !IsAnonymousBlockName(bn) && !IsSystemBlockName(bn))
                                         placedInDwg.Add(bn);
@@ -3640,12 +3994,26 @@ namespace AIEngineer.AutoCAD
 
             string catFilter = (GetStr(args, "category") ?? "").Trim().ToLowerInvariant();
             string blkFilter = (GetStr(args, "block_name") ?? "").Trim();
+            string queryFilter = (GetStr(args, "query") ?? GetStr(args, "description_query") ?? GetStr(args, "search") ?? "").Trim();
+            bool isSearchAction = (action == "find_item" || action == "search" || !string.IsNullOrEmpty(queryFilter));
 
             List<ProjectLegendSpecItem> snapshot = new List<ProjectLegendSpecItem>();
             int verifiedCount = 0;
             int savedCircuitsCount = 0;
             string primaryPath, mirrorPath, indexPath, docPath;
             ResolveProjectDbPaths(doc, db, out primaryPath, out mirrorPath, out indexPath, out docPath);
+
+            if (isSearchAction && !string.IsNullOrEmpty(queryFilter))
+            {
+                snapshot = SearchProjectLegendCatalog(doc, db, queryFilter, catFilter, true);
+                if (!string.IsNullOrEmpty(blkFilter))
+                {
+                    snapshot.RemoveAll(delegate(ProjectLegendSpecItem it)
+                    {
+                        return it == null || (!string.Equals(it.BlockName, blkFilter, StringComparison.OrdinalIgnoreCase) && !MatchesPatternOrSubstring(it.BlockName, blkFilter));
+                    });
+                }
+            }
 
             lock (s_lastCoordLock)
             {
@@ -3658,6 +4026,7 @@ namespace AIEngineer.AutoCAD
                     {
                         if (item == null) continue;
                         if (string.Equals(item.Source, "user_verified", StringComparison.OrdinalIgnoreCase)) verifiedCount++;
+                        if (isSearchAction && !string.IsNullOrEmpty(queryFilter)) continue;
                         if (!string.IsNullOrEmpty(catFilter) && !string.Equals(item.Category, catFilter, StringComparison.OrdinalIgnoreCase))
                             continue;
                         if (!string.IsNullOrEmpty(blkFilter) && !string.Equals(item.BlockName, blkFilter, StringComparison.OrdinalIgnoreCase) &&
@@ -3671,52 +4040,57 @@ namespace AIEngineer.AutoCAD
                     savedCircuitsCount = cb.Count;
             }
 
-            snapshot.Sort(delegate(ProjectLegendSpecItem a, ProjectLegendSpecItem b)
+            if (!(isSearchAction && !string.IsNullOrEmpty(queryFilter)))
             {
-                return string.Compare(a.BlockName, b.BlockName, StringComparison.OrdinalIgnoreCase);
-            });
+                snapshot.Sort(delegate(ProjectLegendSpecItem a, ProjectLegendSpecItem b)
+                {
+                    return string.Compare(a.BlockName, b.BlockName, StringComparison.OrdinalIgnoreCase);
+                });
+            }
+
+            Dictionary<string, int> placedCounts = null;
+            if (isSearchAction || GetBool(args, "include_counts", false))
+            {
+                try { placedCounts = CountPlacedBlocksFast(db, visibleOnly); }
+                catch (System.Exception __swallowedCnt) { CadDiagnosticLog.Warn("CadProjectLegendDb:CountPlaced", __swallowedCnt); }
+            }
 
             List<string> missingWattBlocks = new List<string>();
+            List<string> matchedBlockNames = new List<string>();
             List<object> itemDicts = new List<object>();
             for (int i = 0; i < snapshot.Count; i++)
             {
-                itemDicts.Add(LegendSpecToDict(snapshot[i]));
+                Dictionary<string, object> dItem = LegendSpecToDict(snapshot[i]);
+                matchedBlockNames.Add(snapshot[i].BlockName);
+                if (placedCounts != null)
+                {
+                    int pc = 0;
+                    placedCounts.TryGetValue(snapshot[i].BlockName, out pc);
+                    dItem["placed_count"] = pc;
+                    if (snapshot[i].Watt.HasValue && snapshot[i].Watt.Value > 0)
+                        dItem["total_watt"] = Math.Round(pc * snapshot[i].Watt.Value, 2);
+                    if (snapshot[i].Va.HasValue && snapshot[i].Va.Value > 0)
+                        dItem["total_va"] = Math.Round(pc * snapshot[i].Va.Value, 2);
+                }
+                itemDicts.Add(dItem);
                 if ((!snapshot[i].Watt.HasValue || snapshot[i].Watt.Value <= 0) &&
                     (!snapshot[i].Va.HasValue || snapshot[i].Va.Value <= 0))
                     missingWattBlocks.Add(snapshot[i].BlockName);
             }
 
-            // Also report drawing fixture blocks that are not in the catalog yet when querying catalog
-            if (string.IsNullOrEmpty(blkFilter) && string.IsNullOrEmpty(catFilter))
+            // Also report drawing fixture blocks that are not in the catalog yet when querying full catalog
+            if (string.IsNullOrEmpty(blkFilter) && string.IsNullOrEmpty(catFilter) && !isSearchAction)
             {
                 try
                 {
                     HashSet<string> inCatalog = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     for (int i = 0; i < snapshot.Count; i++) inCatalog.Add(snapshot[i].BlockName);
-
-                    using (Transaction trScan = db.TransactionManager.StartTransaction())
+                    Dictionary<string, int> dwgCounts = CountPlacedBlocksFast(db, false);
+                    foreach (KeyValuePair<string, int> kv in dwgCounts)
                     {
-                        BlockTableRecord ms = (BlockTableRecord)trScan.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
-                        Dictionary<string, int> dwgCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                        foreach (ObjectId mid in ms)
-                        {
-                            if (mid.IsErased) continue;
-                            Entity ent = trScan.GetObject(mid, OpenMode.ForRead) as Entity;
-                            BlockReference br = ent as BlockReference;
-                            if (br == null || IsLegendOrHighlightLayer(ent.Layer) || IsAiAnnotationLayer(ent.Layer)) continue;
-                            string bn = ResolveBlockName(trScan, br);
-                            if (string.IsNullOrEmpty(bn) || IsAnonymousBlockName(bn) || IsSystemBlockName(bn) ||
-                                IsPanelOrFrameBlockName(bn) || IsCircuitTerminatorArrowBlock(bn) || IsPanelDistributionBlockName(bn)) continue;
-                            int c = 0;
-                            dwgCounts.TryGetValue(bn, out c);
-                            dwgCounts[bn] = c + 1;
-                        }
-                        foreach (KeyValuePair<string, int> kv in dwgCounts)
-                        {
-                            if (kv.Value >= 2 && !inCatalog.Contains(kv.Key) && !missingWattBlocks.Contains(kv.Key))
-                                missingWattBlocks.Add(kv.Key);
-                        }
-                        trScan.Commit();
+                        if (kv.Value >= 2 && !inCatalog.Contains(kv.Key) && !missingWattBlocks.Contains(kv.Key) &&
+                            !IsPanelOrFrameBlockName(kv.Key) && !IsCircuitTerminatorArrowBlock(kv.Key) && !IsPanelDistributionBlockName(kv.Key))
+                            missingWattBlocks.Add(kv.Key);
                     }
                 }
                 catch (System.Exception __swallowed20) { CadDiagnosticLog.Warn("CadProjectLegendDb:L3458", __swallowed20); }
@@ -3788,6 +4162,11 @@ namespace AIEngineer.AutoCAD
             };
             if (extractedItemDicts.Count > 0 || action == "extract_from_drawing" || action == "extract_from_selection")
                 res["extracted_items"] = extractedItemDicts;
+            if (isSearchAction)
+            {
+                res["query"] = queryFilter;
+                res["matched_block_names"] = matchedBlockNames;
+            }
             if (excelExported)
             {
                 res["excel_exported"] = true;

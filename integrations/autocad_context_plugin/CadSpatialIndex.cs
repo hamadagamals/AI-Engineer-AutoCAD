@@ -4,6 +4,7 @@ using System.Globalization;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.Geometry;
+using Autodesk.AutoCAD.Runtime;
 
 namespace AIEngineer.AutoCAD
 {
@@ -313,10 +314,18 @@ namespace AIEngineer.AutoCAD
             cache.TerminatorGrid = new SpatialGrid2D<CachedBlockEntry>(cellSize);
             cache.TextTagGrid = new SpatialGrid2D<CachedTextTagEntry>(cellSize);
 
+            RXClass rxBlock = RXObject.GetClass(typeof(BlockReference));
+            RXClass rxText = RXObject.GetClass(typeof(DBText));
+            RXClass rxMText = RXObject.GetClass(typeof(MText));
+            RXClass rxMLeader = RXObject.GetClass(typeof(MLeader));
+
             BlockTableRecord ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
             foreach (ObjectId mid in ms)
             {
                 if (mid.IsErased) continue;
+                RXClass oc = mid.ObjectClass;
+                if (oc == null || !(oc.IsDerivedFrom(rxBlock) || oc.IsDerivedFrom(rxText) || oc.IsDerivedFrom(rxMText) || oc.IsDerivedFrom(rxMLeader)))
+                    continue;
                 Entity ent = tr.GetObject(mid, OpenMode.ForRead) as Entity;
                 if (ent == null || ent.IsErased) continue;
                 if (IsLegendOrHighlightLayer(ent.Layer) || IsAiAnnotationLayer(ent.Layer)) continue;

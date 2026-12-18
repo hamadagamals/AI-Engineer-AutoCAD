@@ -4202,6 +4202,159 @@ namespace AcCoreRegressionHarness
 
                 ed.WriteMessage("\nTEST26=OK|SYNTAX_SEC|SYNC_GUARD|ERR_ROLLBACK|TRIAL_GC|SAVE_RUN_LAZY|PARAM_DYN_BLOCK|STATE_SWITCH\n");
 
+                // 27. Test 27: 30,000+ entity Stress Test — Fast Legend Extraction (no O(N^2) hang),
+                // Targeted Single-Item Legend Takeoff (POLE_4M_50W only, NOT whole DWG), & Per-Circuit Real Watt Power.
+                execTool.Invoke(null, new object[] {
+                    doc, "manage_project_legend_db",
+                    new Dictionary<string, object> { { "action", "clear_catalog" } }
+                });
+                using (Transaction tr27 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt27 = (BlockTable)tr27.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms27 = (BlockTableRecord)tr27.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                    foreach (ObjectId oid in ms27)
+                    {
+                        if (oid.IsErased) continue;
+                        Entity oe = tr27.GetObject(oid, OpenMode.ForWrite) as Entity;
+                        if (oe != null && !oe.IsErased) oe.Erase(true);
+                    }
+
+                    LayerTable lt27 = (LayerTable)tr27.GetObject(db.LayerTableId, OpenMode.ForRead);
+                    EnsureLayer(tr27, lt27, "C-SITE-ROAD", 8);
+                    EnsureLayer(tr27, lt27, "E-STREET-LTG", 1);
+                    EnsureLayer(tr27, lt27, "E-LEGEND", 7);
+
+                    ObjectId poleBtrId = EnsureRectBlock(tr27, bt27, "POLE_4M_50W", 0.25, 0.25, 2);
+                    ObjectId bollardBtrId = EnsureRectBlock(tr27, bt27, "BOLLARD_12W", 0.15, 0.15, 3);
+                    ObjectId manholeBtrId = EnsureRectBlock(tr27, bt27, "SITE_MANHOLE", 0.40, 0.40, 8);
+                    ObjectId arrow27Id = EnsureRectBlock(tr27, bt27, "ARROW", 0.15, 0.15, 1);
+
+                    // 30,000 background road/site curves (simulating 87k Street Lighting.dwg clutter)
+                    for (int i = 0; i < 30000; i++)
+                    {
+                        double rx = (i % 300) * 2.0;
+                        double ry = (i / 300) * 2.0;
+                        AddLine(ms27, tr27, new Point3d(rx, ry, 0), new Point3d(rx + 1.5, ry + 0.5, 0), "C-SITE-ROAD", 8);
+                    }
+
+                    // Gridded Legend Table outside road area (X=1000..1040, Y=1000..1012)
+                    double lx0 = 1000.0, lx1 = 1008.0, lx2 = 1040.0;
+                    double lyTop = 1012.0, lyHdr = 1008.0, lyR1 = 1004.0, lyBot = 1000.0;
+                    AddLine(ms27, tr27, new Point3d(lx0, lyTop, 0), new Point3d(lx2, lyTop, 0), "E-LEGEND", 7);
+                    AddLine(ms27, tr27, new Point3d(lx0, lyHdr, 0), new Point3d(lx2, lyHdr, 0), "E-LEGEND", 7);
+                    AddLine(ms27, tr27, new Point3d(lx0, lyR1, 0), new Point3d(lx2, lyR1, 0), "E-LEGEND", 7);
+                    AddLine(ms27, tr27, new Point3d(lx0, lyBot, 0), new Point3d(lx2, lyBot, 0), "E-LEGEND", 7);
+                    AddLine(ms27, tr27, new Point3d(lx0, lyBot, 0), new Point3d(lx0, lyTop, 0), "E-LEGEND", 7);
+                    AddLine(ms27, tr27, new Point3d(lx1, lyBot, 0), new Point3d(lx1, lyTop, 0), "E-LEGEND", 7);
+                    AddLine(ms27, tr27, new Point3d(lx2, lyBot, 0), new Point3d(lx2, lyTop, 0), "E-LEGEND", 7);
+
+                    AddText(ms27, tr27, new Point3d(lx0 + 1.5, lyHdr + 1.5, 0), "SYMBOL", 0.5, "E-LEGEND");
+                    AddText(ms27, tr27, new Point3d(lx1 + 2.0, lyHdr + 1.5, 0), "DESCRIPTION", 0.5, "E-LEGEND");
+
+                    InsertBlock(ms27, tr27, poleBtrId, new Point3d(lx0 + 4.0, lyR1 + 2.0, 0), "E-LEGEND");
+                    AddText(ms27, tr27, new Point3d(lx1 + 1.0, lyR1 + 2.0, 0),
+                        "Supply, installation, testing, and commissioning of 4m height Outdoor Lighting Pole complete with 50W LED Luminaire", 0.45, "E-LEGEND");
+
+                    InsertBlock(ms27, tr27, bollardBtrId, new Point3d(lx0 + 4.0, lyBot + 2.0, 0), "E-LEGEND");
+                    AddText(ms27, tr27, new Point3d(lx1 + 1.0, lyBot + 2.0, 0),
+                        "Supply and installation of Outdoor LED Bollard 12W", 0.45, "E-LEGEND");
+
+                    // Street Circuit 1: 7 poles x 50W = 350W (color 1, E-STREET-LTG)
+                    for (int pi = 0; pi < 7; pi++)
+                    {
+                        double px = 10.0 + pi * 13.0;
+                        InsertBlock(ms27, tr27, poleBtrId, new Point3d(px, 300.0, 0), "E-STREET-LTG");
+                        if (pi < 6)
+                            AddLine(ms27, tr27, new Point3d(px + 0.25, 300.0, 0), new Point3d(px + 12.75, 300.0, 0), "E-STREET-LTG", 1);
+                    }
+                    AddLine(ms27, tr27, new Point3d(10.0 + 6 * 13.0 + 0.25, 300.0, 0), new Point3d(93.0, 300.0, 0), "E-STREET-LTG", 1);
+                    InsertBlock(ms27, tr27, arrow27Id, new Point3d(93.0, 300.0, 0), "E-STREET-LTG");
+                    AddText(ms27, tr27, new Point3d(93.4, 300.4, 0), "SL-1/1", 0.4, "E-STREET-LTG");
+
+                    // Street Circuit 2: 5 poles x 50W = 250W (color 5, E-STREET-LTG)
+                    for (int pi = 0; pi < 5; pi++)
+                    {
+                        double px = 10.0 + pi * 13.0;
+                        InsertBlock(ms27, tr27, poleBtrId, new Point3d(px, 330.0, 0), "E-STREET-LTG");
+                        if (pi < 4)
+                            AddLine(ms27, tr27, new Point3d(px + 0.25, 330.0, 0), new Point3d(px + 12.75, 330.0, 0), "E-STREET-LTG", 5);
+                    }
+                    AddLine(ms27, tr27, new Point3d(10.0 + 4 * 13.0 + 0.25, 330.0, 0), new Point3d(67.0, 330.0, 0), "E-STREET-LTG", 5);
+                    InsertBlock(ms27, tr27, arrow27Id, new Point3d(67.0, 330.0, 0), "E-STREET-LTG");
+                    AddText(ms27, tr27, new Point3d(67.4, 330.4, 0), "SL-1/2", 0.4, "E-STREET-LTG");
+
+                    // Extra unrelated blocks that MUST NOT pollute targeted pole takeoff
+                    for (int bi = 0; bi < 6; bi++)
+                        InsertBlock(ms27, tr27, bollardBtrId, new Point3d(20.0 + bi * 5.0, 360.0, 0), "C-SITE-ROAD");
+                    for (int mi = 0; mi < 10; mi++)
+                        InsertBlock(ms27, tr27, manholeBtrId, new Point3d(20.0 + mi * 8.0, 380.0, 0), "C-SITE-ROAD");
+
+                    tr27.Commit();
+                }
+
+                Stopwatch sw27Ext = Stopwatch.StartNew();
+                Dictionary<string, object> r27Ext = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "manage_project_legend_db",
+                    new Dictionary<string, object> { { "action", "extract_from_drawing" } }
+                });
+                long legExtMs = sw27Ext.ElapsedMilliseconds;
+                AssertTrue(GetBoolVal(r27Ext, "ok") && GetIntVal(r27Ext, "extracted_raw_count") >= 2,
+                    "Test 27 extract_from_drawing failed: " + jss.Serialize(r27Ext));
+                AssertTrue(legExtMs < 10000, "Test 27 extract_from_drawing exceeded 10s on 30k entities: " + legExtMs + "ms");
+
+                Stopwatch sw27 = Stopwatch.StartNew();
+                Dictionary<string, object> r27Find = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "manage_project_legend_db",
+                    new Dictionary<string, object>
+                    {
+                        { "action", "find_item" },
+                        { "query", "Supply, installation, testing, and commissioning of 4m height Outdoor Lighting Pole complete with 50W LED Luminaire" }
+                    }
+                });
+                long legFindMs = sw27.ElapsedMilliseconds;
+                AssertTrue(GetBoolVal(r27Find, "ok") && GetIntVal(r27Find, "items_count") >= 1, "Test 27 find_item failed: " + jss.Serialize(r27Find));
+                IList f27MatchedNames = r27Find.ContainsKey("matched_block_names") ? r27Find["matched_block_names"] as IList : null;
+                AssertTrue(f27MatchedNames != null && string.Equals(Convert.ToString(f27MatchedNames[0], CultureInfo.InvariantCulture), "POLE_4M_50W", StringComparison.OrdinalIgnoreCase),
+                    "Test 27 find_item top match expected POLE_4M_50W: " + jss.Serialize(r27Find));
+                AssertTrue(legFindMs < 10000, "Test 27 find_item+extract exceeded 10s on 30k entities: " + legFindMs + "ms");
+
+                Stopwatch sw27Tk = Stopwatch.StartNew();
+                Dictionary<string, object> r27Tk = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "quantity_takeoff",
+                    new Dictionary<string, object>
+                    {
+                        { "legend_query", "4m height Outdoor Lighting Pole complete with 50W LED Luminaire" },
+                        { "draw_table", true },
+                        { "zoom", false }
+                    }
+                });
+                long tkMs = sw27Tk.ElapsedMilliseconds;
+                AssertTrue(GetBoolVal(r27Tk, "ok"), "Test 27 targeted quantity_takeoff failed: " + jss.Serialize(r27Tk));
+                AssertTrue(GetIntVal(r27Tk, "block_types_count") == 1 && GetIntVal(r27Tk, "linear_layers_count") == 0 && GetIntVal(r27Tk, "area_layers_count") == 0,
+                    "Test 27 quantity_takeoff leaked unrelated blocks/lines/areas: " + jss.Serialize(r27Tk));
+                AssertTrue(GetIntVal(r27Tk, "total_blocks") == 13 && Math.Abs(GetDblVal(r27Tk, "total_watt") - 650.0) < 0.1,
+                    "Test 27 quantity_takeoff pole count/watt mismatch: " + jss.Serialize(r27Tk));
+                AssertTrue(tkMs < 5000, "Test 27 targeted quantity_takeoff exceeded 5s: " + tkMs + "ms");
+
+                Stopwatch sw27Circ = Stopwatch.StartNew();
+                Dictionary<string, object> r27Circ = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "trace_all_circuits",
+                    new Dictionary<string, object>
+                    {
+                        { "layer_filter", "E-STREET-LTG" },
+                        { "draw_table", true },
+                        { "zoom", false }
+                    }
+                });
+                long circMs = sw27Circ.ElapsedMilliseconds;
+                AssertTrue(GetBoolVal(r27Circ, "ok") && GetIntVal(r27Circ, "circuits_count") == 2 && GetIntVal(r27Circ, "total_blocks_count") == 12,
+                    "Test 27 trace_all_circuits mismatch: " + jss.Serialize(r27Circ));
+                AssertTrue(Math.Abs(GetDblVal(r27Circ, "total_watt") - 600.0) < 0.5,
+                    "Test 27 trace_all_circuits expected real Legend 600W (not 40VA fallback): " + jss.Serialize(r27Circ));
+                AssertTrue(circMs < 10000, "Test 27 trace_all_circuits exceeded 10s on 30k entities: " + circMs + "ms");
+
+                ed.WriteMessage("\nTEST27=OK|30K_ENT_LEGEND_MS=" + legFindMs + "|TARGETED_BOQ_MS=" + tkMs + "|CIRCUITS_MS=" + circMs + "|POLES=12|WATT=600\n");
+
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }
             catch (System.Exception ex)
