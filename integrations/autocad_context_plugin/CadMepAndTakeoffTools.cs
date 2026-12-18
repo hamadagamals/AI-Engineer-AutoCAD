@@ -2397,9 +2397,25 @@ namespace AIEngineer.AutoCAD
             if (string.IsNullOrEmpty(blockName)) return false;
             string u = blockName.Trim().ToUpperInvariant();
             return u == "DB" || u == "MDB" || u == "SMDB" || u == "EMDB" || u == "LP" || u == "PP" ||
+                   u == "PNL" || u.StartsWith("PNL-") || u.StartsWith("PNL_") || u == "FDP" || u.StartsWith("FDP-") || u.StartsWith("FDP_") ||
                    u.StartsWith("DB-") || u.StartsWith("DB_") || u.StartsWith("LP-") || u.StartsWith("LP_") ||
+                   u.StartsWith("SUB-DB") || u.StartsWith("SUB_DB") ||
                    u.StartsWith("MDB") || u.StartsWith("SMDB") || u.StartsWith("EMDB") ||
-                   u.Contains("PANEL") || u.Contains("SWITCHBOARD") || u.Contains("XFMR");
+                   u.Contains("PANEL") || u.Contains("SWITCHBOARD") || u.Contains("XFMR") ||
+                   (u.Contains("FEEDER") && u.Contains("PILLAR"));
+        }
+
+        private static bool IsNonLoadAccessoryBlockName(string blockName)
+        {
+            if (string.IsNullOrEmpty(blockName)) return false;
+            string u = blockName.Trim().ToUpperInvariant();
+            return u.Contains("HANDHOLE") || u.Contains("HAND_HOLE") || u.Contains("HAND-HOLE") ||
+                   u.Contains("MANHOLE") || u.Contains("MAN_HOLE") || u.Contains("MAN-HOLE") ||
+                   u.Contains("PULLBOX") || u.Contains("PULL_BOX") || u.Contains("PULL-BOX") ||
+                   u.Contains("JUNCTION") || u.Contains("JBOX") || u.Contains("J-BOX") ||
+                   u.Contains("CHAMBER") || u.Contains("INSPECTION") || u.Contains("SLEEVE") ||
+                   u.Contains("EARTHING") || u.Contains("GROUND_ROD") || u.Contains("GROUND-ROD") ||
+                   u.StartsWith("HH-") || u.StartsWith("HH_") || u.StartsWith("MH-") || u.StartsWith("MH_");
         }
 
         private static bool IsCircuitTerminatorArrowBlock(string blockName)
@@ -4522,7 +4538,7 @@ namespace AIEngineer.AutoCAD
                             Y = (bex.MinPoint.Y + bex.MaxPoint.Y) * 0.5
                         });
                     }
-                    if (!includeTerminatorBlocks && isTerminatorArrow) continue;
+                    if (!includeTerminatorBlocks && (isTerminatorArrow || (isPanelBlock && string.IsNullOrWhiteSpace(blockFilter)))) continue;
                 }
 
                 if (!string.IsNullOrWhiteSpace(blockFilter) &&
@@ -5520,6 +5536,13 @@ namespace AIEngineer.AutoCAD
             string maxVdLabel = "";
             string rowVdLabel = "";
             bool vdPass = true;
+            int loadableFixtureCount = 0;
+            for (int mi = 0; mi < matchedItems.Count; mi++)
+            {
+                string mbn = matchedItems[mi].BlockName;
+                if (!IsPanelDistributionBlockName(mbn) && !IsNonLoadAccessoryBlockName(mbn))
+                    loadableFixtureCount++;
+            }
             if (includeElecCalc && matchedItems.Count > 0)
             {
                 double circuitPf = Math.Max(0.4, Math.Min(1.0, GetDouble(args, "power_factor", 0.90)));
@@ -5552,9 +5575,9 @@ namespace AIEngineer.AutoCAD
                 {
                     lvItem["load_kw"] = dbTotalKw;
                 }
-                else if (!strictLegendSpecs)
+                else if (!strictLegendSpecs && loadableFixtureCount > 0)
                 {
-                    lvItem["fixture_count"] = (double)matchedItems.Count;
+                    lvItem["fixture_count"] = (double)loadableFixtureCount;
                     lvItem["fixture_va"] = 40.0;
                     loadAssumed = true;
                 }
@@ -5606,7 +5629,8 @@ namespace AIEngineer.AutoCAD
                     { "voltage_v", lvRes != null ? lvRes.VoltageV : GetDouble(args, "voltage_v", 220.0) },
                     { "power_factor", circuitPf },
                     { "length_m", lenMeters },
-                    { "fixture_count", matchedItems.Count },
+                    { "fixture_count", loadableFixtureCount },
+                    { "matched_blocks_count", matchedItems.Count },
                     { "load_kw", lvRes != null ? lvRes.LoadKw : 0.0 },
                     { "load_kva", lvRes != null ? lvRes.LoadKva : 0.0 },
                     { "design_current_ib_a", lvRes != null ? lvRes.DesignCurrentA : 0.0 },
@@ -6123,6 +6147,13 @@ namespace AIEngineer.AutoCAD
                             traceMeta.Terminators, openTips,
                             out traceMeta.CircuitName, out traceMeta.PanelName, out traceMeta.TerminationType, out nearCallout);
                         traceMeta.Callout = nearCallout;
+                        string reqCircuitNameOverride = (GetStr(args, "circuit_name") ?? "").Trim();
+                        if (!string.IsNullOrWhiteSpace(reqCircuitNameOverride))
+                        {
+                            traceMeta.CircuitName = reqCircuitNameOverride;
+                            if (string.IsNullOrWhiteSpace(traceMeta.PanelName))
+                                traceMeta.PanelName = ExtractPanelNameFallback(reqCircuitNameOverride, "");
+                        }
 
                         tr.Commit();
                     }
@@ -6290,7 +6321,8 @@ namespace AIEngineer.AutoCAD
                             if (!includeAnonymous && IsAnonymousBlockName(bn)) continue;
                             if (!includeSystem && (IsSystemBlockName(bn) || string.Equals(br.Layer, "ASHADE", StringComparison.OrdinalIgnoreCase))) continue;
                             if (!IsBlockNameAllowedForTrace(bn, blockFilter, excludeBlocks)) continue;
-                            if (!includeTerminatorBlocks && IsCircuitTerminatorArrowBlock(bn)) continue;
+                            if (!includeTerminatorBlocks && (IsCircuitTerminatorArrowBlock(bn) || (IsPanelDistributionBlockName(bn) && string.IsNullOrWhiteSpace(blockFilter)))) continue;
+                            if (GetBool(args, "fixtures_only", false) && IsNonLoadAccessoryBlockName(bn)) continue;
 
                             Extents3d bex;
                             try { bex = br.GeometricExtents; } catch { continue; }
@@ -6427,6 +6459,16 @@ namespace AIEngineer.AutoCAD
             excludeBlocks.AddRange(ExtractStringListArg(args, "exclude_blocks"));
             excludeBlocks.AddRange(ExtractStringListArg(args, "exclude_block_names"));
             excludeBlocks.AddRange(ExtractStringListArg(args, "exclude_block_name"));
+            bool fixturesOnly = GetBool(args, "fixtures_only", false);
+            if (fixturesOnly)
+            {
+                excludeBlocks.Add("*handhole*");
+                excludeBlocks.Add("*manhole*");
+                excludeBlocks.Add("*pullbox*");
+                excludeBlocks.Add("*pull_box*");
+                excludeBlocks.Add("*chamber*");
+                excludeBlocks.Add("*inspection*");
+            }
             string layerFilter = GetStr(args, "layer_filter") ?? GetStr(args, "layer");
             bool visibleOnly = GetBool(args, "visible_only", true);
             bool includeAnonymous = GetBool(args, "include_anonymous", false);

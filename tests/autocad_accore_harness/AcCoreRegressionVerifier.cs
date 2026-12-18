@@ -4402,6 +4402,62 @@ namespace AcCoreRegressionHarness
                 ed.WriteMessage("\nTEST27=OK|30K_ENT_LEGEND_MS=" + legFindMs + "|TARGETED_BOQ_MS=" + tkMs + "|CIRCUITS_MS=" + circMs +
                     "|INSP_FAST_MS=" + inspFastMs + "|INSP_MS=" + inspFullMs + "|QUERY_MS=" + qMs + "|LEGEND_DRAW_MS=" + legDrawMs + "|ARROW_MS=" + arrMs + "|POLES=12|WATT=600\n");
 
+                // 28. Test 28: Regression check for Handhole60cm + pnl 0W exclusion, explicit circuit_name="L1" override,
+                // fixtures_only filtering, and proportional Legend table scaling on 1000m site drawing.
+                string wire28Handle = "";
+                using (Transaction tr28 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt28 = (BlockTable)tr28.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms28 = (BlockTableRecord)tr28.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                    ObjectId hhId = EnsureRectBlock(tr28, bt28, "Handhole60cm", 0.30, 0.30, 3);
+                    ObjectId pnlId = EnsureRectBlock(tr28, bt28, "pnl", 0.40, 0.40, 3);
+                    InsertBlock(ms28, tr28, hhId, new Point3d(16.5, 300.0, 0), "E-STREET-LTG");
+                    InsertBlock(ms28, tr28, pnlId, new Point3d(10.0, 300.0, 0), "E-STREET-LTG");
+                    ObjectId segId = AddLine(ms28, tr28, new Point3d(10.25, 300.0, 0), new Point3d(22.75, 300.0, 0), "E-STREET-LTG", 1);
+                    wire28Handle = segId.Handle.ToString();
+                    tr28.Commit();
+                }
+
+                Dictionary<string, object> r28Mixed = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "find_blocks_along_path",
+                    new Dictionary<string, object>
+                    {
+                        { "handles", new string[] { wire28Handle } },
+                        { "circuit_name", "L1" },
+                        { "include_electrical_calc", true },
+                        { "fixture_watt", 50.0 },
+                        { "draw_legend", true },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r28Mixed, "ok") && GetStrVal(r28Mixed, "circuit_name") == "L1",
+                    "Test 28 explicit circuit_name='L1' override failed: " + jss.Serialize(r28Mixed));
+                Dictionary<string, object> r28Elec = r28Mixed["electrical_calc"] as Dictionary<string, object>;
+                AssertTrue(r28Elec != null && Math.Abs(GetDblVal(r28Elec, "load_kw") - 0.35) < 0.01,
+                    "Test 28 Handhole60cm/pnl must be 0W so 7x50W = 0.35kW: " + jss.Serialize(r28Mixed));
+                double[] r28Bounds = r28Mixed.ContainsKey("legend_bounds") ? r28Mixed["legend_bounds"] as double[] : null;
+                double r28TblW = (r28Bounds != null && r28Bounds.Length >= 4) ? (r28Bounds[2] - r28Bounds[0]) : 99999.0;
+                AssertTrue(r28TblW > 1.0 && r28TblW <= 450.0,
+                    "Test 28 Legend table width must stay proportional (<= 450m on 1040m site), actual=" + r28TblW);
+
+                Dictionary<string, object> r28FixOnly = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "find_blocks_along_path",
+                    new Dictionary<string, object>
+                    {
+                        { "handles", new string[] { wire28Handle } },
+                        { "circuit_name", "L1" },
+                        { "fixtures_only", true },
+                        { "include_electrical_calc", true },
+                        { "fixture_watt", 50.0 },
+                        { "draw_legend", true },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r28FixOnly, "ok") && GetIntVal(r28FixOnly, "block_types_count") == 1 && GetIntVal(r28FixOnly, "matched_blocks_count") == 7,
+                    "Test 28 fixtures_only must exclude Handhole60cm and pnl: " + jss.Serialize(r28FixOnly));
+
+                ed.WriteMessage("\nTEST28=OK|CIRC=L1|LOAD_KW=0.35|FIXTURES_ONLY=7|TBL_W=" + Math.Round(r28TblW, 1) + "\n");
+
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }
             catch (System.Exception ex)

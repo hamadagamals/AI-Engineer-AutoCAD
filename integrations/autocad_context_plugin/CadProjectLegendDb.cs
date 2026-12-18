@@ -645,26 +645,61 @@ namespace AIEngineer.AutoCAD
             double safeFallbackVa = Math.Max(1.0, fallbackFixtureVa);
             if (countsByBlock == null || countsByBlock.Count == 0) return;
 
+            if (doc != null && countsByBlock.Count > 0)
+            {
+                List<string> neededKeys = new List<string>();
+                foreach (KeyValuePair<string, int> kv in countsByBlock)
+                {
+                    if (kv.Value > 0 && !kv.Key.StartsWith("__", StringComparison.Ordinal))
+                        neededKeys.Add(kv.Key);
+                }
+                if (neededKeys.Count > 0)
+                    EnsureAutoDrawingLegendExtracted(doc, neededKeys);
+            }
+
             if (explicitFixtureWatt.HasValue && explicitFixtureWatt.Value > 0)
             {
                 loadSource = "explicit_watt";
                 foreach (KeyValuePair<string, int> kv in countsByBlock)
                 {
                     if (kv.Value <= 0 || kv.Key.StartsWith("__", StringComparison.Ordinal)) continue;
-                    double w = kv.Value * explicitFixtureWatt.Value;
+                    ProjectLegendSpecItem specExp = null;
+                    if (doc != null) TryGetProjectLegendSpec(doc, kv.Key, out specExp);
+                    bool isPanelCat = IsPanelDistributionBlockName(kv.Key) || (specExp != null && string.Equals(specExp.Category, "panel", StringComparison.OrdinalIgnoreCase));
+                    bool isAccCat = IsNonLoadAccessoryBlockName(kv.Key) || (specExp != null && string.Equals(specExp.Category, "accessory", StringComparison.OrdinalIgnoreCase));
+                    if (isPanelCat || isAccCat)
+                    {
+                        rowLoadByBlock[kv.Key] = "0 W (" + (isPanelCat ? "لوحة/توزيع" : "ملحق غير مستهلك") + ")";
+                        specBreakdown[kv.Key] = new Dictionary<string, object>
+                        {
+                            { "qty", kv.Value },
+                            { "unit_watt", 0.0 },
+                            { "total_watt", 0.0 },
+                            { "category", isPanelCat ? "panel" : "accessory" },
+                            { "source", "excluded_non_load" }
+                        };
+                        continue;
+                    }
+                    double unitW = (specExp != null && specExp.Watt.HasValue && specExp.Watt.Value > 0)
+                        ? specExp.Watt.Value
+                        : explicitFixtureWatt.Value;
+                    double w = kv.Value * unitW;
                     double kw = w / 1000.0;
-                    double kva = kw / pf;
+                    double blkPf = (specExp != null && specExp.PowerFactor.HasValue && specExp.PowerFactor.Value >= 0.4 && specExp.PowerFactor.Value <= 1.0)
+                        ? specExp.PowerFactor.Value
+                        : pf;
+                    double kva = kw / blkPf;
                     totalKw += kw;
                     totalKva += kva;
                     rowLoadByBlock[kv.Key] = Math.Round(w, 0).ToString(CultureInfo.InvariantCulture) + " W (" +
                         kv.Value.ToString(CultureInfo.InvariantCulture) + "x" +
-                        Math.Round(explicitFixtureWatt.Value, 1).ToString("0.#", CultureInfo.InvariantCulture) + "W)";
+                        Math.Round(unitW, 1).ToString("0.#", CultureInfo.InvariantCulture) + "W)";
                     specBreakdown[kv.Key] = new Dictionary<string, object>
                     {
                         { "qty", kv.Value },
-                        { "unit_watt", Math.Round(explicitFixtureWatt.Value, 2) },
+                        { "unit_watt", Math.Round(unitW, 2) },
                         { "total_watt", Math.Round(w, 2) },
-                        { "source", "explicit_watt" }
+                        { "source", (specExp != null && specExp.Watt.HasValue && specExp.Watt.Value > 0) ? specExp.Source : "explicit_watt" }
                     };
                 }
                 return;
@@ -676,11 +711,50 @@ namespace AIEngineer.AutoCAD
                 foreach (KeyValuePair<string, int> kv in countsByBlock)
                 {
                     if (kv.Value <= 0 || kv.Key.StartsWith("__", StringComparison.Ordinal)) continue;
+                    ProjectLegendSpecItem specExp = null;
+                    if (doc != null) TryGetProjectLegendSpec(doc, kv.Key, out specExp);
+                    bool isPanelCat = IsPanelDistributionBlockName(kv.Key) || (specExp != null && string.Equals(specExp.Category, "panel", StringComparison.OrdinalIgnoreCase));
+                    bool isAccCat = IsNonLoadAccessoryBlockName(kv.Key) || (specExp != null && string.Equals(specExp.Category, "accessory", StringComparison.OrdinalIgnoreCase));
+                    if (isPanelCat || isAccCat)
+                    {
+                        rowLoadByBlock[kv.Key] = "0 W (" + (isPanelCat ? "لوحة/توزيع" : "ملحق غير مستهلك") + ")";
+                        specBreakdown[kv.Key] = new Dictionary<string, object>
+                        {
+                            { "qty", kv.Value },
+                            { "unit_watt", 0.0 },
+                            { "total_watt", 0.0 },
+                            { "category", isPanelCat ? "panel" : "accessory" },
+                            { "source", "excluded_non_load" }
+                        };
+                        continue;
+                    }
+                    if (specExp != null && specExp.Watt.HasValue && specExp.Watt.Value > 0)
+                    {
+                        double w = kv.Value * specExp.Watt.Value;
+                        double kw = w / 1000.0;
+                        double blkPf = (specExp.PowerFactor.HasValue && specExp.PowerFactor.Value >= 0.4 && specExp.PowerFactor.Value <= 1.0)
+                            ? specExp.PowerFactor.Value
+                            : pf;
+                        double kva = kw / blkPf;
+                        totalKw += kw;
+                        totalKva += kva;
+                        rowLoadByBlock[kv.Key] = Math.Round(w, 0).ToString(CultureInfo.InvariantCulture) + " W (" +
+                            kv.Value.ToString(CultureInfo.InvariantCulture) + "x" +
+                            Math.Round(specExp.Watt.Value, 1).ToString("0.#", CultureInfo.InvariantCulture) + "W)";
+                        specBreakdown[kv.Key] = new Dictionary<string, object>
+                        {
+                            { "qty", kv.Value },
+                            { "unit_watt", Math.Round(specExp.Watt.Value, 2) },
+                            { "total_watt", Math.Round(w, 2) },
+                            { "source", specExp.Source }
+                        };
+                        continue;
+                    }
                     double va = kv.Value * explicitFixtureVa.Value;
-                    double kva = va / 1000.0;
-                    double kw = kva * pf;
-                    totalKva += kva;
-                    totalKw += kw;
+                    double kva2 = va / 1000.0;
+                    double kw2 = kva2 * pf;
+                    totalKva += kva2;
+                    totalKw += kw2;
                     rowLoadByBlock[kv.Key] = Math.Round(va, 0).ToString(CultureInfo.InvariantCulture) + " VA (" +
                         kv.Value.ToString(CultureInfo.InvariantCulture) + "x" +
                         Math.Round(explicitFixtureVa.Value, 1).ToString("0.#", CultureInfo.InvariantCulture) + "VA)";
@@ -695,22 +769,25 @@ namespace AIEngineer.AutoCAD
                 return;
             }
 
-            if (doc != null && countsByBlock != null && countsByBlock.Count > 0)
-            {
-                List<string> neededKeys = new List<string>();
-                foreach (KeyValuePair<string, int> kv in countsByBlock)
-                {
-                    if (kv.Value > 0 && !kv.Key.StartsWith("__", StringComparison.Ordinal))
-                        neededKeys.Add(kv.Key);
-                }
-                if (neededKeys.Count > 0)
-                    EnsureAutoDrawingLegendExtracted(doc, neededKeys);
-            }
-
             bool matchedAny = false;
             foreach (KeyValuePair<string, int> kv in countsByBlock)
             {
                 if (kv.Value <= 0 || kv.Key.StartsWith("__", StringComparison.Ordinal)) continue;
+                if (IsPanelDistributionBlockName(kv.Key) || IsNonLoadAccessoryBlockName(kv.Key))
+                {
+                    bool isP = IsPanelDistributionBlockName(kv.Key);
+                    matchedAny = true;
+                    rowLoadByBlock[kv.Key] = "0 W (" + (isP ? "لوحة/توزيع" : "ملحق غير مستهلك") + ")";
+                    specBreakdown[kv.Key] = new Dictionary<string, object>
+                    {
+                        { "qty", kv.Value },
+                        { "unit_watt", 0.0 },
+                        { "total_watt", 0.0 },
+                        { "category", isP ? "panel" : "accessory" },
+                        { "source", "excluded_non_load" }
+                    };
+                    continue;
+                }
                 ProjectLegendSpecItem spec;
                 if (TryGetProjectLegendSpec(doc, kv.Key, out spec) && spec != null)
                 {
