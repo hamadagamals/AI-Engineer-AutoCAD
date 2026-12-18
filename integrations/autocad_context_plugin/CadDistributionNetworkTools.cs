@@ -1302,7 +1302,7 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     trDraw.Commit();
                 }
 

@@ -4353,7 +4353,54 @@ namespace AcCoreRegressionHarness
                     "Test 27 trace_all_circuits expected real Legend 600W (not 40VA fallback): " + jss.Serialize(r27Circ));
                 AssertTrue(circMs < 10000, "Test 27 trace_all_circuits exceeded 10s on 30k entities: " + circMs + "ms");
 
-                ed.WriteMessage("\nTEST27=OK|30K_ENT_LEGEND_MS=" + legFindMs + "|TARGETED_BOQ_MS=" + tkMs + "|CIRCUITS_MS=" + circMs + "|POLES=12|WATT=600\n");
+                Stopwatch sw27InspFast = Stopwatch.StartNew();
+                Dictionary<string, object> r27InspFast = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "inspect_drawing",
+                    new Dictionary<string, object> { { "include_entities", false }, { "fast_header", true } }
+                });
+                long inspFastMs = sw27InspFast.ElapsedMilliseconds;
+                AssertTrue(GetBoolVal(r27InspFast, "ok") && GetIntVal(r27InspFast, "total_entities") >= 30000,
+                    "Test 27 fast_header inspect failed: " + jss.Serialize(r27InspFast));
+                AssertTrue(inspFastMs < 1000, "Test 27 fast_header inspect exceeded 1s: " + inspFastMs + "ms");
+
+                Stopwatch sw27Insp = Stopwatch.StartNew();
+                Dictionary<string, object> r27Insp = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "inspect_drawing",
+                    new Dictionary<string, object> { { "include_entities", false } }
+                });
+                long inspFullMs = sw27Insp.ElapsedMilliseconds;
+                AssertTrue(GetBoolVal(r27Insp, "ok") && GetIntVal(r27Insp, "total_entities") >= 30000,
+                    "Test 27 inspect_drawing failed");
+                AssertTrue(inspFullMs < 4000, "Test 27 inspect_drawing exceeded 4s on 30k entities: " + inspFullMs + "ms");
+
+                Stopwatch sw27Q = Stopwatch.StartNew();
+                Dictionary<string, object> r27Q = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "query_entities",
+                    new Dictionary<string, object> { { "block_name", "POLE_4M_50W" }, { "limit", 50 } }
+                });
+                long qMs = sw27Q.ElapsedMilliseconds;
+                AssertTrue(GetBoolVal(r27Q, "ok") && GetIntVal(r27Q, "total_matched") == 13 && qMs < 2000,
+                    "Test 27 query_entities block_name failed/slow (" + qMs + "ms): " + jss.Serialize(r27Q));
+
+                Stopwatch sw27Leg = Stopwatch.StartNew();
+                Dictionary<string, object> r27Leg = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "draw_block_legend",
+                    new Dictionary<string, object> { { "zoom", false } }
+                });
+                long legDrawMs = sw27Leg.ElapsedMilliseconds;
+                AssertTrue(GetBoolVal(r27Leg, "ok") && legDrawMs < 5000,
+                    "Test 27 draw_block_legend failed/slow (" + legDrawMs + "ms)");
+
+                Stopwatch sw27Arr = Stopwatch.StartNew();
+                Dictionary<string, object> r27Arr = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "convert_arrows_to_leaders",
+                    new Dictionary<string, object> { { "layer_filter", "E-LEGEND" }, { "update_coordinates", false }, { "zoom", false } }
+                });
+                long arrMs = sw27Arr.ElapsedMilliseconds;
+                AssertTrue(arrMs < 5000, "Test 27 convert_arrows_to_leaders O(N) check exceeded 5s: " + arrMs + "ms");
+
+                ed.WriteMessage("\nTEST27=OK|30K_ENT_LEGEND_MS=" + legFindMs + "|TARGETED_BOQ_MS=" + tkMs + "|CIRCUITS_MS=" + circMs +
+                    "|INSP_FAST_MS=" + inspFastMs + "|INSP_MS=" + inspFullMs + "|QUERY_MS=" + qMs + "|LEGEND_DRAW_MS=" + legDrawMs + "|ARROW_MS=" + arrMs + "|POLES=12|WATT=600\n");
 
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }

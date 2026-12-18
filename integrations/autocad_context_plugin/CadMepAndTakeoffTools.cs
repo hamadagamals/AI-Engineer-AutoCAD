@@ -529,9 +529,28 @@ namespace AIEngineer.AutoCAD
                     List<double> blockSizes = new List<double>();
                     List<double> textHeights = new List<double>();
 
+                    RXClass rxTextLs = RXObject.GetClass(typeof(DBText));
+                    RXClass rxMTextLs = RXObject.GetClass(typeof(MText));
+                    RXClass rxBlockLs = RXObject.GetClass(typeof(BlockReference));
+                    RXClass rxCurveLs = RXObject.GetClass(typeof(Curve));
+                    bool fastExtLs = false;
+                    try
+                    {
+                        Extents3d dbExt = new Extents3d(db.Extmin, db.Extmax);
+                        if (IsFiniteBounds(dbExt) && dbExt.MaxPoint.X > dbExt.MinPoint.X && dbExt.MaxPoint.Y > dbExt.MinPoint.Y)
+                        {
+                            mainDrawingExt = dbExt;
+                            fastExtLs = true;
+                        }
+                    }
+                    catch { }
+
                     foreach (ObjectId mid in ms)
                     {
                         if (mid.IsErased) continue;
+                        RXClass oc = mid.ObjectClass;
+                        if (oc == null || !(oc.IsDerivedFrom(rxTextLs) || oc.IsDerivedFrom(rxMTextLs) || oc.IsDerivedFrom(rxBlockLs) || (tracePaths && oc.IsDerivedFrom(rxCurveLs))))
+                            continue;
                         Entity ent = tr.GetObject(mid, OpenMode.ForRead) as Entity;
                         if (ent == null || ent.IsErased) continue;
                         if (IsAiAnnotationLayer(ent.Layer)) continue;
@@ -542,12 +561,15 @@ namespace AIEngineer.AutoCAD
                         catch { continue; }
                         if (!IsFiniteBounds(ex)) continue;
 
-                        if (!mainDrawingExt.HasValue) mainDrawingExt = ex;
-                        else
+                        if (!fastExtLs)
                         {
-                            Extents3d m = mainDrawingExt.Value;
-                            m.AddExtents(ex);
-                            mainDrawingExt = m;
+                            if (!mainDrawingExt.HasValue) mainDrawingExt = ex;
+                            else
+                            {
+                                Extents3d m = mainDrawingExt.Value;
+                                m.AddExtents(ex);
+                                mainDrawingExt = m;
+                            }
                         }
 
                         if (ent is DBText || ent is MText)
@@ -914,7 +936,7 @@ namespace AIEngineer.AutoCAD
                             createdIds, erasedIds);
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 
@@ -1534,7 +1556,7 @@ namespace AIEngineer.AutoCAD
                             createdIds, erasedIds);
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 
@@ -2721,44 +2743,63 @@ namespace AIEngineer.AutoCAD
             BlockTableRecord ms = (BlockTableRecord)tr.GetObject(
                 SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
 
+            RXClass rxCurveCand = RXObject.GetClass(typeof(Curve));
+            RXClass rxBlockCand = RXObject.GetClass(typeof(BlockReference));
+            List<ObjectId> curveIds = new List<ObjectId>();
+            List<ObjectId> blockIds = new List<ObjectId>();
             foreach (ObjectId mid in ms)
             {
                 if (mid.IsErased) continue;
-                Entity ent = tr.GetObject(mid, OpenMode.ForRead) as Entity;
-                if (ent == null || ent.IsErased) continue;
-                if (IsLegendOrHighlightLayer(ent.Layer) || IsAiAnnotationLayer(ent.Layer)) continue;
-                if (visibleOnly && !IsEntityVisible(ent, layerHiddenFlags)) continue;
+                RXClass oc = mid.ObjectClass;
+                if (oc == null) continue;
+                if (oc.IsDerivedFrom(rxCurveCand)) curveIds.Add(mid);
+                else if (bridgeThroughBlocks && oc.IsDerivedFrom(rxBlockCand)) blockIds.Add(mid);
+            }
+            bool skipNonMepObstacles = curveIds.Count > 4500 && targetLayers.Count > 0;
 
-                Curve cv = ent as Curve;
-                if (cv != null)
+            for (int ci = 0; ci < curveIds.Count; ci++)
+            {
+                ObjectId mid = curveIds[ci];
+                if (visited.Contains(mid)) continue;
+                Curve cv = tr.GetObject(mid, OpenMode.ForRead) as Curve;
+                if (cv == null || cv.IsErased) continue;
+                if (IsLegendOrHighlightLayer(cv.Layer) || IsAiAnnotationLayer(cv.Layer)) continue;
+                if (visibleOnly && !IsEntityVisible(cv, layerHiddenFlags)) continue;
+
+                string cLayer = cv.Layer ?? "0";
+                bool layerOk = targetLayers.Contains(cLayer);
+                if (skipNonMepObstacles && !layerOk && !IsCandidateCircuitLayerName(cLayer)) continue;
+
+                if (obstacleSegments != null && (!IsArchitecturalLayerName(cLayer) || layerOk))
                 {
-                    if (visited.Contains(mid)) continue;
-                    string cLayer = ent.Layer ?? "0";
-                    if (obstacleSegments != null && (!IsArchitecturalLayerName(cLayer) || targetLayers.Contains(cLayer)))
-                    {
-                        CrossingObstacleSegment obs = TryCreateObstacleSegment(mid, cv, layerColorMap);
-                        if (obs != null) obstacleSegments.Add(obs);
-                    }
-
-                    if (IsArchitecturalLayerName(cLayer) && !targetLayers.Contains(cLayer)) continue;
-
-                    bool candNonNeutral;
-                    string candColor = ResolveEntityEffectiveColorKey(ent, layerColorMap, out candNonNeutral);
-                    bool layerOk = targetLayers.Contains(cLayer);
-                    bool sameNonNeutralColorAcrossLayer = !strictLayer && !anyNeutralSeed && candNonNeutral && seedColorKeys.Contains(candColor);
-                    if (!layerOk && !sameNonNeutralColorAcrossLayer) continue;
-                    if (strictColor && seedColorKeys.Count > 0 && !seedColorKeys.Contains(candColor)) continue;
-
-                    CurveChainNode cn = CreateCurveChainNode(mid, cv, layerColorMap);
-                    if (cn == null) continue;
-                    candidates.Add(cn);
-                    allNodeRefs.Add(cn);
-                    continue;
+                    CrossingObstacleSegment obs = TryCreateObstacleSegment(mid, cv, layerColorMap);
+                    if (obs != null) obstacleSegments.Add(obs);
                 }
 
-                if (bridgeThroughBlocks && ent is BlockReference)
+                if (IsArchitecturalLayerName(cLayer) && !layerOk) continue;
+
+                bool candNonNeutral;
+                string candColor = ResolveEntityEffectiveColorKey(cv, layerColorMap, out candNonNeutral);
+                bool sameNonNeutralColorAcrossLayer = !strictLayer && !anyNeutralSeed && candNonNeutral && seedColorKeys.Contains(candColor);
+                if (!layerOk && !sameNonNeutralColorAcrossLayer) continue;
+                if (strictColor && seedColorKeys.Count > 0 && !seedColorKeys.Contains(candColor)) continue;
+
+                CurveChainNode cn = CreateCurveChainNode(mid, cv, layerColorMap);
+                if (cn == null) continue;
+                candidates.Add(cn);
+                allNodeRefs.Add(cn);
+            }
+
+            if (bridgeThroughBlocks)
+            {
+                for (int bi = 0; bi < blockIds.Count; bi++)
                 {
-                    BlockReference br = (BlockReference)ent;
+                    ObjectId mid = blockIds[bi];
+                    BlockReference br = tr.GetObject(mid, OpenMode.ForRead) as BlockReference;
+                    if (br == null || br.IsErased) continue;
+                    if (IsLegendOrHighlightLayer(br.Layer) || IsAiAnnotationLayer(br.Layer)) continue;
+                    if (visibleOnly && !IsEntityVisible(br, layerHiddenFlags)) continue;
+
                     string bn = ResolveBlockName(tr, br);
                     if (string.IsNullOrEmpty(bn) || IsAnonymousBlockName(bn) || IsSystemBlockName(bn)) continue;
 
@@ -2785,7 +2826,7 @@ namespace AIEngineer.AutoCAD
                     bridgeBlocks.Add(new BridgeBlockCandidate
                     {
                         Id = mid,
-                        Handle = ent.Handle.ToString(),
+                        Handle = br.Handle.ToString(),
                         BlockName = bn,
                         Br = br,
                         Bounds = bex,
@@ -4386,13 +4427,15 @@ namespace AIEngineer.AutoCAD
                 double compPad = Math.Max(refFixSpan > 1e-3 ? refFixSpan * 3.0 : 1.0 * unitsPerM, 0.5 * unitsPerM);
                 double compCell = Math.Max(0.5, compPad * 0.5);
                 compWireGrid = new SpatialGrid2D<CompetingWireEntry>(compCell);
+                RXClass rxCurveComp = RXObject.GetClass(typeof(Curve));
                 foreach (ObjectId wid in ms)
                 {
                     if (wid.IsErased || pathIdSet.Contains(wid)) continue;
-                    Entity we = tr.GetObject(wid, OpenMode.ForRead) as Entity;
-                    Curve wc = we as Curve;
+                    RXClass woc = wid.ObjectClass;
+                    if (woc == null || !woc.IsDerivedFrom(rxCurveComp)) continue;
+                    Curve wc = tr.GetObject(wid, OpenMode.ForRead) as Curve;
                     if (!IsCompetingElectricalWire(wc, ourWireLayers)) continue;
-                    if (visibleOnly && !IsEntityVisible(we, layerHiddenFlags)) continue;
+                    if (visibleOnly && !IsEntityVisible(wc, layerHiddenFlags)) continue;
                     Extents3d wex;
                     try { wex = wc.GeometricExtents; } catch { continue; }
                     if (!IsFiniteBounds(wex)) continue;
@@ -4416,13 +4459,16 @@ namespace AIEngineer.AutoCAD
                 }
             }
 
+            RXClass rxBlockMatch = RXObject.GetClass(typeof(BlockReference));
             try
             {
             foreach (ObjectId mid in ms)
             {
                 if (mid.IsErased || pathIdSet.Contains(mid)) continue;
-                Entity ent = tr.GetObject(mid, OpenMode.ForRead) as Entity;
-                BlockReference br = ent as BlockReference;
+                RXClass moc = mid.ObjectClass;
+                if (moc == null || !moc.IsDerivedFrom(rxBlockMatch)) continue;
+                BlockReference br = tr.GetObject(mid, OpenMode.ForRead) as BlockReference;
+                Entity ent = br;
                 if (br == null || ent.IsErased) continue;
                 if (IsLegendOrHighlightLayer(ent.Layer) || IsAiAnnotationLayer(ent.Layer)) continue;
                 if (visibleOnly && !IsEntityVisible(ent, layerHiddenFlags)) continue;
@@ -8052,7 +8098,7 @@ namespace AIEngineer.AutoCAD
                         tableExt = RenderStyledScheduleTable(
                             doc, db, msW, trTbl, sheet, "_AI_CIRCUIT_SCHEDULE",
                             replaceExisting, tablePos, tableGap, null, scan.MainExt, createdIds, erasedIds);
-                        db.UpdateExt(true);
+                        db.UpdateExt(false);
                         trTbl.Commit();
                     }
                     tableDrawn = tableExt.HasValue;

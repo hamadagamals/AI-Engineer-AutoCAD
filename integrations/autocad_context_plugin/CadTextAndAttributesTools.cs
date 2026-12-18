@@ -698,7 +698,7 @@ namespace AIEngineer.AutoCAD
                             }
                         }
 
-                        db.UpdateExt(true);
+                        db.UpdateExt(false);
                         tr.Commit();
                     }
 

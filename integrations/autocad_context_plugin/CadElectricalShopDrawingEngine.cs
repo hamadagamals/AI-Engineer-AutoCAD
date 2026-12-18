@@ -4294,7 +4294,7 @@ namespace AIEngineer.AutoCAD
                     doc, db, ms, tr, sheets[1], ShopBoqLayer,
                     false, "outside_right", null, null, mainExt, createdIds, erasedIds);
 
-                db.UpdateExt(true);
+                db.UpdateExt(false);
                 tr.Commit();
             }
 
@@ -6144,7 +6144,7 @@ namespace AIEngineer.AutoCAD
                     doc, db, ms, tr, circSheet, ShopRouteBoqLayer,
                     true, "outside_right", null, null, mainExt, created, erased);
                 boqRowsCountOut = circSheet.Rows.Count;
-                db.UpdateExt(true);
+                db.UpdateExt(false);
                 tr.Commit();
             }
 
@@ -7137,7 +7137,7 @@ namespace AIEngineer.AutoCAD
                 bool autoTag = GetBool(args, "auto_tag", true);
                 bool updateBoq = GetBool(args, "update_boq", true);
                 MaterializeShopRouteInDwg(doc, route, autoTag, updateBoq, created, erased);
-                try { doc.Editor.Regen(); doc.Editor.UpdateScreen(); } catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.Regen", ex); }
+                try { doc.Editor.UpdateScreen(); } catch (Exception ex) { CadDiagnosticLog.Warn("ShopDrawing.Regen", ex); }
 
                 PushUndoEntry(doc, new CadUndoEntry
                 {

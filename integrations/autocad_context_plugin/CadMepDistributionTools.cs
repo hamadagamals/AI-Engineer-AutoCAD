@@ -1087,7 +1087,7 @@ namespace AIEngineer.AutoCAD
                             createdIds, erasedIds);
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
 
                     if (exportExcel && circuits.Count > 0)

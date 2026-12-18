@@ -520,7 +520,7 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 
@@ -640,8 +640,12 @@ namespace AIEngineer.AutoCAD
                 {
                     BlockTable bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
                     BlockTableRecord ms = (BlockTableRecord)tr.GetObject(bt[BlockTableRecord.ModelSpace], OpenMode.ForRead);
+                    Autodesk.AutoCAD.Runtime.RXClass rxBlockDiff = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
                     foreach (ObjectId id in ms)
                     {
+                        if (id.IsErased) continue;
+                        Autodesk.AutoCAD.Runtime.RXClass oc = id.ObjectClass;
+                        if (oc == null || !oc.IsDerivedFrom(rxBlockDiff)) continue;
                         BlockReference br = tr.GetObject(id, OpenMode.ForRead) as BlockReference;
                         if (br == null || br.IsErased || IsAiAnnotationLayer(br.Layer)) continue;
                         string bn = ResolveBlockName(tr, br);
@@ -781,10 +785,14 @@ namespace AIEngineer.AutoCAD
                     {
                         Dictionary<string, ObjectId> seenBlockPos = new Dictionary<string, ObjectId>(StringComparer.OrdinalIgnoreCase);
                         List<Extents3d> issueBoxes = new List<Extents3d>();
+                        Autodesk.AutoCAD.Runtime.RXClass rxBlockDup = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
+                        Autodesk.AutoCAD.Runtime.RXClass rxLineDup = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Line));
 
                         foreach (ObjectId id in ms)
                         {
                             if (id.IsErased) continue;
+                            Autodesk.AutoCAD.Runtime.RXClass oc = id.ObjectClass;
+                            if (oc == null || !(oc.IsDerivedFrom(rxBlockDup) || oc.IsDerivedFrom(rxLineDup))) continue;
                             Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                             if (ent == null || ent.IsErased || IsAiAnnotationLayer(ent.Layer)) continue;
 
@@ -853,9 +861,14 @@ namespace AIEngineer.AutoCAD
                     if (action == "overkill" || action == "full_cleanup")
                     {
                         HashSet<string> seenGeom = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        Autodesk.AutoCAD.Runtime.RXClass rxLineOk = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Line));
+                        Autodesk.AutoCAD.Runtime.RXClass rxCircleOk = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Circle));
+                        Autodesk.AutoCAD.Runtime.RXClass rxPolyOk = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Polyline));
                         foreach (ObjectId id in ms)
                         {
                             if (id.IsErased) continue;
+                            Autodesk.AutoCAD.Runtime.RXClass oc = id.ObjectClass;
+                            if (oc == null || !(oc.IsDerivedFrom(rxLineOk) || oc.IsDerivedFrom(rxCircleOk) || oc.IsDerivedFrom(rxPolyOk))) continue;
                             Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                             if (ent == null || ent.IsErased || IsAiAnnotationLayer(ent.Layer)) continue;
                             string lyrPrefix = ignoreLayer ? "" : ((ent.Layer ?? "0") + "|");
@@ -959,7 +972,7 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 
@@ -1427,7 +1440,7 @@ namespace AIEngineer.AutoCAD
                             createdIds.Add(br.ObjectId);
                             try { placedExt = br.GeometricExtents; } catch (System.Exception __swallowed18) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1428", __swallowed18); }
 
-                            db.UpdateExt(true);
+                            db.UpdateExt(false);
                             tr.Commit();
                         }
                     }
@@ -1729,9 +1742,37 @@ namespace AIEngineer.AutoCAD
                     List<ObjectId> highlightIds = new List<ObjectId>();
                     HashSet<ObjectId> initialSampleIds = new HashSet<ObjectId>();
 
+                    Autodesk.AutoCAD.Runtime.RXClass rxLeadA = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Leader));
+                    Autodesk.AutoCAD.Runtime.RXClass rxMLeadA = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MLeader));
+                    Autodesk.AutoCAD.Runtime.RXClass rxTxtA = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(DBText));
+                    Autodesk.AutoCAD.Runtime.RXClass rxMTxtA = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MText));
+                    Autodesk.AutoCAD.Runtime.RXClass rxBlkA = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
+                    Autodesk.AutoCAD.Runtime.RXClass rxSolA = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Solid));
+                    Autodesk.AutoCAD.Runtime.RXClass rxHtcA = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Hatch));
+                    Autodesk.AutoCAD.Runtime.RXClass rxLnA = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Line));
+                    Autodesk.AutoCAD.Runtime.RXClass rxPlA = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Polyline));
+
+                    bool fastArrowDbExt = false;
+                    try
+                    {
+                        Extents3d dbExt = new Extents3d(db.Extmin, db.Extmax);
+                        if (IsFiniteBounds(dbExt) && dbExt.MaxPoint.X > dbExt.MinPoint.X && dbExt.MaxPoint.Y > dbExt.MinPoint.Y)
+                        {
+                            drawingExt = dbExt;
+                            fastArrowDbExt = true;
+                        }
+                    }
+                    catch { }
+
                     foreach (ObjectId mid in ms)
                     {
                         if (mid.IsErased) continue;
+                        Autodesk.AutoCAD.Runtime.RXClass oc = mid.ObjectClass;
+                        if (oc != null && !(oc.IsDerivedFrom(rxLeadA) || oc.IsDerivedFrom(rxMLeadA) || oc.IsDerivedFrom(rxTxtA) ||
+                            oc.IsDerivedFrom(rxMTxtA) || oc.IsDerivedFrom(rxBlkA) || oc.IsDerivedFrom(rxSolA) ||
+                            oc.IsDerivedFrom(rxHtcA) || oc.IsDerivedFrom(rxLnA) || oc.IsDerivedFrom(rxPlA)))
+                            continue;
+
                         Entity ent = tr.GetObject(mid, OpenMode.ForRead) as Entity;
                         if (ent == null || ent.IsErased) continue;
 
@@ -1745,16 +1786,19 @@ namespace AIEngineer.AutoCAD
                         if (targetSet.Contains(ent.Handle.ToString()))
                             initialSampleIds.Add(mid);
 
-                        try
+                        if (!fastArrowDbExt)
                         {
-                            Extents3d dex = ent.GeometricExtents;
-                            if (IsFiniteBounds(dex))
+                            try
                             {
-                                if (!drawingExt.HasValue) drawingExt = dex;
-                                else { Extents3d c = drawingExt.Value; c.AddExtents(dex); drawingExt = c; }
+                                Extents3d dex = ent.GeometricExtents;
+                                if (IsFiniteBounds(dex))
+                                {
+                                    if (!drawingExt.HasValue) drawingExt = dex;
+                                    else { Extents3d c = drawingExt.Value; c.AddExtents(dex); drawingExt = c; }
+                                }
                             }
+                            catch (System.Exception __swallowed21) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1757", __swallowed21); }
                         }
-                        catch (System.Exception __swallowed21) { CadDiagnosticLog.Warn("CadGeometryQaAndLayoutTools:L1757", __swallowed21); }
 
                         if (!IsEntityVisible(ent, layerHiddenFlags)) continue;
 
@@ -2091,11 +2135,35 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    // 2. Detect 2-Line Chevron & 3-Line Triangle arrowheads among short 2-pt segments BEFORE shaft merging
+                    // 2. Detect 2-Line Chevron & 3-Line Triangle arrowheads among short 2-pt segments via SpatialGrid2D (O(N), avoiding O(N^3) freezes)
                     double maxHeadSegLen = (sampleHeadSpanCount > 0)
                         ? Math.Max(dwgSpan * 0.025, (sampleHeadSpanSum / sampleHeadSpanCount) * 3.5)
                         : Math.Max(1.0, dwgSpan * 0.035);
                     HashSet<int> consumedAsHeadSeg = new HashSet<int>();
+
+                    double headGridCell = Math.Max(0.25, maxHeadSegLen * 1.5);
+                    SpatialGrid2D<int> headEndGrid = new SpatialGrid2D<int>(headGridCell);
+                    SpatialGrid2D<int> longShaftEndGrid = new SpatialGrid2D<int>(headGridCell * 1.5);
+                    for (int ri = 0; ri < rawShafts.Count; ri++)
+                    {
+                        ArrowShaftCandidate rs = rawShafts[ri];
+                        if (rs.Pts == null || rs.Pts.Count < 2) continue;
+                        if (rs.IsRawLineSegment && rs.TotalLength <= maxHeadSegLen * 1.45)
+                        {
+                            Point3d p0 = rs.Pts[0], p1 = rs.Pts[1];
+                            headEndGrid.Add(Math.Min(p0.X, p1.X), Math.Min(p0.Y, p1.Y), Math.Max(p0.X, p1.X), Math.Max(p0.Y, p1.Y), ri);
+                        }
+                        if (rs.TotalLength > 1e-6)
+                        {
+                            Point3d e0 = rs.Pts[0], e1 = rs.Pts[rs.Pts.Count - 1];
+                            longShaftEndGrid.Add(e0.X, e0.Y, e0.X, e0.Y, ri);
+                            longShaftEndGrid.Add(e1.X, e1.Y, e1.X, e1.Y, ri);
+                        }
+                    }
+
+                    List<int> candJList = new List<int>(32);
+                    List<int> candKList = new List<int>(32);
+                    List<int> candMList = new List<int>(32);
 
                     for (int i = 0; i < rawShafts.Count; i++)
                     {
@@ -2106,10 +2174,13 @@ namespace AIEngineer.AutoCAD
 
                         double snap1 = Math.Max(1e-4, s1.TotalLength * 0.06);
                         Point3d a1 = s1.Pts[0], b1 = s1.Pts[1];
+                        double qTol1 = Math.Max(snap1, s1.TotalLength * 0.15);
+                        headEndGrid.Query(Math.Min(a1.X, b1.X) - qTol1, Math.Min(a1.Y, b1.Y) - qTol1, Math.Max(a1.X, b1.X) + qTol1, Math.Max(a1.Y, b1.Y) + qTol1, candJList);
 
-                        for (int j = i + 1; j < rawShafts.Count; j++)
+                        for (int ji = 0; ji < candJList.Count; ji++)
                         {
-                            if (consumedAsHeadSeg.Contains(j)) continue;
+                            int j = candJList[ji];
+                            if (j <= i || consumedAsHeadSeg.Contains(j)) continue;
                             ArrowShaftCandidate s2 = rawShafts[j];
                             if (!s2.IsRawLineSegment || s2.TotalLength > maxHeadSegLen) continue;
                             if (!string.Equals(s1.Layer, s2.Layer, StringComparison.OrdinalIgnoreCase)) continue;
@@ -2135,8 +2206,11 @@ namespace AIEngineer.AutoCAD
 
                             // Check if a 3rd short segment closes the base triangle open1 -> open2
                             int thirdIdx = -1;
-                            for (int k = 0; k < rawShafts.Count; k++)
+                            double kSearchTol = Math.Max(jt, Math.Max(s1.TotalLength, s2.TotalLength) * 0.14);
+                            headEndGrid.Query(Math.Min(open1.X, open2.X) - kSearchTol, Math.Min(open1.Y, open2.Y) - kSearchTol, Math.Max(open1.X, open2.X) + kSearchTol, Math.Max(open1.Y, open2.Y) + kSearchTol, candKList);
+                            for (int ki = 0; ki < candKList.Count; ki++)
                             {
+                                int k = candKList[ki];
                                 if (k == i || k == j || consumedAsHeadSeg.Contains(k)) continue;
                                 ArrowShaftCandidate s3 = rawShafts[k];
                                 if (!s3.IsRawLineSegment || s3.TotalLength > maxHeadSegLen * 1.4) continue;
@@ -2182,14 +2256,16 @@ namespace AIEngineer.AutoCAD
                             // Otherwise check if a longer shaft meets apex OR midpoint of open1..open2 along bisector
                             Point3d baseMid = new Point3d((open1.X + open2.X) * 0.5, (open1.Y + open2.Y) * 0.5, 0.0);
                             bool touchesShaft = false;
-                            for (int m = 0; m < rawShafts.Count; m++)
+                            double mtol = Math.Max(jt, Math.Max(s1.TotalLength, s2.TotalLength) * 0.25);
+                            longShaftEndGrid.Query(Math.Min(apex.X, baseMid.X) - mtol, Math.Min(apex.Y, baseMid.Y) - mtol, Math.Max(apex.X, baseMid.X) + mtol, Math.Max(apex.Y, baseMid.Y) + mtol, candMList);
+                            for (int mi = 0; mi < candMList.Count; mi++)
                             {
+                                int m = candMList[mi];
                                 if (m == i || m == j || consumedAsHeadSeg.Contains(m)) continue;
                                 ArrowShaftCandidate shM = rawShafts[m];
                                 if (shM.TotalLength <= Math.Max(s1.TotalLength, s2.TotalLength) * 1.1) continue;
                                 Point3d m0 = shM.Pts[0];
                                 Point3d mLast = shM.Pts[shM.Pts.Count - 1];
-                                double mtol = Math.Max(jt, Math.Max(s1.TotalLength, s2.TotalLength) * 0.25);
                                 if (m0.DistanceTo(apex) <= mtol || mLast.DistanceTo(apex) <= mtol ||
                                     m0.DistanceTo(baseMid) <= mtol || mLast.DistanceTo(baseMid) <= mtol)
                                 {
@@ -2240,7 +2316,24 @@ namespace AIEngineer.AutoCAD
                         ? Math.Max(1e-3, avgSampleHeadSpan * 1.65)
                         : Math.Max(1e-3, dwgSpan * 0.008);
 
-                    // 3. Merge Pointer Shaft + Horizontal Shelf Shaft (endpoint join OR interior T-junction on horizontal line)
+                    // 3. Merge Pointer Shaft + Horizontal Shelf Shaft via SpatialGrid2D (O(N))
+                    double shelfGridCell = Math.Max(1.0, Math.Max(headAttachTol * 4.0, dwgSpan * 0.02));
+                    SpatialGrid2D<int> hShelfGrid = new SpatialGrid2D<int>(shelfGridCell);
+                    for (int sj = 0; sj < shafts.Count; sj++)
+                    {
+                        ArrowShaftCandidate b = shafts[sj];
+                        if (b.Pts.Count != 2 || !IsHorizontalSegment2D(b.Pts[0], b.Pts[1])) continue;
+                        hShelfGrid.Add(Math.Min(b.Pts[0].X, b.Pts[1].X), Math.Min(b.Pts[0].Y, b.Pts[1].Y), Math.Max(b.Pts[0].X, b.Pts[1].X), Math.Max(b.Pts[0].Y, b.Pts[1].Y), sj);
+                    }
+                    SpatialGrid2D<int> textSpatialGrid = new SpatialGrid2D<int>(shelfGridCell);
+                    for (int ti = 0; ti < texts.Count; ti++)
+                    {
+                        Extents3d tb = texts[ti].Bounds;
+                        textSpatialGrid.Add(tb.MinPoint.X, tb.MinPoint.Y, tb.MaxPoint.X, tb.MaxPoint.Y, ti);
+                    }
+                    List<int> candShelfIndices = new List<int>(32);
+                    List<int> candTextIndices = new List<int>(16);
+
                     HashSet<int> mergedShelfIndices = new HashSet<int>();
                     for (int i = 0; i < shafts.Count; i++)
                     {
@@ -2251,17 +2344,19 @@ namespace AIEngineer.AutoCAD
                         if (matchSimilar && sampleLayers.Count > 0 && !sampleLayers.Contains(a.Layer)) continue;
 
                         Point3d aStart = a.Pts[0], aEnd = a.Pts[1];
+                        double maxJoinTolA = Math.Max(1e-3, aStart.DistanceTo(aEnd) * 0.12);
+                        hShelfGrid.Query(Math.Min(aStart.X, aEnd.X) - maxJoinTolA, Math.Min(aStart.Y, aEnd.Y) - maxJoinTolA, Math.Max(aStart.X, aEnd.X) + maxJoinTolA, Math.Max(aStart.Y, aEnd.Y) + maxJoinTolA, candShelfIndices);
+
                         int bestShelfIdx = -1;
                         double bestJoinDist = double.MaxValue;
                         List<Point3d> bestMergedPts = null;
 
-                        for (int j = 0; j < shafts.Count; j++)
+                        for (int ci = 0; ci < candShelfIndices.Count; ci++)
                         {
+                            int j = candShelfIndices[ci];
                             if (i == j || mergedShelfIndices.Contains(j)) continue;
                             ArrowShaftCandidate b = shafts[j];
-                            if (b.Pts.Count != 2) continue;
                             if (!string.Equals(a.Layer, b.Layer, StringComparison.OrdinalIgnoreCase)) continue;
-                            if (!IsHorizontalSegment2D(b.Pts[0], b.Pts[1])) continue;
 
                             Point3d bStart = b.Pts[0], bEnd = b.Pts[1];
                             double linkTol = Math.Max(1e-3, Math.Min(aStart.DistanceTo(aEnd), bStart.DistanceTo(bEnd)) * 0.09);
@@ -2289,10 +2384,12 @@ namespace AIEngineer.AutoCAD
 
                             // Pick far shelf end (if T-junction near center, pick whichever side sits under text or longer half)
                             Point3d shelfEndCand = (elbowCand.DistanceTo(bEnd) >= elbowCand.DistanceTo(bStart)) ? bEnd : bStart;
-                            for (int ti = 0; ti < texts.Count; ti++)
+                            double smx = (bStart.X + bEnd.X) * 0.5, smy = bStart.Y;
+                            textSpatialGrid.Query(Math.Min(bStart.X, bEnd.X) - maxJoinTolA, smy - maxJoinTolA, Math.Max(bStart.X, bEnd.X) + maxJoinTolA, smy + maxJoinTolA, candTextIndices);
+                            for (int kti = 0; kti < candTextIndices.Count; kti++)
                             {
-                                ArrowTextCandidate tx = texts[ti];
-                                double dShelfMid = DistPointToBounds2D((bStart.X + bEnd.X) * 0.5, bStart.Y, tx.Bounds);
+                                ArrowTextCandidate tx = texts[candTextIndices[kti]];
+                                double dShelfMid = DistPointToBounds2D(smx, smy, tx.Bounds);
                                 if (dShelfMid <= tx.Height * 2.5)
                                 {
                                     shelfEndCand = (tx.Cx >= elbowCand.X)
@@ -2744,7 +2841,7 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 

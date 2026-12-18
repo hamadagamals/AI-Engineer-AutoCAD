@@ -668,12 +668,111 @@ namespace AIEngineer.AutoCAD
                    ex.MaxPoint.X >= ex.MinPoint.X && ex.MaxPoint.Y >= ex.MinPoint.Y;
         }
 
+        private static string GetFastEntityTypeName(Autodesk.AutoCAD.Runtime.RXClass oc, Entity entFallback)
+        {
+            if (oc != null && !string.IsNullOrEmpty(oc.Name))
+            {
+                string n = oc.Name;
+                if (n.StartsWith("AcDb", StringComparison.Ordinal)) n = n.Substring(4);
+                return n;
+            }
+            return entFallback != null ? entFallback.GetType().Name : "Entity";
+        }
+
+        private static bool ShouldSkipEntityByClassFilter(
+            ObjectId id,
+            string typeFilter,
+            string blockFilter,
+            string textFilter)
+        {
+            if (id.IsNull || id.IsErased) return true;
+            Autodesk.AutoCAD.Runtime.RXClass oc = id.ObjectClass;
+            if (oc == null) return false;
+
+            if (!string.IsNullOrWhiteSpace(blockFilter))
+            {
+                return !oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference)));
+            }
+            if (!string.IsNullOrWhiteSpace(typeFilter))
+            {
+                string tf = typeFilter.Trim();
+                if (tf.IndexOf('*') < 0 && tf.IndexOf(',') < 0 && tf.IndexOf('|') < 0)
+                {
+                    if (string.Equals(tf, "BlockReference", StringComparison.OrdinalIgnoreCase) || string.Equals(tf, "Insert", StringComparison.OrdinalIgnoreCase))
+                        return !oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference)));
+                    if (string.Equals(tf, "Line", StringComparison.OrdinalIgnoreCase))
+                        return !oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Line)));
+                    if (string.Equals(tf, "Polyline", StringComparison.OrdinalIgnoreCase))
+                        return !oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Polyline)));
+                    if (string.Equals(tf, "Circle", StringComparison.OrdinalIgnoreCase))
+                        return !oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Circle)));
+                    if (string.Equals(tf, "Arc", StringComparison.OrdinalIgnoreCase))
+                        return !oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Arc)));
+                    if (string.Equals(tf, "Hatch", StringComparison.OrdinalIgnoreCase))
+                        return !oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Hatch)));
+                    if (string.Equals(tf, "DBText", StringComparison.OrdinalIgnoreCase))
+                        return !oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(DBText)));
+                    if (string.Equals(tf, "MText", StringComparison.OrdinalIgnoreCase))
+                        return !oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MText)));
+                    if (string.Equals(tf, "Text", StringComparison.OrdinalIgnoreCase))
+                        return !(oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(DBText))) ||
+                                 oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MText))));
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(textFilter))
+            {
+                return !(oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(DBText))) ||
+                         oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MText))) ||
+                         oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference))) ||
+                         oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Leader))) ||
+                         oc.IsDerivedFrom(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MLeader))));
+            }
+            return false;
+        }
+
         private static Dictionary<string, object> InspectDrawing(Document doc, Dictionary<string, object> args)
         {
+            bool fastHeader = GetBool(args, "fast_header", false);
             bool includeEntities = GetBool(args, "include_entities", true);
             int maxEntities = Math.Max(1, Math.Min(MaxInspectEntities, GetInt(args, "max_entities", 120)));
 
             Database db = doc.Database;
+            if (fastHeader)
+            {
+                int quickTotal = 0;
+                string quickLayer = "0";
+                string quickLayout = db.TileMode ? "Model" : "Layout";
+                using (DocumentLock docLockQuick = doc.LockDocument())
+                using (Transaction trQuick = db.TransactionManager.StartTransaction())
+                {
+                    try
+                    {
+                        LayerTableRecord activeLtrQ = trQuick.GetObject(db.Clayer, OpenMode.ForRead) as LayerTableRecord;
+                        if (activeLtrQ != null) quickLayer = activeLtrQ.Name;
+                        BlockTableRecord msQ = (BlockTableRecord)trQuick.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                        foreach (ObjectId qid in msQ)
+                        {
+                            if (!qid.IsErased) quickTotal++;
+                        }
+                        trQuick.Commit();
+                    }
+                    catch (System.Exception __swQuick) { CadDiagnosticLog.Warn("CadToolExecutor:FastHeader", __swQuick); }
+                }
+                Dictionary<string, object> uQuick = GetUnitsInfo(db);
+                return Ok(new Dictionary<string, object>
+                {
+                    { "file_name", Path.GetFileName(doc.Name ?? "Drawing.dwg") },
+                    { "full_path", doc.Name ?? "" },
+                    { "active_layer", quickLayer },
+                    { "current_space", db.TileMode ? "Model" : ("PaperSpace (" + quickLayout + ")") },
+                    { "insunits", uQuick["code"] },
+                    { "insunits_name", uQuick["name"] },
+                    { "units_per_cm", uQuick["units_per_cm"] },
+                    { "units_per_m", uQuick["units_per_m"] },
+                    { "total_entities", quickTotal },
+                    { "fast_header", true }
+                });
+            }
             List<object> layerList = new List<object>();
             List<object> blockList = new List<object>();
             List<string> layoutList = new List<string>();
@@ -722,12 +821,41 @@ namespace AIEngineer.AutoCAD
                 BlockTableRecord modelSpace = (BlockTableRecord)tr.GetObject(
                     SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
 
+                Autodesk.AutoCAD.Runtime.RXClass rxBlock = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
+                Autodesk.AutoCAD.Runtime.RXClass rxText = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(DBText));
+                Autodesk.AutoCAD.Runtime.RXClass rxMText = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MText));
+                Autodesk.AutoCAD.Runtime.RXClass rxLeader = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Leader));
+                Autodesk.AutoCAD.Runtime.RXClass rxMLeader = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MLeader));
+
                 List<ObjectId> allModelIds = new List<ObjectId>();
                 foreach (ObjectId id in modelSpace)
                 {
+                    if (!id.IsErased) allModelIds.Add(id);
+                }
+                bool largeDrawingFastBounds = false;
+                if (allModelIds.Count > 2500)
+                {
+                    try
+                    {
+                        Extents3d dbExt = new Extents3d(db.Extmin, db.Extmax);
+                        if (IsFiniteBounds(dbExt) && dbExt.MaxPoint.X > dbExt.MinPoint.X && dbExt.MaxPoint.Y > dbExt.MinPoint.Y)
+                        {
+                            totalExtents = dbExt;
+                            largeDrawingFastBounds = true;
+                        }
+                    }
+                    catch { }
+                }
+
+                for (int mi = 0; mi < allModelIds.Count; mi++)
+                {
+                    ObjectId id = allModelIds[mi];
+                    Autodesk.AutoCAD.Runtime.RXClass oc = id.ObjectClass;
+                    bool isBlkCls = (oc != null && oc.IsDerivedFrom(rxBlock));
+                    bool isTxtCls = (oc != null && (oc.IsDerivedFrom(rxText) || oc.IsDerivedFrom(rxMText) || oc.IsDerivedFrom(rxLeader) || oc.IsDerivedFrom(rxMLeader)));
+
                     Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                     if (ent == null) continue;
-                    allModelIds.Add(id);
                     totalEntities++;
 
                     string layer = ent.Layer ?? "0";
@@ -736,81 +864,90 @@ namespace AIEngineer.AutoCAD
                     bool layerHidden = layerHiddenFlags.ContainsKey(layer) && layerHiddenFlags[layer];
                     bool entVisible = !layerHidden && ent.Visible;
 
-                    string tname = ent.GetType().Name;
+                    string tname = GetFastEntityTypeName(oc, ent);
                     typeCounts[tname] = typeCounts.ContainsKey(tname) ? typeCounts[tname] + 1 : 1;
 
-                    BlockReference br = ent as BlockReference;
-                    if (br != null)
+                    if (isBlkCls)
                     {
-                        string bn = ResolveBlockName(tr, br);
-                        if (IsLegendOrHighlightLayer(layer))
+                        BlockReference br = ent as BlockReference;
+                        if (br != null)
                         {
-                            legendThumbnailBlocks++;
-                        }
-                        else if (IsAnonymousBlockName(bn) || IsSystemBlockName(bn))
-                        {
-                            anonOrSystemBlocksTotal++;
-                            anonOrSystemBlockCounts[bn] = anonOrSystemBlockCounts.ContainsKey(bn) ? anonOrSystemBlockCounts[bn] + 1 : 1;
-                        }
-                        else
-                        {
-                            namedBlocksTotal++;
-                            namedBlockCounts[bn] = namedBlockCounts.ContainsKey(bn) ? namedBlockCounts[bn] + 1 : 1;
-                            if (entVisible)
+                            string bn = ResolveBlockName(tr, br);
+                            if (IsLegendOrHighlightLayer(layer))
                             {
-                                namedVisibleBlocksTotal++;
-                                namedVisibleBlockCounts[bn] = namedVisibleBlockCounts.ContainsKey(bn) ? namedVisibleBlockCounts[bn] + 1 : 1;
+                                legendThumbnailBlocks++;
+                            }
+                            else if (IsAnonymousBlockName(bn) || IsSystemBlockName(bn))
+                            {
+                                anonOrSystemBlocksTotal++;
+                                anonOrSystemBlockCounts[bn] = anonOrSystemBlockCounts.ContainsKey(bn) ? anonOrSystemBlockCounts[bn] + 1 : 1;
+                            }
+                            else
+                            {
+                                namedBlocksTotal++;
+                                namedBlockCounts[bn] = namedBlockCounts.ContainsKey(bn) ? namedBlockCounts[bn] + 1 : 1;
+                                if (entVisible)
+                                {
+                                    namedVisibleBlocksTotal++;
+                                    namedVisibleBlockCounts[bn] = namedVisibleBlockCounts.ContainsKey(bn) ? namedVisibleBlockCounts[bn] + 1 : 1;
+                                }
                             }
                         }
                     }
 
-                    try
+                    if (!largeDrawingFastBounds)
                     {
-                        Extents3d ext = ent.GeometricExtents;
-                        if (IsFiniteBounds(ext))
+                        try
                         {
-                            if (!totalExtents.HasValue) totalExtents = ext;
-                            else
+                            Extents3d ext = ent.GeometricExtents;
+                            if (IsFiniteBounds(ext))
                             {
-                                Extents3d cur = totalExtents.Value;
-                                cur.AddExtents(ext);
-                                totalExtents = cur;
+                                if (!totalExtents.HasValue) totalExtents = ext;
+                                else
+                                {
+                                    Extents3d cur = totalExtents.Value;
+                                    cur.AddExtents(ext);
+                                    totalExtents = cur;
+                                }
                             }
                         }
+                        catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("CadToolExecutor:L753", __swallowed9); }
                     }
-                    catch (System.Exception __swallowed9) { CadDiagnosticLog.Warn("CadToolExecutor:L753", __swallowed9); }
 
                     if (includeEntities && entityList.Count < maxEntities)
                     {
                         entityList.Add(SerializeEntity(tr, ent, selectedSet, entVisible));
                     }
 
-                    string hStr = ent.Handle.ToString();
-                    if (selectedSet.Contains(hStr))
+                    if (selectedSet.Count > 0)
                     {
-                        selectedTypeCounts[tname] = selectedTypeCounts.ContainsKey(tname) ? selectedTypeCounts[tname] + 1 : 1;
-                        try
+                        string hStr = ent.Handle.ToString();
+                        if (selectedSet.Contains(hStr))
                         {
-                            Extents3d sExt = ent.GeometricExtents;
-                            if (IsFiniteBounds(sExt))
+                            selectedTypeCounts[tname] = selectedTypeCounts.ContainsKey(tname) ? selectedTypeCounts[tname] + 1 : 1;
+                            try
                             {
-                                if (!selectedExtents.HasValue) selectedExtents = sExt;
-                                else
+                                Extents3d sExt = ent.GeometricExtents;
+                                if (IsFiniteBounds(sExt))
                                 {
-                                    Extents3d curSel = selectedExtents.Value;
-                                    curSel.AddExtents(sExt);
-                                    selectedExtents = curSel;
+                                    if (!selectedExtents.HasValue) selectedExtents = sExt;
+                                    else
+                                    {
+                                        Extents3d curSel = selectedExtents.Value;
+                                        curSel.AddExtents(sExt);
+                                        selectedExtents = curSel;
+                                    }
                                 }
                             }
-                        }
-                        catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("CadToolExecutor:L778", __swallowed10); }
-                        if (selectedEntityList.Count < 80)
-                        {
-                            selectedEntityList.Add(SerializeEntity(tr, ent, selectedSet, entVisible));
+                            catch (System.Exception __swallowed10) { CadDiagnosticLog.Warn("CadToolExecutor:L778", __swallowed10); }
+                            if (selectedEntityList.Count < 80)
+                            {
+                                selectedEntityList.Add(SerializeEntity(tr, ent, selectedSet, entVisible));
+                            }
                         }
                     }
 
-                    if (textSamples.Count < 60)
+                    if (textSamples.Count < 60 && (isTxtCls || isBlkCls))
                     {
                         string sampleTxt = ExtractEntityText(tr, ent);
                         if (!string.IsNullOrWhiteSpace(sampleTxt))
@@ -873,8 +1010,8 @@ namespace AIEngineer.AutoCAD
                     foreach (ObjectId childId in btr)
                     {
                         defCount++;
-                        Entity childEnt = tr.GetObject(childId, OpenMode.ForRead) as Entity;
-                        if (childEnt is BlockReference) subBlockRefs++;
+                        Autodesk.AutoCAD.Runtime.RXClass coc = childId.ObjectClass;
+                        if (coc != null && coc.IsDerivedFrom(rxBlock)) subBlockRefs++;
                     }
                     int msTotal = namedBlockCounts.ContainsKey(btr.Name) ? namedBlockCounts[btr.Name] : (anonOrSystemBlockCounts.ContainsKey(btr.Name) ? anonOrSystemBlockCounts[btr.Name] : 0);
                     int msVis = namedVisibleBlockCounts.ContainsKey(btr.Name) ? namedVisibleBlockCounts[btr.Name] : 0;
@@ -1115,13 +1252,36 @@ namespace AIEngineer.AutoCAD
                 {
                     BlockTableRecord btrSpace = (BlockTableRecord)tr.GetObject(sp.Value, OpenMode.ForRead);
                     List<ObjectId> orderedIds = new List<ObjectId>();
-                    foreach (ObjectId sid in btrSpace) orderedIds.Add(sid);
-                    if (newestFirst) orderedIds.Reverse();
+                    if (handleFilter != null && handleFilter.Count > 0)
+                    {
+                        foreach (string h in handleFilter)
+                        {
+                            ObjectId hid = ResolveHandle(db, h);
+                            if (!hid.IsNull && !hid.IsErased) orderedIds.Add(hid);
+                        }
+                    }
+                    else if (selectedOnly && selectedHandles.Count > 0)
+                    {
+                        foreach (string h in selectedHandles)
+                        {
+                            ObjectId hid = ResolveHandle(db, h);
+                            if (!hid.IsNull && !hid.IsErased) orderedIds.Add(hid);
+                        }
+                    }
+                    else
+                    {
+                        foreach (ObjectId sid in btrSpace)
+                        {
+                            if (!ShouldSkipEntityByClassFilter(sid, typeFilter, blockFilter, textFilter))
+                                orderedIds.Add(sid);
+                        }
+                        if (newestFirst) orderedIds.Reverse();
+                    }
 
                     foreach (ObjectId id in orderedIds)
                     {
                         Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
-                        if (ent == null) continue;
+                        if (ent == null || (ent.OwnerId != btrSpace.ObjectId && (handleFilter.Count > 0 || selectedOnly))) continue;
 
                         bool entVisible = IsEntityVisible(ent, layerHiddenFlags);
                         if (!EntityMatchesFilters(tr, ent, selectedSet, selectedOnly, handleFilter, layerFilter, typeFilter,
@@ -1306,6 +1466,7 @@ namespace AIEngineer.AutoCAD
                         HashSet<string> dummyHandle = new HashSet<string>();
                         foreach (ObjectId id in ms)
                         {
+                            if (ShouldSkipEntityByClassFilter(id, typeFilter, blockFilter, textFilter)) continue;
                             Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                             if (ent == null) continue;
                             bool entVisible = IsEntityVisible(ent, layerHiddenFlags);
@@ -1314,6 +1475,17 @@ namespace AIEngineer.AutoCAD
                                 continue;
                             targetIds.Add(id);
                         }
+                    }
+
+                    bool computeExactGroupExt = (zoom || highlightBox || targetIds.Count <= 2500);
+                    if (!computeExactGroupExt && db.Extmin.X < db.Extmax.X)
+                    {
+                        try
+                        {
+                            Extents3d dbExt = new Extents3d(db.Extmin, db.Extmax);
+                            if (IsFiniteBounds(dbExt)) groupExt = dbExt;
+                        }
+                        catch { }
                     }
 
                     foreach (ObjectId tid in targetIds)
@@ -1328,16 +1500,19 @@ namespace AIEngineer.AutoCAD
                             string bn = ResolveBlockName(tr, br);
                             selectedBlockCounts[bn] = selectedBlockCounts.ContainsKey(bn) ? selectedBlockCounts[bn] + 1 : 1;
                         }
-                        try
+                        if (computeExactGroupExt)
                         {
-                            Extents3d ex = ent.GeometricExtents;
-                            if (IsFiniteBounds(ex))
+                            try
                             {
-                                if (!groupExt.HasValue) groupExt = ex;
-                                else { Extents3d c = groupExt.Value; c.AddExtents(ex); groupExt = c; }
+                                Extents3d ex = ent.GeometricExtents;
+                                if (IsFiniteBounds(ex))
+                                {
+                                    if (!groupExt.HasValue) groupExt = ex;
+                                    else { Extents3d c = groupExt.Value; c.AddExtents(ex); groupExt = c; }
+                                }
                             }
+                            catch (System.Exception __swallowed19) { CadDiagnosticLog.Warn("CadToolExecutor:L1312", __swallowed19); }
                         }
-                        catch (System.Exception __swallowed19) { CadDiagnosticLog.Warn("CadToolExecutor:L1312", __swallowed19); }
                     }
 
                     if (highlightBox && groupExt.HasValue)
@@ -1538,7 +1713,7 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 
@@ -1887,29 +2062,60 @@ namespace AIEngineer.AutoCAD
                     Extents3d? visExt = null;
                     Extents3d? allExt = null;
 
+                    Autodesk.AutoCAD.Runtime.RXClass rxLegBlk = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
+                    bool fastLegDbExt = false;
+                    int legMsCount = 0;
+                    foreach (ObjectId midCnt in ms)
+                    {
+                        if (!midCnt.IsErased) legMsCount++;
+                        if (legMsCount > 3000) break;
+                    }
+                    if (legMsCount > 3000)
+                    {
+                        try
+                        {
+                            Extents3d dbExt = new Extents3d(db.Extmin, db.Extmax);
+                            if (IsFiniteBounds(dbExt) && dbExt.MaxPoint.X > dbExt.MinPoint.X && dbExt.MaxPoint.Y > dbExt.MinPoint.Y)
+                            {
+                                allExt = dbExt;
+                                visExt = dbExt;
+                                fastLegDbExt = true;
+                            }
+                        }
+                        catch { }
+                    }
+
                     foreach (ObjectId mid in ms)
                     {
                         if (mid.IsErased) continue;
+                        if (fastLegDbExt)
+                        {
+                            Autodesk.AutoCAD.Runtime.RXClass moc = mid.ObjectClass;
+                            if (moc == null || !moc.IsDerivedFrom(rxLegBlk)) continue;
+                        }
                         Entity ent = tr.GetObject(mid, OpenMode.ForRead) as Entity;
                         if (ent == null || ent is Autodesk.AutoCAD.DatabaseServices.Viewport) continue;
                         if (IsLegendOrHighlightLayer(ent.Layer)) continue;
                         bool entVis = IsEntityVisible(ent, layerHiddenFlags);
 
-                        try
+                        if (!fastLegDbExt)
                         {
-                            Extents3d ex = ent.GeometricExtents;
-                            if (IsFiniteBounds(ex))
+                            try
                             {
-                                if (!allExt.HasValue) allExt = ex;
-                                else { Extents3d c = allExt.Value; c.AddExtents(ex); allExt = c; }
-                                if (entVis)
+                                Extents3d ex = ent.GeometricExtents;
+                                if (IsFiniteBounds(ex))
                                 {
-                                    if (!visExt.HasValue) visExt = ex;
-                                    else { Extents3d c = visExt.Value; c.AddExtents(ex); visExt = c; }
+                                    if (!allExt.HasValue) allExt = ex;
+                                    else { Extents3d c = allExt.Value; c.AddExtents(ex); allExt = c; }
+                                    if (entVis)
+                                    {
+                                        if (!visExt.HasValue) visExt = ex;
+                                        else { Extents3d c = visExt.Value; c.AddExtents(ex); visExt = c; }
+                                    }
                                 }
                             }
+                            catch (System.Exception __swallowed31) { CadDiagnosticLog.Warn("CadToolExecutor:L1884", __swallowed31); }
                         }
-                        catch (System.Exception __swallowed31) { CadDiagnosticLog.Warn("CadToolExecutor:L1884", __swallowed31); }
 
                         BlockReference br = ent as BlockReference;
                         if (br != null)
@@ -2066,7 +2272,7 @@ namespace AIEngineer.AutoCAD
 
                     if (entries.Count == 0)
                     {
-                        db.UpdateExt(true);
+                        db.UpdateExt(false);
                         tr.Commit();
                         return Err("No matching named blocks found in ModelSpace to build Block Legend.");
                     }
@@ -2548,7 +2754,7 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 
@@ -2949,6 +3155,7 @@ namespace AIEngineer.AutoCAD
                     Dictionary<string, object> eSpec = bulkEdits ?? args;
                     foreach (ObjectId id in ms)
                     {
+                        if (ShouldSkipEntityByClassFilter(id, typeFilter, blockFilter, textFilter)) continue;
                         Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                         if (ent == null) continue;
                         if (string.IsNullOrEmpty(layerFilter) && IsLegendOrHighlightLayer(ent.Layer)) continue;
@@ -2997,9 +3204,12 @@ namespace AIEngineer.AutoCAD
                 Dictionary<ObjectId, int> nonLegendTotalByDefId = new Dictionary<ObjectId, int>();
                 if (anyBlockColorEdit || anyBlockRenameEdit)
                 {
+                    Autodesk.AutoCAD.Runtime.RXClass rxBlockMod = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference));
                     foreach (ObjectId mid in ms)
                     {
                         if (mid.IsErased) continue;
+                        Autodesk.AutoCAD.Runtime.RXClass moc = mid.ObjectClass;
+                        if (moc == null || !moc.IsDerivedFrom(rxBlockMod)) continue;
                         Entity me = tr.GetObject(mid, OpenMode.ForRead) as Entity;
                         BlockReference mbr = me as BlockReference;
                         if (mbr == null || IsLegendOrHighlightLayer(me.Layer)) continue;
@@ -3399,7 +3609,7 @@ namespace AIEngineer.AutoCAD
                     }
                 }
 
-                db.UpdateExt(true);
+                db.UpdateExt(false);
                 tr.Commit();
             }
 
@@ -3673,7 +3883,7 @@ namespace AIEngineer.AutoCAD
                     });
                 }
 
-                db.UpdateExt(true);
+                db.UpdateExt(false);
                 tr.Commit();
             }
 
@@ -3939,7 +4149,7 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 
@@ -4022,6 +4232,7 @@ namespace AIEngineer.AutoCAD
                         SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
                     foreach (ObjectId id in ms)
                     {
+                        if (id.IsErased) continue;
                         Entity ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
                         if (ent != null && string.Equals(ent.Layer, layer, StringComparison.OrdinalIgnoreCase))
                         {
@@ -4056,7 +4267,7 @@ namespace AIEngineer.AutoCAD
                     catch (System.Exception ex) { errors.Add("Handle " + h + ": " + ex.Message); }
                 }
 
-                db.UpdateExt(true);
+                db.UpdateExt(false);
                 tr.Commit();
             }
 
@@ -4309,7 +4520,7 @@ namespace AIEngineer.AutoCAD
                         }
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 
@@ -4932,7 +5143,7 @@ namespace AIEngineer.AutoCAD
                             }
                         }
 
-                        db.UpdateExt(true);
+                        db.UpdateExt(false);
                         tr.Commit();
 
                         if (createdEntityIds.Count > 0)
@@ -5075,7 +5286,7 @@ namespace AIEngineer.AutoCAD
                             }
                         }
 
-                        db.UpdateExt(true);
+                        db.UpdateExt(false);
                         tr.Commit();
 
                         if (createdEntityIds.Count > 0 || erasedEntityIds.Count > 0 || createdBlockIds.Count > 0)
@@ -10377,7 +10588,7 @@ namespace AIEngineer.AutoCAD
                         if (blockRowsOut.Count < 500) blockRowsOut.Add(row);
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 
@@ -11909,7 +12120,7 @@ namespace AIEngineer.AutoCAD
                             list4.Add(line3.ObjectId);
                         }
                     }
-                    database.UpdateExt(true);
+                    database.UpdateExt(false);
                     transaction.Commit();
                 }
                 if (list4.Count > 0 || list3.Count > 0)
@@ -12295,7 +12506,7 @@ namespace AIEngineer.AutoCAD
                             list.Add(entity2.Handle.ToString());
                         }
                     }
-                    database3.UpdateExt(true);
+                    database3.UpdateExt(false);
                     transaction.Commit();
                 }
             }

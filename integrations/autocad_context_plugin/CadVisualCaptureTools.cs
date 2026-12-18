@@ -807,19 +807,31 @@ namespace AIEngineer.AutoCAD
                 if (!hasCapBounds)
                 {
                     Extents3d? visExt = null;
-                    foreach (ObjectId oid in ms)
+                    try
                     {
-                        if (oid.IsErased) continue;
-                        Entity ent = tr.GetObject(oid, OpenMode.ForRead) as Entity;
-                        if (ent == null || !IsEntityVisible(ent, layerHiddenMap)) continue;
-                        try
+                        Extents3d dbExt = new Extents3d(db.Extmin, db.Extmax);
+                        if (IsFiniteBounds(dbExt) && dbExt.MaxPoint.X > dbExt.MinPoint.X && dbExt.MaxPoint.Y > dbExt.MinPoint.Y)
+                            visExt = dbExt;
+                    }
+                    catch { }
+                    if (!visExt.HasValue)
+                    {
+                        int capScan = 0;
+                        foreach (ObjectId oid in ms)
                         {
-                            Extents3d ex = ent.GeometricExtents;
-                            if (!IsFiniteBounds(ex)) continue;
-                            if (!visExt.HasValue) visExt = ex;
-                            else { Extents3d u = visExt.Value; u.AddExtents(ex); visExt = u; }
+                            if (oid.IsErased) continue;
+                            if (++capScan > 8000) break;
+                            Entity ent = tr.GetObject(oid, OpenMode.ForRead) as Entity;
+                            if (ent == null || !IsEntityVisible(ent, layerHiddenMap)) continue;
+                            try
+                            {
+                                Extents3d ex = ent.GeometricExtents;
+                                if (!IsFiniteBounds(ex)) continue;
+                                if (!visExt.HasValue) visExt = ex;
+                                else { Extents3d u = visExt.Value; u.AddExtents(ex); visExt = u; }
+                            }
+                            catch (System.Exception __swallowed14) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L822", __swallowed14); }
                         }
-                        catch (System.Exception __swallowed14) { CadDiagnosticLog.Warn("CadVisualCaptureTools:L822", __swallowed14); }
                     }
                     if (visExt.HasValue)
                     {

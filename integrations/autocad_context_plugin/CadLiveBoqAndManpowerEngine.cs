@@ -1808,7 +1808,7 @@ namespace AIEngineer.AutoCAD
                         doc, db, ms, tr, sheets[0], ArchBoqTableLayer,
                         false, "outside_right", null, null, mainExt, createdIds, erasedIds);
                 }
-                db.UpdateExt(true);
+                db.UpdateExt(false);
                 tr.Commit();
             }
 
@@ -1858,7 +1858,7 @@ namespace AIEngineer.AutoCAD
                 tableExt = RenderStyledScheduleTable(
                     doc, db, ms, tr, sheet, ManpowerTableLayer,
                     true, "outside_right", null, null, mainExt, createdIds, erasedIds);
-                db.UpdateExt(true);
+                db.UpdateExt(false);
                 tr.Commit();
             }
 

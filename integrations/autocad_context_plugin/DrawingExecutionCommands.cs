@@ -1030,7 +1030,7 @@ namespace AIEngineer.AutoCAD
                 using (DocumentLock docLock = doc.LockDocument())
                 using (Transaction tr = db.TransactionManager.StartTransaction())
                 {
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     BlockTableRecord modelSpace = (BlockTableRecord)tr.GetObject(
                         SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
                     foreach (ObjectId id in modelSpace)

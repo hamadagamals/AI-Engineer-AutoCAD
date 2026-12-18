@@ -1197,7 +1197,7 @@ namespace AIEngineer.AutoCAD
                             }
                         }
 
-                        db.UpdateExt(true);
+                        db.UpdateExt(false);
                         trDraw.Commit();
                     }
 
@@ -1704,7 +1704,7 @@ namespace AIEngineer.AutoCAD
                             tableDrawn = qaExt.HasValue;
                         }
 
-                        db.UpdateExt(true);
+                        db.UpdateExt(false);
                         trQa.Commit();
                     }
 

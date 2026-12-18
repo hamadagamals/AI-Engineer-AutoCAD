@@ -2922,7 +2922,7 @@ namespace AIEngineer.AutoCAD
                 ObjectId uStyle = EnsureUnicodeTextStyle(db, tr);
                 DrawPanel2DAnd3DAssemblies(db, msW, tr, plan, pOx, pOy, pOx + plan.Enclosure.WidthMm + 450.0, pOy,
                     mmToDwg, true, true, true, true, uStyle, createdIds);
-                db.UpdateExt(true);
+                db.UpdateExt(false);
                 tr.Commit();
 
                 if (createdIds.Count > 0 || erasedIds.Count > 0)
@@ -3650,7 +3650,7 @@ namespace AIEngineer.AutoCAD
                             replaceExisting, "outside_bottom", null, null, panelBounds, createdIds, erasedIds);
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     trDraw.Commit();
                 }
 

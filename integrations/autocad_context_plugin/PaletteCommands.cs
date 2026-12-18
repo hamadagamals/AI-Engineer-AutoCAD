@@ -1500,7 +1500,7 @@ namespace AIEngineer.AutoCAD
                     if (doc != null)
                     {
                         Dictionary<string, object> info = CadToolExecutor.ExecuteTool(
-                            doc, "inspect_drawing", new Dictionary<string, object> { { "include_entities", false } });
+                            doc, "inspect_drawing", new Dictionary<string, object> { { "include_entities", false }, { "fast_header", true } });
                         if (info != null && info.ContainsKey("ok") && info["ok"] is bool && (bool)info["ok"])
                         {
                             string fname = info.ContainsKey("file_name") ? Convert.ToString(info["file_name"], CultureInfo.InvariantCulture) : "Drawing.dwg";

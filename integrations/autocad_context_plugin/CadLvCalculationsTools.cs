@@ -770,7 +770,7 @@ namespace AIEngineer.AutoCAD
                         replaceExisting, GetStr(args, "table_position") ?? "outside_right",
                         GetNullableDouble(args, "table_gap"), null, mainExt,
                         createdIds, erasedIds);
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 

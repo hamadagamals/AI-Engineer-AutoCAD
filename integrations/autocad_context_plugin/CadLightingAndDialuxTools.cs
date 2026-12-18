@@ -3443,7 +3443,7 @@ namespace AIEngineer.AutoCAD
                             createdIds, erasedIds);
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 

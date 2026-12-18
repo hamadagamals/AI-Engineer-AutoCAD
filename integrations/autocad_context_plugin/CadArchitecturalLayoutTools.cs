@@ -1049,7 +1049,7 @@ namespace AIEngineer.AutoCAD
                         catch (System.Exception __swallowed4) { CadDiagnosticLog.Warn("CadArchitecturalLayoutTools:L1022", __swallowed4); }
                     }
 
-                    db.UpdateExt(true);
+                    db.UpdateExt(false);
                     tr.Commit();
                 }
 
