@@ -7445,5 +7445,170 @@ namespace AIEngineer.AutoCAD
             return stOut;
             }
         }
+
+        private static bool TryExtractShopRouteCalloutForCurveIds(
+            Document doc,
+            Database db,
+            Transaction tr,
+            List<ObjectId> curveIds,
+            out ParsedCircuitCallout shopCallout)
+        {
+            shopCallout = null;
+            if (db == null || tr == null || curveIds == null || curveIds.Count == 0)
+                return false;
+
+            HashSet<string> matchedRouteIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> matchedHandles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < curveIds.Count; i++)
+            {
+                ObjectId oid = curveIds[i];
+                if (oid.IsNull || oid.IsErased) continue;
+                Entity ent = tr.GetObject(oid, OpenMode.ForRead) as Entity;
+                if (ent == null || ent.IsErased) continue;
+                matchedHandles.Add(ent.Handle.ToString());
+                string rawXd = ReadShopXData(ent, ShopRouteRegApp);
+                if (!string.IsNullOrWhiteSpace(rawXd))
+                {
+                    string rid = ExtractShopRouteIdFromXDataPayload(rawXd);
+                    if (!string.IsNullOrWhiteSpace(rid)) matchedRouteIds.Add(rid);
+                }
+            }
+
+            ShopDynamicNetworkState state = GetOrLoadShopState(db);
+            if (state == null || state.Routes == null || state.Routes.Count == 0)
+                return false;
+
+            ShopRouteRecord bestRoute = null;
+            for (int ri = 0; ri < state.Routes.Count; ri++)
+            {
+                ShopRouteRecord r = state.Routes[ri];
+                if (r == null) continue;
+                if (!string.IsNullOrWhiteSpace(r.RouteId) && matchedRouteIds.Contains(r.RouteId))
+                {
+                    bestRoute = r;
+                    break;
+                }
+                if (r.SpanHandles != null)
+                {
+                    for (int si = 0; si < r.SpanHandles.Count; si++)
+                    {
+                        if (!string.IsNullOrWhiteSpace(r.SpanHandles[si]) && matchedHandles.Contains(r.SpanHandles[si]))
+                        {
+                            bestRoute = r;
+                            break;
+                        }
+                    }
+                }
+                if (bestRoute != null) break;
+                if (!string.IsNullOrWhiteSpace(r.BlockHandle) && matchedHandles.Contains(r.BlockHandle))
+                {
+                    bestRoute = r;
+                    break;
+                }
+            }
+            if (bestRoute == null || bestRoute.Config == null)
+                return false;
+
+            ShopRouteConfig cfg = bestRoute.Config;
+            ParsedCircuitCallout c = new ParsedCircuitCallout();
+            c.FromShopRoute = true;
+            string pName = (cfg.PanelName ?? "").Trim();
+            string cName = (cfg.CircuitName ?? "").Trim();
+            c.PanelName = pName;
+            if (!string.IsNullOrEmpty(pName) && !string.IsNullOrEmpty(cName))
+            {
+                if (cName.StartsWith(pName, StringComparison.OrdinalIgnoreCase))
+                    c.CircuitName = cName;
+                else
+                    c.CircuitName = pName + "/" + cName;
+            }
+            else
+            {
+                c.CircuitName = !string.IsNullOrEmpty(cName) ? cName : pName;
+            }
+
+            c.ConduitSpec = cfg.FormatCarrierSummary();
+            c.CableSpec = cfg.FormatConductorSummary();
+            c.RawText = c.CircuitName + " | " + c.CableSpec + " | " + c.ConduitSpec;
+            if (string.Equals(cfg.InstallationType, "buried", StringComparison.OrdinalIgnoreCase))
+                c.InstallNote = string.Format(CultureInfo.InvariantCulture, "buried {0:0}cm", Math.Round(cfg.TrenchDepthM * 100.0));
+
+            string condMode = (cfg.ConductorMode ?? "").Trim().ToLowerInvariant();
+            if (condMode == "cable" && cfg.CableSizeMm2 > 0.0)
+            {
+                int mainCores = ParseCableCoreCount(cfg.CableCores);
+                string phaseSpec = (cfg.CablePhaseSpec ?? "").Trim().ToUpperInvariant();
+                bool earthInside = string.Equals(cfg.CableCores, "4C+E", StringComparison.OrdinalIgnoreCase) ||
+                                   (mainCores >= 5 && phaseSpec.Contains("E"));
+                int phaseNeutralCores = (cfg.CableEarthSizeMm2 > 0.1 && earthInside)
+                    ? Math.Max(1, mainCores - 1)
+                    : mainCores;
+
+                c.CablePhaseSizeMm2 = cfg.CableSizeMm2;
+                c.CableEarthSizeMm2 = cfg.CableEarthSizeMm2 > 0.0 ? cfg.CableEarthSizeMm2 : 0.0;
+                c.CableCoresCount = Math.Max(1, phaseNeutralCores);
+                c.CableRunsCount = Math.Max(1, cfg.CableRunsCount);
+                c.TotalConductorsCount = c.CableCoresCount + (c.CableEarthSizeMm2 > 0.0 ? 1 : 0);
+                c.CableType = (cfg.CableType ?? "Cu/XLPE/PVC").Trim();
+                c.CableMaterial = c.CableType.IndexOf("AL", StringComparison.OrdinalIgnoreCase) >= 0 ? "Al" : "Cu";
+                c.CableInsulation = (c.CableType.IndexOf("PVC", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                     c.CableType.IndexOf("XLPE", StringComparison.OrdinalIgnoreCase) < 0)
+                    ? "PVC"
+                    : "XLPE";
+                if (phaseSpec.Contains("3L") || phaseSpec.Contains("3P") || c.CableCoresCount >= 4)
+                {
+                    c.Phases = 3;
+                    c.VoltageV = 380.0;
+                }
+                else
+                {
+                    c.Phases = 1;
+                    c.VoltageV = 220.0;
+                }
+            }
+            else if (condMode == "wires" && cfg.Wires != null && cfg.Wires.Count > 0)
+            {
+                double maxPhaseSz = 0.0, earthSz = 0.0;
+                int phaseWireCount = 0, totalWireCount = 0;
+                string firstIns = "";
+                for (int wi = 0; wi < cfg.Wires.Count; wi++)
+                {
+                    ShopWireSpec w = cfg.Wires[wi];
+                    if (w == null || w.Count <= 0) continue;
+                    totalWireCount += w.Count;
+                    if (string.IsNullOrEmpty(firstIns) && !string.IsNullOrEmpty(w.Insulation)) firstIns = w.Insulation;
+                    if (string.Equals(w.Role, "Earth", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (w.SizeMm2 > earthSz) earthSz = w.SizeMm2;
+                    }
+                    else
+                    {
+                        if (w.SizeMm2 > maxPhaseSz) maxPhaseSz = w.SizeMm2;
+                        if (string.Equals(w.Role, "Power", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(w.Role, "Return", StringComparison.OrdinalIgnoreCase))
+                            phaseWireCount += w.Count;
+                    }
+                }
+                if (maxPhaseSz > 0.0)
+                {
+                    c.CablePhaseSizeMm2 = maxPhaseSz;
+                    c.CableEarthSizeMm2 = earthSz;
+                    c.CableCoresCount = Math.Max(1, totalWireCount - (earthSz > 0.0 ? 1 : 0));
+                    c.CableRunsCount = 1;
+                    c.TotalConductorsCount = totalWireCount;
+                    c.CableType = firstIns;
+                    c.CableMaterial = firstIns.IndexOf("AL", StringComparison.OrdinalIgnoreCase) >= 0 ? "Al" : "Cu";
+                    c.CableInsulation = (firstIns.IndexOf("PVC", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                         firstIns.IndexOf("XLPE", StringComparison.OrdinalIgnoreCase) < 0)
+                        ? "PVC"
+                        : "XLPE";
+                    c.Phases = phaseWireCount >= 3 ? 3 : 1;
+                    c.VoltageV = c.Phases == 3 ? 380.0 : 220.0;
+                }
+            }
+
+            shopCallout = c;
+            return true;
+        }
     }
 }

@@ -3765,8 +3765,14 @@ namespace AIEngineer.AutoCAD
             public int CableCoresCount;
             public double CablePhaseSizeMm2;
             public double CableEarthSizeMm2;
+            public int CableRunsCount = 1;
             public int TotalConductorsCount;
             public string CableType = "";
+            public string CableMaterial = "";
+            public string CableInsulation = "";
+            public int Phases;
+            public double VoltageV;
+            public bool FromShopRoute;
             public string ConduitSpec = "";
             public string InstallNote = "";
             public double? AnnotatedVdPercent;
@@ -3847,11 +3853,32 @@ namespace AIEngineer.AutoCAD
                     Match mType = Regex.Match(clean, @"\b(CU/XLPE/SWA/PVC|CU/XLPE/PVC|CU/XLPE|XLPE/SWA|XLPE|SWA|PVC|LSZH)\b", RegexOptions.IgnoreCase);
                     if (mType.Success) cType = " " + mType.Groups[1].Value.ToUpperInvariant();
                     c.CableType = cType.Trim();
+                    c.CableMaterial = c.CableType.IndexOf("AL", StringComparison.OrdinalIgnoreCase) >= 0 ? "Al" : "Cu";
+                    c.CableInsulation = (c.CableType.IndexOf("PVC", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                         c.CableType.IndexOf("XLPE", StringComparison.OrdinalIgnoreCase) < 0)
+                        ? "PVC"
+                        : "XLPE";
                     c.CableSpec = earthCnt > 0
                         ? string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}+{2}{3:0.##}mm2{4}",
                             cores, phSz, earthCnt > 1 ? (earthCnt + "x") : "", eSz, cType)
                         : string.Format(CultureInfo.InvariantCulture, "{0}x{1:0.##}mm2{2}", cores, phSz, cType);
                 }
+            }
+
+            if (Regex.IsMatch(clean, @"\(\s*3L\b|\b3L\s*\+\s*N|\b3P\b|\b3[-\s]*PHASE\b", RegexOptions.IgnoreCase))
+            {
+                c.Phases = 3;
+                c.VoltageV = 380.0;
+            }
+            else if (Regex.IsMatch(clean, @"\(\s*1L\b|\(\s*L\s*\+\s*N|\b1P\b|\b1[-\s]*PHASE\b", RegexOptions.IgnoreCase))
+            {
+                c.Phases = 1;
+                c.VoltageV = 220.0;
+            }
+            else if (c.CableCoresCount >= 4)
+            {
+                c.Phases = 3;
+                c.VoltageV = 380.0;
             }
 
             // Conduit e.g. "UPVC 50mm class4", "PVC 25mm", "EMT 32mm"
@@ -3891,11 +3918,12 @@ namespace AIEngineer.AutoCAD
 
             Match m1 = Regex.Match(
                 clean,
-                @"\b(?:LP|DB|MDB|SMDB|EMDB|EMLP|ELP|LCP|PP|MCC)[-\s_]*[A-Z0-9]+(?:[./\\-][A-Z0-9]+)*(?:\s*\(\s*[A-Z]?\d{1,3}(?:\s*[,/&\-]\s*[A-Z]?\d{1,3})*\s*\)|(?:,\s*[A-Z]?\d{1,3})+)?",
+                @"\b(?:LP|DB|MDB|SMDB|EMDB|EMLP|ELP|LCP|PP|MCC)[-\s_]*[A-Z0-9]+(?:\s*[./\\-]\s*[A-Z0-9]+)*(?:\s*\(\s*[A-Z]?\d{1,3}(?:\s*[,/&\-]\s*[A-Z]?\d{1,3})*\s*\)|(?:,\s*[A-Z]?\d{1,3})+)?",
                 RegexOptions.IgnoreCase);
             if (m1.Success)
             {
-                string tag = Regex.Replace(m1.Value.Trim(), @"\s*\(\s*", "(");
+                string tag = Regex.Replace(m1.Value.Trim(), @"\s*([/\\])\s*", "$1");
+                tag = Regex.Replace(tag, @"\s*\(\s*", "(");
                 tag = Regex.Replace(tag, @"\s*\)\s*", ")");
                 tag = Regex.Replace(tag, @"\s*,\s*", ",");
                 int parenIdx = tag.IndexOf('(');
@@ -3909,11 +3937,12 @@ namespace AIEngineer.AutoCAD
 
             Match m2 = Regex.Match(
                 clean,
-                @"\b[A-Z]{1,4}[-_.]?[0-9]+(?:[/\\.-][A-Z0-9]+)+(?:\s*\(\s*[A-Z]?\d{1,3}(?:\s*[,/&\-]\s*[A-Z]?\d{1,3})*\s*\)|(?:,\s*[A-Z]?\d{1,3})+)?",
+                @"\b[A-Z]{1,4}[-_.]?[0-9]+(?:\s*[/\\.-]\s*[A-Z0-9]+)+(?:\s*\(\s*[A-Z]?\d{1,3}(?:\s*[,/&\-]\s*[A-Z]?\d{1,3})*\s*\)|(?:,\s*[A-Z]?\d{1,3})+)?",
                 RegexOptions.IgnoreCase);
             if (m2.Success)
             {
-                string tag = Regex.Replace(m2.Value.Trim(), @"\s*\(\s*", "(");
+                string tag = Regex.Replace(m2.Value.Trim(), @"\s*([/\\])\s*", "$1");
+                tag = Regex.Replace(tag, @"\s*\(\s*", "(");
                 tag = Regex.Replace(tag, @"\s*\)\s*", ")");
                 tag = Regex.Replace(tag, @"\s*,\s*", ",");
                 int parenIdx = tag.IndexOf('(');
@@ -4010,7 +4039,7 @@ namespace AIEngineer.AutoCAD
             ParsedCircuitCallout dummyCallout;
             CollectNearbyCircuitTags(
                 tr, ms, layerHiddenFlags, visibleOnly, searchRadius,
-                terminators, openWireTips,
+                terminators, openWireTips, null,
                 out circuitName, out panelName, out terminationType, out dummyCallout);
         }
 
@@ -4022,6 +4051,51 @@ namespace AIEngineer.AutoCAD
             double searchRadius,
             List<CircuitTerminatorInfo> terminators,
             List<Point2d> openWireTips,
+            out string circuitName,
+            out string panelName,
+            out string terminationType,
+            out ParsedCircuitCallout parsedCallout)
+        {
+            CollectNearbyCircuitTags(
+                tr, ms, layerHiddenFlags, visibleOnly, searchRadius,
+                terminators, openWireTips, null,
+                out circuitName, out panelName, out terminationType, out parsedCallout);
+        }
+
+        private static double ClosestDistanceToPathCandidates(Point2d pt, List<PathCurveCandidate> pathCandidates, double maxSearch)
+        {
+            if (pathCandidates == null || pathCandidates.Count == 0) return double.MaxValue;
+            double best = double.MaxValue;
+            Point3d p3 = new Point3d(pt.X, pt.Y, 0.0);
+            for (int i = 0; i < pathCandidates.Count; i++)
+            {
+                PathCurveCandidate pc = pathCandidates[i];
+                if (pt.X < pc.MinX - maxSearch || pt.X > pc.MaxX + maxSearch ||
+                    pt.Y < pc.MinY - maxSearch || pt.Y > pc.MaxY + maxSearch)
+                    continue;
+                if (pc.FlatCurve == null) continue;
+                try
+                {
+                    Point3d cp = pc.FlatCurve.GetClosestPointTo(p3, false);
+                    double dx = cp.X - pt.X;
+                    double dy = cp.Y - pt.Y;
+                    double d = Math.Sqrt(dx * dx + dy * dy);
+                    if (d < best) best = d;
+                }
+                catch { }
+            }
+            return best;
+        }
+
+        private static void CollectNearbyCircuitTags(
+            Transaction tr,
+            BlockTableRecord ms,
+            Dictionary<string, bool> layerHiddenFlags,
+            bool visibleOnly,
+            double searchRadius,
+            List<CircuitTerminatorInfo> terminators,
+            List<Point2d> openWireTips,
+            List<PathCurveCandidate> pathCandidates,
             out string circuitName,
             out string panelName,
             out string terminationType,
@@ -4047,7 +4121,7 @@ namespace AIEngineer.AutoCAD
                 anchors.Add(new Point2d(terminators[i].X, terminators[i].Y));
             if (anchors.Count == 0 && openWireTips != null)
                 anchors.AddRange(openWireTips);
-            if (anchors.Count == 0) return;
+            if (anchors.Count == 0 && (pathCandidates == null || pathCandidates.Count == 0)) return;
 
             double bestDist = double.MaxValue;
             for (int ti = 0; ti < terminators.Count; ti++)
@@ -4070,9 +4144,18 @@ namespace AIEngineer.AutoCAD
             CalloutTextLineItem bestTextItem = null;
             List<Point2d> matchedLeaderTailAnchors = new List<Point2d>();
 
+            Autodesk.AutoCAD.Runtime.RXClass rxDbText = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(DBText));
+            Autodesk.AutoCAD.Runtime.RXClass rxMText = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MText));
+            Autodesk.AutoCAD.Runtime.RXClass rxMLeader = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(MLeader));
+            Autodesk.AutoCAD.Runtime.RXClass rxLeader = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Leader));
+
             foreach (ObjectId mid in ms)
             {
                 if (mid.IsErased) continue;
+                Autodesk.AutoCAD.Runtime.RXClass moc = mid.ObjectClass;
+                if (moc == null || (!moc.IsDerivedFrom(rxDbText) && !moc.IsDerivedFrom(rxMText) &&
+                    !moc.IsDerivedFrom(rxMLeader) && !moc.IsDerivedFrom(rxLeader)))
+                    continue;
                 Entity ent = tr.GetObject(mid, OpenMode.ForRead) as Entity;
                 if (ent == null || ent.IsErased) continue;
                 if (IsLegendOrHighlightLayer(ent.Layer) || IsAiAnnotationLayer(ent.Layer)) continue;
@@ -4088,14 +4171,18 @@ namespace AIEngineer.AutoCAD
                             Point3d pTip = ldr.VertexAt(0);
                             Point3d pTail = ldr.VertexAt(ldr.NumVertices - 1);
                             Point2d tip2 = new Point2d(pTip.X, pTip.Y);
+                            bool tipNear = false;
                             for (int ai = 0; ai < anchors.Count; ai++)
                             {
-                                if (anchors[ai].GetDistanceTo(tip2) <= searchRadius)
-                                {
-                                    matchedLeaderTailAnchors.Add(new Point2d(pTail.X, pTail.Y));
-                                    break;
-                                }
+                                if (anchors[ai].GetDistanceTo(tip2) <= searchRadius) { tipNear = true; break; }
                             }
+                            if (!tipNear && pathCandidates != null && pathCandidates.Count > 0)
+                            {
+                                if (ClosestDistanceToPathCandidates(tip2, pathCandidates, searchRadius) <= searchRadius)
+                                    tipNear = true;
+                            }
+                            if (tipNear)
+                                matchedLeaderTailAnchors.Add(new Point2d(pTail.X, pTail.Y));
                         }
                     }
                     catch (System.Exception __swallowed52) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3803", __swallowed52); }
@@ -4121,6 +4208,7 @@ namespace AIEngineer.AutoCAD
                 allTexts.Add(new CalloutTextLineItem { Text = txt.Trim(), X = pos.X, Y = pos.Y, Height = tH });
 
                 double minAnchorDist = double.MaxValue;
+                bool touchedPathDirectly = false;
                 for (int ai = 0; ai < anchors.Count; ai++)
                 {
                     double d = anchors[ai].GetDistanceTo(pos);
@@ -4130,6 +4218,11 @@ namespace AIEngineer.AutoCAD
                 {
                     double d = matchedLeaderTailAnchors[li].GetDistanceTo(pos);
                     if (d < minAnchorDist) minAnchorDist = d;
+                }
+                if (pathCandidates != null && pathCandidates.Count > 0)
+                {
+                    double pathTextD = ClosestDistanceToPathCandidates(pos, pathCandidates, searchRadius);
+                    if (pathTextD < minAnchorDist) minAnchorDist = pathTextD;
                 }
                 if (ml != null)
                 {
@@ -4144,6 +4237,16 @@ namespace AIEngineer.AutoCAD
                                 double d = anchors[ai].GetDistanceTo(v02);
                                 if (d < minAnchorDist) minAnchorDist = d;
                             }
+                            if (pathCandidates != null && pathCandidates.Count > 0)
+                            {
+                                double pathTipD = ClosestDistanceToPathCandidates(v02, pathCandidates, searchRadius);
+                                if (pathTipD <= searchRadius)
+                                {
+                                    if (pathTipD <= Math.Max(0.35, searchRadius * 0.15))
+                                        touchedPathDirectly = true;
+                                    if (pathTipD < minAnchorDist) minAnchorDist = pathTipD;
+                                }
+                            }
                         }
                     }
                     catch (System.Exception __swallowed53) { CadDiagnosticLog.Warn("CadMepAndTakeoffTools:L3851", __swallowed53); }
@@ -4153,9 +4256,10 @@ namespace AIEngineer.AutoCAD
                 string pPref;
                 string tag = ExtractBestCircuitTagFromText(txt, out pPref);
                 if (string.IsNullOrEmpty(tag)) continue;
-                if (minAnchorDist < bestDist)
+                double effectiveScoreDist = touchedPathDirectly ? (minAnchorDist * 0.05) : minAnchorDist;
+                if (effectiveScoreDist < bestDist)
                 {
-                    bestDist = minAnchorDist;
+                    bestDist = effectiveScoreDist;
                     circuitName = tag;
                     panelName = pPref;
                     bestTextItem = allTexts[allTexts.Count - 1];
@@ -5582,19 +5686,54 @@ namespace AIEngineer.AutoCAD
                     loadAssumed = true;
                 }
 
+                string resolvedCableSource = "auto_sized";
                 if (!strictLegendSpecs || dbTotalKw > 1e-6)
                 {
+                    ParsedCircuitCallout activeCallout = (traceMeta != null) ? traceMeta.Callout : null;
+                    double? reqCableMm2 = GetNullableDouble(args, "cable_size_mm2") ?? GetNullableDouble(args, "explicit_cable_mm2");
+                    double? reqPeMm2 = GetNullableDouble(args, "pe_size_mm2");
+                    string reqCableDesig = GetStr(args, "cable_designation");
+                    int reqRuns = GetInt(args, "parallel_runs", 0);
+                    int reqCores = GetInt(args, "cable_cores", 0);
+                    string matArg = GetStr(args, "material");
+                    string insArg = GetStr(args, "insulation");
+
+                    if (reqCableMm2.HasValue && reqCableMm2.Value > 0.0)
+                    {
+                        lvItem["cable_size_mm2"] = reqCableMm2.Value;
+                        if (reqPeMm2.HasValue && reqPeMm2.Value > 0.0) lvItem["pe_size_mm2"] = reqPeMm2.Value;
+                        if (!string.IsNullOrWhiteSpace(reqCableDesig)) lvItem["cable_designation"] = reqCableDesig;
+                        if (reqRuns > 0) lvItem["parallel_runs"] = reqRuns;
+                        if (reqCores > 0) lvItem["cable_cores"] = reqCores;
+                        resolvedCableSource = "explicit";
+                    }
+                    else if (activeCallout != null && activeCallout.CablePhaseSizeMm2 > 0.0)
+                    {
+                        lvItem["cable_size_mm2"] = activeCallout.CablePhaseSizeMm2;
+                        if (activeCallout.CableEarthSizeMm2 > 0.0) lvItem["pe_size_mm2"] = activeCallout.CableEarthSizeMm2;
+                        if (!string.IsNullOrWhiteSpace(activeCallout.CableSpec)) lvItem["cable_designation"] = activeCallout.CableSpec;
+                        if (activeCallout.CableRunsCount > 0) lvItem["parallel_runs"] = activeCallout.CableRunsCount;
+                        if (activeCallout.CableCoresCount > 0) lvItem["cable_cores"] = activeCallout.CableCoresCount;
+                        if (string.IsNullOrEmpty(matArg) && !string.IsNullOrEmpty(activeCallout.CableMaterial)) matArg = activeCallout.CableMaterial;
+                        if (string.IsNullOrEmpty(insArg) && !string.IsNullOrEmpty(activeCallout.CableInsulation)) insArg = activeCallout.CableInsulation;
+                        resolvedCableSource = activeCallout.FromShopRoute ? "shop_route" : "callout";
+                    }
+
                     if (args != null && args.ContainsKey("phases"))
                         lvItem["phases"] = GetInt(args, "phases", 1);
+                    else if (activeCallout != null && (activeCallout.Phases == 1 || activeCallout.Phases == 3))
+                        lvItem["phases"] = activeCallout.Phases;
                     else if (string.Equals(GetStr(lvItem, "load_type"), "lighting", StringComparison.OrdinalIgnoreCase))
                         lvItem["phases"] = 1;
+
                     if (args != null && args.ContainsKey("voltage_v"))
                         lvItem["voltage_v"] = GetDouble(args, "voltage_v", 220.0);
+                    else if (activeCallout != null && activeCallout.VoltageV > 10.0)
+                        lvItem["voltage_v"] = activeCallout.VoltageV;
+
                     if (args != null && args.ContainsKey("max_vd_percent"))
                         lvItem["max_vd_percent"] = GetDouble(args, "max_vd_percent", 3.0);
-                    string matArg = GetStr(args, "material");
                     if (!string.IsNullOrEmpty(matArg)) lvItem["material"] = matArg;
-                    string insArg = GetStr(args, "insulation");
                     if (!string.IsNullOrEmpty(insArg)) lvItem["insulation"] = insArg;
                     string methArg = GetStr(args, "install_method");
                     if (!string.IsNullOrEmpty(methArg)) lvItem["install_method"] = methArg;
@@ -5604,11 +5743,14 @@ namespace AIEngineer.AutoCAD
                     Dictionary<string, object> lvDefaults = new Dictionary<string, object>();
                     lvRes = ComputeSingleLvCircuit(lvItem, lvDefaults, 1);
 
+                    string shortCableLabel = !string.IsNullOrWhiteSpace(lvRes.CableDesignation)
+                        ? lvRes.CableDesignation
+                        : (lvRes.CableSizeMm2.ToString("0.#", CultureInfo.InvariantCulture) + "mm2");
                     totalLoadLabel = lvRes.LoadKw.ToString("0.###", CultureInfo.InvariantCulture) + " kW / " +
                         lvRes.LoadKva.ToString("0.###", CultureInfo.InvariantCulture) + " kVA";
                     maxVdLabel = lvRes.VoltageDropPercent.ToString("0.##", CultureInfo.InvariantCulture) + "% (<=" +
                         lvRes.MaxAllowedVdPercent.ToString("0.#", CultureInfo.InvariantCulture) + "%) | " +
-                        lvRes.CableSizeMm2.ToString("0.#", CultureInfo.InvariantCulture) + "mm2 / " +
+                        shortCableLabel + " / " +
                         lvRes.BreakerRatingA.ToString("0.#", CultureInfo.InvariantCulture) + "A";
                     rowVdLabel = lvRes.VoltageDropPercent.ToString("0.##", CultureInfo.InvariantCulture) + "% (" +
                         lvRes.CableSizeMm2.ToString("0.#", CultureInfo.InvariantCulture) + "mm2)";
@@ -5637,6 +5779,8 @@ namespace AIEngineer.AutoCAD
                     { "breaker_in_a", lvRes != null ? lvRes.BreakerRatingA : 0.0 },
                     { "cable_designation", lvRes != null ? lvRes.CableDesignation : "" },
                     { "cable_size_mm2", lvRes != null ? lvRes.CableSizeMm2 : 0.0 },
+                    { "pe_size_mm2", lvRes != null ? lvRes.PeSizeMm2 : 0.0 },
+                    { "cable_source", resolvedCableSource },
                     { "voltage_drop_v", lvRes != null ? lvRes.VoltageDropV : 0.0 },
                     { "voltage_drop_percent", lvRes != null ? lvRes.VoltageDropPercent : 0.0 },
                     { "max_vd_percent", lvRes != null ? lvRes.MaxAllowedVdPercent : GetDouble(args, "max_vd_percent", 3.0) },
@@ -5664,8 +5808,25 @@ namespace AIEngineer.AutoCAD
             Extents3d? legendExt = null;
             if (drawLegend && matchedHandles.Count > 0)
             {
-                string effPanelKey = !string.IsNullOrEmpty(circuitName) ? ExtractPanelNameFallback(circuitName, panelName) : panelName;
-                bool stackByPanelReq = GetBool(args, "stack_by_panel", !string.IsNullOrEmpty(circuitName));
+                string effPanelKey;
+                string effCircuitKey;
+                if (!string.IsNullOrEmpty(circuitName))
+                {
+                    effPanelKey = ExtractPanelNameFallback(circuitName, panelName);
+                    if (string.IsNullOrEmpty(effPanelKey)) effPanelKey = !string.IsNullOrEmpty(panelName) ? panelName : "PANEL";
+                    effCircuitKey = circuitName;
+                }
+                else
+                {
+                    List<string> sigHandles = pathHandles.Count > 0 ? new List<string>(pathHandles) : new List<string>(matchedHandles);
+                    sigHandles.Sort(StringComparer.OrdinalIgnoreCase);
+                    string sigSeed = string.Join(",", sigHandles.ToArray()) + "|" + lenMeters.ToString("0.##", CultureInfo.InvariantCulture);
+                    uint fnv = 2166136261u;
+                    for (int hi = 0; hi < sigSeed.Length; hi++) { fnv ^= sigSeed[hi]; fnv *= 16777619u; }
+                    effPanelKey = !string.IsNullOrEmpty(panelName) ? panelName : "CIRCUIT";
+                    effCircuitKey = "PATH_" + fnv.ToString("X8", CultureInfo.InvariantCulture);
+                }
+                bool stackByPanelReq = GetBool(args, "stack_by_panel", true);
                 bool replaceAllLegendsReq = GetBool(args, "replace_all_legends", false);
 
                 Dictionary<string, object> legendArgs = new Dictionary<string, object>
@@ -5680,8 +5841,8 @@ namespace AIEngineer.AutoCAD
                     { "replace_existing", GetBool(args, "replace_existing", true) },
                     { "stack_by_panel", stackByPanelReq },
                     { "replace_all_legends", replaceAllLegendsReq },
-                    { "panel_table_key", effPanelKey ?? "" },
-                    { "circuit_table_key", circuitName ?? "" },
+                    { "panel_table_key", effPanelKey },
+                    { "circuit_table_key", effCircuitKey },
                     { "export_excel", GetBool(args, "export_excel", false) },
                     { "zoom", false }
                 };
@@ -6136,17 +6297,50 @@ namespace AIEngineer.AutoCAD
                             out containerBlocksSkipped, out skippedCloser);
                         traceMeta.SkippedCloserOtherWireCount = skippedCloser;
 
+                        ParsedCircuitCallout shopCallout;
+                        if (TryExtractShopRouteCalloutForCurveIds(doc, db, tr, pathCurveIds, out shopCallout) && shopCallout != null)
+                        {
+                            traceMeta.CircuitName = shopCallout.CircuitName;
+                            traceMeta.PanelName = shopCallout.PanelName;
+                            traceMeta.Callout = shopCallout;
+                        }
+
                         double tightTipTol = refSpan > 1e-3 ? Math.Max(1e-3, refSpan * 0.12) : Math.Max(1e-3, 0.06 * unitsPerM);
                         List<Point2d> openTips = CollectOpenWireTips(tr, pathCurveIds, tightTipTol);
                         double tagSearchRadius = refSpan > 1e-3
                             ? (refSpan * 4.5)
                             : Math.Max(2.5 * unitsPerM, 2.5);
+                        string nearCircName, nearPanelName, nearTermType;
                         ParsedCircuitCallout nearCallout;
                         CollectNearbyCircuitTags(
                             tr, ms, layerHiddenFlags, visibleOnly, tagSearchRadius,
-                            traceMeta.Terminators, openTips,
-                            out traceMeta.CircuitName, out traceMeta.PanelName, out traceMeta.TerminationType, out nearCallout);
-                        traceMeta.Callout = nearCallout;
+                            traceMeta.Terminators, openTips, pathCandidates,
+                            out nearCircName, out nearPanelName, out nearTermType, out nearCallout);
+                        if (string.IsNullOrWhiteSpace(traceMeta.CircuitName) && !string.IsNullOrWhiteSpace(nearCircName))
+                            traceMeta.CircuitName = nearCircName;
+                        if (string.IsNullOrWhiteSpace(traceMeta.PanelName) && !string.IsNullOrWhiteSpace(nearPanelName))
+                            traceMeta.PanelName = nearPanelName;
+                        if (!string.IsNullOrWhiteSpace(nearTermType) && (string.IsNullOrWhiteSpace(traceMeta.TerminationType) || nearTermType != "open_end"))
+                            traceMeta.TerminationType = nearTermType;
+                        if (traceMeta.Callout == null)
+                            traceMeta.Callout = nearCallout;
+                        else if (nearCallout != null)
+                        {
+                            if (traceMeta.Callout.CablePhaseSizeMm2 <= 0.0 && nearCallout.CablePhaseSizeMm2 > 0.0)
+                            {
+                                traceMeta.Callout.CableSpec = nearCallout.CableSpec;
+                                traceMeta.Callout.CablePhaseSizeMm2 = nearCallout.CablePhaseSizeMm2;
+                                traceMeta.Callout.CableEarthSizeMm2 = nearCallout.CableEarthSizeMm2;
+                                traceMeta.Callout.CableCoresCount = nearCallout.CableCoresCount;
+                                traceMeta.Callout.CableRunsCount = nearCallout.CableRunsCount;
+                                traceMeta.Callout.CableMaterial = nearCallout.CableMaterial;
+                                traceMeta.Callout.CableInsulation = nearCallout.CableInsulation;
+                                if (traceMeta.Callout.Phases == 0) traceMeta.Callout.Phases = nearCallout.Phases;
+                                if (traceMeta.Callout.VoltageV <= 0.0) traceMeta.Callout.VoltageV = nearCallout.VoltageV;
+                            }
+                            if (!traceMeta.Callout.AnnotatedVdPercent.HasValue && nearCallout.AnnotatedVdPercent.HasValue)
+                                traceMeta.Callout.AnnotatedVdPercent = nearCallout.AnnotatedVdPercent;
+                        }
                         string reqCircuitNameOverride = (GetStr(args, "circuit_name") ?? "").Trim();
                         if (!string.IsNullOrWhiteSpace(reqCircuitNameOverride))
                         {
@@ -6373,6 +6567,13 @@ namespace AIEngineer.AutoCAD
 
                     if (dedupWireIds.Count > 0)
                     {
+                        ParsedCircuitCallout shopExpCallout;
+                        if (TryExtractShopRouteCalloutForCurveIds(doc, db, tr, dedupWireIds, out shopExpCallout) && shopExpCallout != null)
+                        {
+                            if (string.IsNullOrWhiteSpace(traceMeta.CircuitName)) traceMeta.CircuitName = shopExpCallout.CircuitName;
+                            if (string.IsNullOrWhiteSpace(traceMeta.PanelName)) traceMeta.PanelName = shopExpCallout.PanelName;
+                            if (traceMeta.Callout == null) traceMeta.Callout = shopExpCallout;
+                        }
                         BlockTableRecord msTag = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
                         double tightTipTol = refSpan > 1e-3 ? Math.Max(1e-3, refSpan * 0.12) : Math.Max(1e-3, 0.06 * unitsPerM);
                         List<Point2d> openTips = CollectOpenWireTips(tr, dedupWireIds, tightTipTol);
@@ -6381,7 +6582,7 @@ namespace AIEngineer.AutoCAD
                         ParsedCircuitCallout foundCallout;
                         CollectNearbyCircuitTags(
                             tr, msTag, layerHiddenFlags, visibleOnly, tagSearchRadius,
-                            traceMeta.Terminators, openTips,
+                            traceMeta.Terminators, openTips, pathCandidates,
                             out foundCName, out foundPName, out foundTerm, out foundCallout);
                         if (string.IsNullOrWhiteSpace(traceMeta.CircuitName) && !string.IsNullOrWhiteSpace(foundCName))
                             traceMeta.CircuitName = foundCName;
@@ -6389,7 +6590,7 @@ namespace AIEngineer.AutoCAD
                             traceMeta.PanelName = foundPName;
                         if (!string.IsNullOrWhiteSpace(foundTerm) && foundTerm != "open_end")
                             traceMeta.TerminationType = foundTerm;
-                        if (foundCallout != null &&
+                        if (traceMeta.Callout == null && foundCallout != null &&
                             (!string.IsNullOrEmpty(foundCallout.CableSpec) ||
                              !string.IsNullOrEmpty(foundCallout.ConduitSpec) ||
                              !string.IsNullOrEmpty(foundCallout.InstallNote) ||

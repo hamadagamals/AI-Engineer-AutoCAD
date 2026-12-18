@@ -4458,6 +4458,120 @@ namespace AcCoreRegressionHarness
 
                 ed.WriteMessage("\nTEST28=OK|CIRC=L1|LOAD_KW=0.35|FIXTURES_ONLY=7|TBL_W=" + Math.Round(r28TblW, 1) + "\n");
 
+                // TEST29: Second circuit stacks without erasing L1, extracts MLeader 'DB-1 / L1 | 4x 6mm² + 1x6mm² (3L+N+E)' along middle of 161.16m line, and explicit cable_size_mm2=6 works in calculate_lv_electrical
+                int legEntsBefore29 = 0;
+                using (Transaction trCnt28 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTableRecord msCnt28 = (BlockTableRecord)trCnt28.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                    foreach (ObjectId oid in msCnt28)
+                    {
+                        Entity ent = trCnt28.GetObject(oid, OpenMode.ForRead) as Entity;
+                        if (ent != null && !ent.IsErased && string.Equals(ent.Layer, "_AI_BLOCK_LEGEND", StringComparison.OrdinalIgnoreCase))
+                            legEntsBefore29++;
+                    }
+                    trCnt28.Commit();
+                }
+
+                string wire29Handle = "";
+                using (Transaction tr29 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTable bt29 = (BlockTable)tr29.GetObject(db.BlockTableId, OpenMode.ForRead);
+                    BlockTableRecord ms29 = (BlockTableRecord)tr29.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                    ObjectId sl29Id = EnsureRectBlock(tr29, bt29, "SL", 0.30, 0.30, 1);
+                    Polyline pl29 = new Polyline();
+                    pl29.AddVertexAt(0, new Point2d(100.0, 420.0), 0, 0, 0);
+                    pl29.AddVertexAt(1, new Point2d(261.16, 420.0), 0, 0, 0);
+                    pl29.Layer = "E-STREET-LTG";
+                    pl29.ColorIndex = 3;
+                    ms29.AppendEntity(pl29);
+                    tr29.AddNewlyCreatedDBObject(pl29, true);
+                    wire29Handle = pl29.Handle.ToString();
+
+                    for (int k = 0; k < 9; k++)
+                    {
+                        InsertBlock(ms29, tr29, sl29Id, new Point3d(110.0 + k * 17.0, 420.0, 0.0), "E-STREET-LTG");
+                    }
+
+                    MLeader ml29 = new MLeader();
+                    ml29.SetDatabaseDefaults();
+                    ml29.Layer = "_AI_SHOP_TAGS";
+                    ml29.ContentType = ContentType.MTextContent;
+                    MText mlTxt29 = new MText();
+                    mlTxt29.SetDatabaseDefaults();
+                    mlTxt29.TextHeight = 0.25;
+                    mlTxt29.Contents = "DB-1 / L1\\P4x 6mm² + 1x6mm² (3L+N+E) Cu/XLPE/PVC\\PUPVC 75mm (6m) | L=161.16m";
+                    mlTxt29.Location = new Point3d(180.0, 432.0, 0.0);
+                    ml29.MText = mlTxt29;
+                    int lIdx = ml29.AddLeader();
+                    int llIdx = ml29.AddLeaderLine(lIdx);
+                    ml29.AddFirstVertex(llIdx, new Point3d(180.0, 420.0, 0.0));
+                    ml29.AddLastVertex(llIdx, new Point3d(180.0, 430.0, 0.0));
+                    ms29.AppendEntity(ml29);
+                    tr29.AddNewlyCreatedDBObject(ml29, true);
+
+                    tr29.Commit();
+                }
+
+                Dictionary<string, object> r29Res = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "find_blocks_along_path",
+                    new Dictionary<string, object>
+                    {
+                        { "handles", new string[] { wire29Handle } },
+                        { "fixtures_only", true },
+                        { "include_electrical_calc", true },
+                        { "fixture_watt", 50.0 },
+                        { "draw_legend", true },
+                        { "zoom", false }
+                    }
+                });
+                AssertTrue(GetBoolVal(r29Res, "ok") && GetStrVal(r29Res, "circuit_name") == "DB-1/L1",
+                    "Test 29 must extract DB-1/L1 from MLeader attached to middle of route: " + jss.Serialize(r29Res));
+                AssertTrue(GetIntVal(r29Res, "matched_blocks_count") == 9,
+                    "Test 29 expected 9 SL blocks: " + jss.Serialize(r29Res));
+                Dictionary<string, object> r29Elec = r29Res["electrical_calc"] as Dictionary<string, object>;
+                AssertTrue(r29Elec != null &&
+                    Math.Abs(GetDblVal(r29Elec, "cable_size_mm2") - 6.0) < 0.01 &&
+                    GetIntVal(r29Elec, "phases") == 3 &&
+                    GetStrVal(r29Elec, "cable_source") == "callout",
+                    "Test 29 must use tagged 4x6+6 (3L+N+E) cable size 6mm2 & 3 phases instead of 4mm2/2.5mm2: " + jss.Serialize(r29Res));
+
+                int legEntsAfter29 = 0;
+                using (Transaction trCnt29 = db.TransactionManager.StartTransaction())
+                {
+                    BlockTableRecord msCnt29 = (BlockTableRecord)trCnt29.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                    foreach (ObjectId oid in msCnt29)
+                    {
+                        Entity ent = trCnt29.GetObject(oid, OpenMode.ForRead) as Entity;
+                        if (ent != null && !ent.IsErased && string.Equals(ent.Layer, "_AI_BLOCK_LEGEND", StringComparison.OrdinalIgnoreCase))
+                            legEntsAfter29++;
+                    }
+                    trCnt29.Commit();
+                }
+                AssertTrue(legEntsAfter29 > legEntsBefore29,
+                    "Test 29 must preserve L1 legend entities when adding second circuit DB-1/L1 (before=" + legEntsBefore29 + ", after=" + legEntsAfter29 + ")");
+
+                Dictionary<string, object> r29Lv = (Dictionary<string, object>)execTool.Invoke(null, new object[] {
+                    doc, "calculate_lv_electrical",
+                    new Dictionary<string, object>
+                    {
+                        { "name", "DB-1/L1" },
+                        { "load_type", "lighting" },
+                        { "phases", 3 },
+                        { "fixture_count", 9 },
+                        { "fixture_watt", 50.0 },
+                        { "length_m", 161.16 },
+                        { "cable_size_mm2", 6.0 },
+                        { "pe_size_mm2", 6.0 },
+                        { "draw_table", false }
+                    }
+                });
+                System.Collections.IList r29LvList = r29Lv["results"] as System.Collections.IList;
+                Dictionary<string, object> r29LvRow = r29LvList != null && r29LvList.Count > 0 ? r29LvList[0] as Dictionary<string, object> : null;
+                AssertTrue(r29LvRow != null && Math.Abs(GetDblVal(r29LvRow, "cable_size_mm2") - 6.0) < 0.01 && Math.Abs(GetDblVal(r29LvRow, "pe_size_mm2") - 6.0) < 0.01,
+                    "Test 29 calculate_lv_electrical must preserve explicit cable_size_mm2=6 & pe_size_mm2=6: " + jss.Serialize(r29Lv));
+
+                ed.WriteMessage("\nTEST29=OK|CIRC=DB-1/L1|CABLE=6mm2|PH=3|VD_PCT=" + GetDblVal(r29Elec, "voltage_drop_percent") + "|LEG_ENTS=" + legEntsBefore29 + "->" + legEntsAfter29 + "\n");
+
                 ed.WriteMessage("\nACCORE_REGRESSION_PASS\n");
             }
             catch (System.Exception ex)

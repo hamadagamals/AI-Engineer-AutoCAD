@@ -2014,7 +2014,7 @@ namespace AIEngineer.AutoCAD
                             catch (System.Exception __swallowed27) { CadDiagnosticLog.Warn("CadToolExecutor:L1774", __swallowed27); }
 
                             string tag = ReadCircTableTag(me);
-                            if (string.Equals(tag, xdataTag, StringComparison.OrdinalIgnoreCase))
+                            if (replaceExisting && string.Equals(tag, xdataTag, StringComparison.OrdinalIgnoreCase))
                             {
                                 if (hasEx)
                                 {

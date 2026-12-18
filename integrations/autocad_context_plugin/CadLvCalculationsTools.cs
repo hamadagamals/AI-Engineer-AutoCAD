@@ -473,68 +473,133 @@ namespace AIEngineer.AutoCAD
             double sinPhi = Math.Sqrt(Math.Max(0.0, 1.0 - pf * pf));
             double vdMult = (phases == 3) ? Math.Sqrt(3.0) : 2.0;
 
-            for (int runs = 1; runs <= 8 && chosenIdx < 0; runs++)
+            double? explicitCableMm2Opt = GetNullableDouble(item, "cable_size_mm2") ?? GetNullableDouble(item, "explicit_cable_mm2") ?? GetNullableDouble(defaults, "cable_size_mm2") ?? GetNullableDouble(defaults, "explicit_cable_mm2");
+            double? explicitPeMm2Opt = GetNullableDouble(item, "pe_size_mm2") ?? GetNullableDouble(defaults, "pe_size_mm2");
+            int explicitRunsOpt = Math.Max(0, GetInt(item, "parallel_runs", GetInt(defaults, "parallel_runs", 0)));
+            int explicitCoresOpt = Math.Max(0, GetInt(item, "cable_cores", GetInt(defaults, "cable_cores", 0)));
+            string explicitDesigOpt = GetStr(item, "cable_designation") ?? GetStr(defaults, "cable_designation");
+            bool usedExplicitCable = explicitCableMm2Opt.HasValue && explicitCableMm2Opt.Value > 0.0;
+            bool explicitCableAmpacityFail = false;
+            bool explicitCableVdFail = false;
+            bool explicitCableScFail = false;
+
+            if (usedExplicitCable)
             {
-                // For multi-run feeders, avoid tiny parallel cables (start at >= 70 mm2 for runs > 1)
-                int startIdx = (runs == 1) ? minIdx : Math.Max(minIdx, 9);
-                double scLoopMult = (phases == 1) ? 2.0 : 1.0; // Phase + Neutral return loop for 1P faults
-                for (int idx = startIdx; idx < LvStandardCableSizesMm2.Length; idx++)
+                double reqMm2 = explicitCableMm2Opt.Value;
+                int matchIdx = 0;
+                double bestDiff = double.MaxValue;
+                for (int idx = 0; idx < LvStandardCableSizesMm2.Length; idx++)
                 {
-                    double baseIz = GetBaseAmpacity(idx, material, insulation, installMethod, phases);
-                    double totalIz = baseIz * combinedDerating * runs;
-                    if (totalIz < breakerA - 1e-6) continue;
+                    double d = Math.Abs(LvStandardCableSizesMm2[idx] - reqMm2);
+                    if (d < bestDiff) { bestDiff = d; matchIdx = idx; }
+                }
+                int runs = explicitRunsOpt > 0 ? explicitRunsOpt : 1;
+                double baseIz = GetBaseAmpacity(matchIdx, material, insulation, installMethod, phases);
+                double totalIz = baseIz * combinedDerating * runs;
+                double rOp = GetOperatingResistanceOhmPerKm(matchIdx, material, insulation);
+                double xCable = LvReactanceOhmPerKm[matchIdx];
+                double vdV = vdMult * ib * (lengthM / runs) * (rOp * pf + xCable * sinPhi) / 1000.0;
+                double vdPct = (vdV / voltageV) * 100.0;
 
-                    double rOp = GetOperatingResistanceOhmPerKm(idx, material, insulation);
-                    double xCable = LvReactanceOhmPerKm[idx];
-                    double vdV = vdMult * ib * (lengthM / runs) * (rOp * pf + xCable * sinPhi) / 1000.0;
-                    double vdPct = (vdV / voltageV) * 100.0;
+                if (totalIz < breakerA - 1e-6) explicitCableAmpacityFail = true;
+                if (vdPct > maxVdPct + 1e-6) explicitCableVdFail = true;
 
-                    if (vdPct > maxVdPct + 1e-6)
+                double scLoopMult = (phases == 1) ? 2.0 : 1.0;
+                double curLoadIscKa = 0.0, curLoadIkMinA = 0.0, curMinScMm2 = 0.0;
+                if (hasSc)
+                {
+                    double r20 = CuR20OhmPerKm[matchIdx] * (material == "Al" ? (28.2 / 17.241) : 1.0);
+                    double rCab = scLoopMult * r20 * (lengthM / 1000.0) / runs;
+                    double xCab = scLoopMult * xCable * (lengthM / 1000.0) / runs;
+                    double zTot = Math.Sqrt((rSrcOhm + rCab) * (rSrcOhm + rCab) + (xSrcOhm + xCab) * (xSrcOhm + xCab));
+                    double uFault = (phases == 3) ? (1.05 * uLineV / Math.Sqrt(3.0)) : (1.05 * voltageV);
+                    curLoadIscKa = uFault / (Math.Max(1e-6, zTot) * 1000.0);
+                    double rCabHotLoop = 2.0 * rOp * (lengthM / 1000.0) / runs;
+                    double xCabLoop = 2.0 * xCable * (lengthM / 1000.0) / runs;
+                    double zMinLoop = Math.Sqrt((rSrcOhm + rCabHotLoop) * (rSrcOhm + rCabHotLoop) + (xSrcOhm + xCabLoop) * (xSrcOhm + xCabLoop));
+                    double uPhaseNom = (phases == 3) ? (uLineV / Math.Sqrt(3.0)) : voltageV;
+                    curLoadIkMinA = (0.95 * uPhaseNom) / Math.Max(1e-6, zMinLoop);
+                    curMinScMm2 = (breakerI2tOpt.HasValue && breakerI2tOpt.Value > 0)
+                        ? (Math.Sqrt(breakerI2tOpt.Value) / kAdiabatic)
+                        : ((sourceIscKa * 1000.0 * Math.Sqrt(faultTimeSec)) / kAdiabatic);
+                    if (LvStandardCableSizesMm2[matchIdx] * runs < curMinScMm2 - 1e-6) explicitCableScFail = true;
+                }
+
+                chosenIdx = matchIdx;
+                chosenRuns = runs;
+                chosenBaseIz = baseIz;
+                chosenTotalIz = totalIz;
+                chosenVdV = vdV;
+                chosenVdPct = vdPct;
+                loadIscKa = curLoadIscKa;
+                loadIkMinA = curLoadIkMinA;
+                minScMm2 = curMinScMm2;
+            }
+            else
+            {
+                for (int runs = 1; runs <= 8 && chosenIdx < 0; runs++)
+                {
+                    // For multi-run feeders, avoid tiny parallel cables (start at >= 70 mm2 for runs > 1)
+                    int startIdx = (runs == 1) ? minIdx : Math.Max(minIdx, 9);
+                    double scLoopMult = (phases == 1) ? 2.0 : 1.0; // Phase + Neutral return loop for 1P faults
+                    for (int idx = startIdx; idx < LvStandardCableSizesMm2.Length; idx++)
                     {
-                        upsizedForVd = true;
-                        continue;
-                    }
+                        double baseIz = GetBaseAmpacity(idx, material, insulation, installMethod, phases);
+                        double totalIz = baseIz * combinedDerating * runs;
+                        if (totalIz < breakerA - 1e-6) continue;
 
-                    double curLoadIscKa = 0.0;
-                    double curLoadIkMinA = 0.0;
-                    double curMinScMm2 = 0.0;
-                    if (hasSc)
-                    {
-                        double r20 = CuR20OhmPerKm[idx] * (material == "Al" ? (28.2 / 17.241) : 1.0);
-                        double rCab = scLoopMult * r20 * (lengthM / 1000.0) / runs;
-                        double xCab = scLoopMult * xCable * (lengthM / 1000.0) / runs;
-                        double zTot = Math.Sqrt((rSrcOhm + rCab) * (rSrcOhm + rCab) + (xSrcOhm + xCab) * (xSrcOhm + xCab));
-                        double uFault = (phases == 3) ? (1.05 * uLineV / Math.Sqrt(3.0)) : (1.05 * voltageV);
-                        curLoadIscKa = uFault / (Math.Max(1e-6, zTot) * 1000.0);
+                        double rOp = GetOperatingResistanceOhmPerKm(idx, material, insulation);
+                        double xCable = LvReactanceOhmPerKm[idx];
+                        double vdV = vdMult * ib * (lengthM / runs) * (rOp * pf + xCable * sinPhi) / 1000.0;
+                        double vdPct = (vdV / voltageV) * 100.0;
 
-                        // Minimum fault current (IEC 60364-4-41 / IEC 60909): c_min=0.95, hot conductor loop resistance (2*R_hot + 2*X)
-                        double rCabHotLoop = 2.0 * rOp * (lengthM / 1000.0) / runs;
-                        double xCabLoop = 2.0 * xCable * (lengthM / 1000.0) / runs;
-                        double zMinLoop = Math.Sqrt((rSrcOhm + rCabHotLoop) * (rSrcOhm + rCabHotLoop) + (xSrcOhm + xCabLoop) * (xSrcOhm + xCabLoop));
-                        double uPhaseNom = (phases == 3) ? (uLineV / Math.Sqrt(3.0)) : voltageV;
-                        curLoadIkMinA = (0.95 * uPhaseNom) / Math.Max(1e-6, zMinLoop);
-
-                        // IEC 60364-4-43 adiabatic check: use manufacturer I^2*t when provided, else fault clearing time
-                        curMinScMm2 = (breakerI2tOpt.HasValue && breakerI2tOpt.Value > 0)
-                            ? (Math.Sqrt(breakerI2tOpt.Value) / kAdiabatic)
-                            : ((sourceIscKa * 1000.0 * Math.Sqrt(faultTimeSec)) / kAdiabatic);
-                        if (LvStandardCableSizesMm2[idx] * runs < curMinScMm2 - 1e-6)
+                        if (vdPct > maxVdPct + 1e-6)
                         {
-                            upsizedForSc = true;
+                            upsizedForVd = true;
                             continue;
                         }
-                    }
 
-                    chosenIdx = idx;
-                    chosenRuns = runs;
-                    chosenBaseIz = baseIz;
-                    chosenTotalIz = totalIz;
-                    chosenVdV = vdV;
-                    chosenVdPct = vdPct;
-                    loadIscKa = curLoadIscKa;
-                    loadIkMinA = curLoadIkMinA;
-                    minScMm2 = curMinScMm2;
-                    break;
+                        double curLoadIscKa = 0.0;
+                        double curLoadIkMinA = 0.0;
+                        double curMinScMm2 = 0.0;
+                        if (hasSc)
+                        {
+                            double r20 = CuR20OhmPerKm[idx] * (material == "Al" ? (28.2 / 17.241) : 1.0);
+                            double rCab = scLoopMult * r20 * (lengthM / 1000.0) / runs;
+                            double xCab = scLoopMult * xCable * (lengthM / 1000.0) / runs;
+                            double zTot = Math.Sqrt((rSrcOhm + rCab) * (rSrcOhm + rCab) + (xSrcOhm + xCab) * (xSrcOhm + xCab));
+                            double uFault = (phases == 3) ? (1.05 * uLineV / Math.Sqrt(3.0)) : (1.05 * voltageV);
+                            curLoadIscKa = uFault / (Math.Max(1e-6, zTot) * 1000.0);
+
+                            // Minimum fault current (IEC 60364-4-41 / IEC 60909): c_min=0.95, hot conductor loop resistance (2*R_hot + 2*X)
+                            double rCabHotLoop = 2.0 * rOp * (lengthM / 1000.0) / runs;
+                            double xCabLoop = 2.0 * xCable * (lengthM / 1000.0) / runs;
+                            double zMinLoop = Math.Sqrt((rSrcOhm + rCabHotLoop) * (rSrcOhm + rCabHotLoop) + (xSrcOhm + xCabLoop) * (xSrcOhm + xCabLoop));
+                            double uPhaseNom = (phases == 3) ? (uLineV / Math.Sqrt(3.0)) : voltageV;
+                            curLoadIkMinA = (0.95 * uPhaseNom) / Math.Max(1e-6, zMinLoop);
+
+                            // IEC 60364-4-43 adiabatic check: use manufacturer I^2*t when provided, else fault clearing time
+                            curMinScMm2 = (breakerI2tOpt.HasValue && breakerI2tOpt.Value > 0)
+                                ? (Math.Sqrt(breakerI2tOpt.Value) / kAdiabatic)
+                                : ((sourceIscKa * 1000.0 * Math.Sqrt(faultTimeSec)) / kAdiabatic);
+                            if (LvStandardCableSizesMm2[idx] * runs < curMinScMm2 - 1e-6)
+                            {
+                                upsizedForSc = true;
+                                continue;
+                            }
+                        }
+
+                        chosenIdx = idx;
+                        chosenRuns = runs;
+                        chosenBaseIz = baseIz;
+                        chosenTotalIz = totalIz;
+                        chosenVdV = vdV;
+                        chosenVdPct = vdPct;
+                        loadIscKa = curLoadIscKa;
+                        loadIkMinA = curLoadIkMinA;
+                        minScMm2 = curMinScMm2;
+                        break;
+                    }
                 }
             }
 
@@ -544,12 +609,18 @@ namespace AIEngineer.AutoCAD
             }
 
             double cableMm2 = LvStandardCableSizesMm2[chosenIdx];
-            double peMm2 = SelectPeConductorMm2(cableMm2, hasSc ? minScMm2 : 0.0, chosenRuns);
-            string corePrefix = (phases == 3) ? "4x" : "2x";
+            double peMm2 = (explicitPeMm2Opt.HasValue && explicitPeMm2Opt.Value > 0.0)
+                ? explicitPeMm2Opt.Value
+                : SelectPeConductorMm2(cableMm2, hasSc ? minScMm2 : 0.0, chosenRuns);
+            string corePrefix = (explicitCoresOpt > 0)
+                ? (explicitCoresOpt.ToString(CultureInfo.InvariantCulture) + "x")
+                : ((phases == 3) ? "4x" : "2x");
             string runPrefix = (chosenRuns > 1) ? (chosenRuns.ToString(CultureInfo.InvariantCulture) + "x(") : "";
             string runSuffix = (chosenRuns > 1) ? ")" : "";
-            string designation = runPrefix + corePrefix + cableMm2.ToString("0.#", CultureInfo.InvariantCulture) + " + " +
-                                 peMm2.ToString("0.#", CultureInfo.InvariantCulture) + "mm2 " + material + "/" + insulation + runSuffix;
+            string designation = !string.IsNullOrWhiteSpace(explicitDesigOpt)
+                ? explicitDesigOpt.Trim()
+                : (runPrefix + corePrefix + cableMm2.ToString("0.#", CultureInfo.InvariantCulture) + " + " +
+                   peMm2.ToString("0.#", CultureInfo.InvariantCulture) + "mm2 " + material + "/" + insulation + runSuffix);
 
             double recIcu = hasSc ? SelectStandardIcu(sourceIscKa) : (breakerA <= 63 ? 6.0 : (breakerA <= 250 ? 25.0 : 36.0));
 
@@ -594,10 +665,20 @@ namespace AIEngineer.AutoCAD
             res.MagneticTripVerified = !hasSc || (loadIkMinA >= magTripA);
             res.MinAdiabaticCableMm2 = Math.Round(minScMm2, 2);
             res.AdiabaticBasis = adiabaticBasis;
-            res.Status = (hasSc && !res.MagneticTripVerified) ? "WARN_IK_MIN" : "PASS";
+            res.Status = (explicitCableAmpacityFail || explicitCableVdFail || explicitCableScFail)
+                ? "FAIL"
+                : ((hasSc && !res.MagneticTripVerified) ? "WARN_IK_MIN" : "PASS");
 
             if (!string.IsNullOrEmpty(fixtureCalcNote))
                 res.Notes.Add(fixtureCalcNote);
+            if (usedExplicitCable)
+                res.Notes.Add("Evaluated with specified existing/tagged cable (" + designation + ").");
+            if (explicitCableAmpacityFail)
+                res.Notes.Add("FAIL: Existing cable Iz (" + res.DeratedAmpacityTotalA.ToString("0.0", CultureInfo.InvariantCulture) + " A) is below breaker In (" + breakerA.ToString("0.#", CultureInfo.InvariantCulture) + " A).");
+            if (explicitCableVdFail)
+                res.Notes.Add("FAIL: Voltage drop (" + res.VoltageDropPercent.ToString("0.##", CultureInfo.InvariantCulture) + "%) exceeds limit (" + maxVdPct.ToString("0.#", CultureInfo.InvariantCulture) + "%).");
+            if (explicitCableScFail)
+                res.Notes.Add("FAIL: Cable cross-section fails short-circuit adiabatic withstand check.");
             if (upsizedForVd)
                 res.Notes.Add("Cable upsized to satisfy voltage drop limit (" + maxVdPct.ToString("0.#", CultureInfo.InvariantCulture) + "%).");
             if (upsizedForSc)
